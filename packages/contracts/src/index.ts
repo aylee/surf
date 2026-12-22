@@ -259,8 +259,11 @@ export const ForecastHazardSchema = z
     headline: z.string().min(1).max(500),
     startsAt: ForecastHazardTimestampSchema.nullable(),
     endsAt: ForecastHazardTimestampSchema.nullable(),
+    productExpiresAt: ForecastHazardTimestampSchema.optional(),
     sourceId: z.string().min(1).max(160),
-    sourceRunId: z.string().nullable()
+    sourceRunId: z.string().nullable(),
+    eventType: z.string().optional(),
+    severity: z.string().optional()
   })
   .superRefine((hazard, context) => {
     if (
@@ -277,6 +280,15 @@ export const ForecastHazardSchema = z
   });
 
 export type ForecastHazard = z.infer<typeof ForecastHazardSchema>;
+
+export const AlertCheckSchema = z.object({
+  checkedAt: ForecastHazardTimestampSchema.nullable(),
+  status: z.enum(["succeeded", "failed", "unknown"]),
+  freshness: FreshnessVerdictSchema,
+  freshnessMinutes: z.number().nonnegative().nullable()
+});
+
+export type AlertCheck = z.infer<typeof AlertCheckSchema>;
 
 export const SunPhasesSchema = z.object({
   localDate: z.string(),
@@ -320,6 +332,22 @@ export const SwellComponentSchema = z.object({
 });
 
 export type SwellComponent = z.infer<typeof SwellComponentSchema>;
+
+export const RegionalSwellSchema = z.object({
+  primary: SwellComponentSchema.nullable(),
+  secondary: SwellComponentSchema.nullable(),
+  sourceUpdatedAt: z.iso.datetime(),
+  sourceUrl: z.url(),
+  validFrom: z.iso.datetime(),
+  validTo: z.iso.datetime(),
+  freshness: FreshnessVerdictSchema,
+  freshnessMinutes: z.number().nonnegative().nullable()
+}).refine(({ validFrom, validTo }) => Date.parse(validFrom) < Date.parse(validTo), {
+  message: "Regional swell validity must be a non-empty interval",
+  path: ["validTo"]
+});
+
+export type RegionalSwell = z.infer<typeof RegionalSwellSchema>;
 
 export const WaveProvenanceSchema = z.object({
   sourceId: z.string(),
@@ -404,6 +432,7 @@ export const ScoredForecastWindowSchema = SurfScoreSchema.extend({
   caveats: z.array(z.string()),
   primarySwell: SwellComponentSchema.nullable(),
   secondarySwell: SwellComponentSchema.nullable(),
+  regionalSwell: RegionalSwellSchema.nullable().optional(),
   waveProvenance: WaveProvenanceSchema.nullable(),
   waveState: WaveStateSchema.nullable().optional(),
   resolution: WindowResolutionSchema.optional(),
@@ -483,6 +512,7 @@ export const ForecastResponseSchema = z
     observations: z.array(WaveObservationSummarySchema).optional(),
     tideEvents: z.array(TideEventSchema).optional(),
     hazards: z.array(ForecastHazardSchema).max(50).optional(),
+    alertCheck: AlertCheckSchema.optional(),
     sunPhases: z.array(SunPhasesSchema).optional(),
     recommendations: z.array(ForecastRecommendationWindowSchema).max(10).optional(),
     issueDelta: ForecastIssueDeltaSchema.nullable().optional()
@@ -616,3 +646,6 @@ export const SurfAnalysisResponseV3Schema = z.discriminatedUnion("status", [
 ]);
 
 export type SurfAnalysisResponseV3 = z.infer<typeof SurfAnalysisResponseV3Schema>;
+
+export * from "./freshness.ts";
+export * from "./coast.ts";

@@ -53,6 +53,15 @@ observations. Both inputs are JSONL. Forecast rows require `source_id`,
 `observed_at`. Optional physical fields are `wave_height_m`, `peak_period_s`,
 and `direction_deg`. Timestamps must include a UTC offset.
 
+Use `observation_source_id` on each forecast when the observation file
+contains multiple sources. For NDBC, use a station-specific source ID such
+as `ndbc:46026`. Forecasts can also carry the known `first_available_at` for
+their exact input version. The evaluator rejects a release after the claimed
+`issued_at` and keeps the known availability in its per-sample output.
+Historical records without first-availability evidence remain readable. A
+download time records retrieval, and verifying observations and hindcasts
+serve as retrospective labels.
+
 ```bash
 mkdir -p data/raw data/tmp
 uv run --project services/extractor --locked surf-extractor evaluate-jsonl \
@@ -129,11 +138,13 @@ into the production catalog without source evidence and mapping tests.
 }
 ```
 
-Each `--issue-at` is an exact UTC **as-of** snapshot, not a request to pick any
-file from that calendar day. Selection uses the latest object whose WMO issue
-time and S3 `LastModified` are both at or before the snapshot. Inputs must be
-strictly chronological and are capped at 100 snapshots. The train cutoff is
-also an issue timestamp; later forecasts are reported separately as holdout.
+Each `--issue-at` is an exact UTC **as-of** snapshot. Selection uses the latest
+object whose WMO issue time and S3 `LastModified` are both at or before the
+snapshot. The download requests the selected ETag to preserve that version.
+Inputs must be strictly chronological and are capped at 100 snapshots.
+The train cutoff uses the WMO issue time, with later issues scored in holdout.
+If a training product's archive version became available only after the
+cutoff, evaluation rejects it. The WMO issue remains the lead-time reference.
 
 ```bash
 uv run --project services/extractor --locked --extra grib \

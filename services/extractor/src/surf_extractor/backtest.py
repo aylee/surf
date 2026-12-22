@@ -65,13 +65,18 @@ class WaveForecast(BaseModel):
 
     ``issued_at`` is mandatory so an evaluator cannot accidentally treat a
     retrospective analysis or a later model cycle as an issued forecast.
+    ``first_available_at`` is the known public release time of the exact input.
+    Use ``observation_source_id`` to name the matching series, such as
+    ``ndbc:46026``. An input containing one observation series can omit it.
     """
 
     model_config = ConfigDict(frozen=True)
 
     forecast_id: str | None = None
     source_id: str
+    observation_source_id: str | None = Field(default=None, min_length=1)
     issued_at: datetime
+    first_available_at: datetime | None = None
     valid_at: datetime
     wave_height_m: float | None = Field(default=None, ge=0)
     peak_period_s: float | None = Field(default=None, ge=0)
@@ -112,6 +117,13 @@ class WaveForecast(BaseModel):
                 "issued_at must be at or before valid_at; retrospective values "
                 "cannot be evaluated as issued forecasts"
             )
+        if self.first_available_at is not None:
+            available_at = _utc_datetime(
+                self.first_available_at, field_name="first_available_at"
+            )
+            if available_at > issued_at:
+                raise ValueError("first_available_at cannot be later than issued_at")
+            object.__setattr__(self, "first_available_at", available_at)
         object.__setattr__(self, "issued_at", issued_at)
         object.__setattr__(self, "valid_at", valid_at)
         return self
@@ -241,6 +253,7 @@ class EvaluationSample(BaseModel):
     forecast_id: str
     forecast_source_id: str
     issued_at: datetime
+    first_available_at: datetime | None = None
     valid_at: datetime
     lead_hours: float
     lead_bucket: str
@@ -601,14 +614,29 @@ def match_forecasts_to_observations(
         observations,
         key=lambda row: (row.observed_at, row.source_id, row.observation_id or ""),
     )
-    observation_times = [row.observed_at for row in ordered_observations]
+    observations_by_source: dict[str, list[WaveObservation]] = {}
+    for row in ordered_observations:
+        observations_by_source.setdefault(row.source_id, []).append(row)
+    if len(observations_by_source) > 1 and any(
+        forecast.observation_source_id is None for forecast in ordered_forecasts
+    ):
+        raise ValueError(
+            "Set observation_source_id for each forecast when evaluating against "
+            "multiple observation sources."
+        )
+    default_source_id = next(iter(observations_by_source), "")
+    times_by_source = {
+        source_id: [row.observed_at for row in rows]
+        for source_id, rows in observations_by_source.items()
+    }
 
     samples: list[EvaluationSample] = []
     for position, forecast in enumerate(ordered_forecasts):
+        source_id = forecast.observation_source_id or default_source_id
         observation = _nearest_observation(
             forecast.valid_at,
-            ordered_observations,
-            observation_times,
+            observations_by_source.get(source_id, []),
+            times_by_source.get(source_id, []),
             config,
         )
         bucket, _, _ = lead_bucket(forecast.lead_hours)
@@ -638,6 +666,7 @@ def match_forecasts_to_observations(
                 forecast_id=_sample_id(forecast, position),
                 forecast_source_id=forecast.source_id,
                 issued_at=forecast.issued_at,
+                first_available_at=forecast.first_available_at,
                 valid_at=forecast.valid_at,
                 lead_hours=round(forecast.lead_hours, 6),
                 lead_bucket=bucket,

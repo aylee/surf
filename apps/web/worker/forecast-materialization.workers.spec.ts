@@ -1,11 +1,18 @@
 /// <reference types="@cloudflare/vitest-pool-workers/types" />
 
 import type { ForecastResponse } from "@surf/contracts";
+import { ageForecastResponse } from "@surf/contracts";
+import { getSpotProfile } from "@surf/forecast-core";
 import { env } from "cloudflare:workers";
 import { beforeEach, describe, expect, it } from "vitest";
 import {
+  MAX_FORECAST_READ_MODEL_BYTES,
   materializeForecastReadModelForSpot
 } from "./forecast-read-model";
+import { fetchNwsGridWaveForSpots } from "./adapters/nws-grid-wave";
+import { buildForecastResponse } from "./forecast";
+import { persistWaveForecasts } from "./ingest/normalized-data";
+import { recordSourceRun } from "./ingest/source-runs";
 import type { Env } from "./index";
 import {
   forecastDisplayHorizonEnd,
@@ -145,7 +152,8 @@ async function seedReferences(): Promise<void> {
        id, name, type, provider, format, parser_runtime, attribution,
        refresh_minutes, active
      ) values (?, ?, 'test', 'test', 'json', 'typescript', 'test', 60, 1),
-              (?, ?, 'test', 'test', 'json', 'typescript', 'test', 60, 1)`
+              (?, ?, 'test', 'test', 'json', 'typescript', 'test', 60, 1),
+              ('nws:point-forecast-alerts', 'NWS point', 'test', 'test', 'json', 'typescript', 'test', 60, 1)`
   ).bind(CDIP_SOURCE_ID, CDIP_SOURCE_ID, NWS_SOURCE_ID, NWS_SOURCE_ID).run();
 }
 
@@ -153,7 +161,8 @@ async function clearSpot(spotId: "stinson" | "bolinas"): Promise<void> {
   await env.DB.batch([
     env.DB.prepare("delete from forecast_fact_bundles where spot_id = ?").bind(spotId),
     env.DB.prepare("delete from forecast_read_models where spot_id = ?").bind(spotId),
-    env.DB.prepare("delete from wave_forecasts where spot_id = ?").bind(spotId)
+    env.DB.prepare("delete from wave_forecasts where spot_id = ?").bind(spotId),
+    env.DB.prepare("delete from wind_forecasts where spot_id = ?").bind(spotId)
   ]);
 }
 
@@ -388,6 +397,115 @@ describe("production-shaped forecast materialization in Workerd D1", () => {
         threeHour.windows.map(({ forecastAt }) => forecastAt),
         "3h"
       ));
+  });
+
+  it("publishes both timestamped regional swells alongside CDIP within the paired payload ceilings", async () => {
+    await seedRetainedCycles();
+    const spot = getSpotProfile("stinson");
+    const firstAt = stableHourlyForecastTimes(GENERATED_AT)[0]!;
+    const hourMs = 60 * 60_000;
+    const atHour = (hour: number) => new Date(Date.parse(firstAt) + hour * hourMs).toISOString();
+    const layer = (uom: string, value: number) => ({ uom, values: [{ validTime: `${firstAt}/P5D`, value }] });
+    const degrees = "wmoUnit:degree_(angle)";
+    const sourceUpdatedAt = new Date(GENERATED_AT.getTime() - 2 * hourMs).toISOString();
+    const result = await fetchNwsGridWaveForSpots([spot], {
+      now: GENERATED_AT,
+      fetcher: async () => Response.json({ properties: {
+        updateTime: sourceUpdatedAt,
+        waveHeight: layer("wmoUnit:m", 2),
+        primarySwellHeight: layer("wmoUnit:m", 1.2),
+        primarySwellDirection: layer(degrees, 0),
+        wavePeriod: { uom: "nwsUnit:s", values: [
+          { validTime: `${firstAt}/PT1H`, value: 9 },
+          { validTime: `${atHour(2)}/P5D`, value: 11 }
+        ] },
+        secondarySwellHeight: layer("wmoUnit:m", 0.4),
+        secondarySwellDirection: layer(degrees, 210),
+        wavePeriod2: { uom: "nwsUnit:s", values: [{ validTime: `${atHour(1)}/P5D`, value: 15 }] }
+      } })
+    });
+    expect(result.status).toBe("success");
+    const run = await recordSourceRun(env.DB, result, {
+      startedAt: GENERATED_AT.toISOString(), completedAt: GENERATED_AT.toISOString(), idSuffix: "regional-pair"
+    });
+    expect(run.recorded).toBe(true);
+    expect(await persistWaveForecasts(env.DB, run.id, result.rows, GENERATED_AT.toISOString())).toEqual({
+      rowsWritten: 40, errors: []
+    });
+    await env.DB.prepare(`insert into wind_forecasts (
+      spot_id, source_id, model_cycle_at, forecast_at, wind_speed_ms, wind_direction_deg, created_at
+    ) select ?, 'nws:point-forecast-alerts', ?, hour.value, 2, 45, ? from json_each(?) as hour`)
+      .bind(spot.id, sourceUpdatedAt, GENERATED_AT.toISOString(), JSON.stringify(stableHourlyForecastTimes(GENERATED_AT)))
+      .run();
+    const published = await materializeForecastReadModelForSpot({ DB: env.DB } as Env, spot.id, GENERATED_AT);
+    expect(published).toMatchObject({ forecastRowsWritten: 2, errors: [] });
+
+    const models = await readModels(spot.id);
+    let pairedBytes = 0;
+    for (const model of models.values()) {
+      const bytes = new TextEncoder().encode(JSON.stringify(model)).byteLength;
+      pairedBytes += bytes;
+      expect(bytes).toBeLessThan(MAX_FORECAST_READ_MODEL_BYTES);
+      expect(model.windows[0]?.waveProvenance?.sourceId).toBe(CDIP_SOURCE_ID);
+      expect(model.windows[0]?.regionalSwell).toMatchObject({
+        sourceUpdatedAt, validFrom: firstAt, validTo: atHour(1),
+        primary: { periodSec: 9, directionDeg: 0 }, secondary: null
+      });
+    }
+    expect(pairedBytes).toBeLessThan(MAX_FORECAST_READ_MODEL_BYTES);
+    const hourly = models.get("1h")!;
+    expect(hourly.windows[1]?.regionalSwell).toMatchObject({
+      validFrom: atHour(1), validTo: atHour(2), primary: null, secondary: { periodSec: 15 }
+    });
+    expect(hourly.windows[2]?.regionalSwell).toMatchObject({
+      validFrom: atHour(2), validTo: atHour(3), primary: { periodSec: 11 }, secondary: { periodSec: 15 }
+    });
+    const agedAt = new Date(GENERATED_AT.getTime() + 24 * hourMs);
+    const threeHour = models.get("3h")!;
+    expect(threeHour.recommendations?.length).toBeGreaterThan(0);
+    const aged = ageForecastResponse(threeHour, agedAt);
+    expect(aged.recommendations?.[0]?.representative.regionalSwell).toMatchObject({ freshness: "late", freshnessMinutes: 26 * 60 });
+  });
+
+  it("keeps elapsed exact wind from the previous issue while preserving current-issue gaps", async () => {
+    const times = stableHourlyForecastTimes(GENERATED_AT);
+    const spotId = "stinson";
+    const oldIssue = times[5]!;
+    const latestIssue = times[8]!;
+    const values = [
+      ...[7, 9, 11, 119].map((hour) => ({ hour, issuedAt: oldIssue, speed: 2, runId: "wind-previous" })),
+      ...[10, 12, 118].map((hour) => ({ hour, issuedAt: latestIssue, speed: 4, runId: "wind-latest" }))
+    ];
+    await env.DB.prepare(`insert into source_runs (id, run_key, source_id, run_kind, started_at, completed_at, status)
+      values ('wind-previous', 'wind-previous', 'nws:point-forecast-alerts', 'ingest', ?1, ?1, 'success'),
+             ('wind-latest', 'wind-latest', 'nws:point-forecast-alerts', 'ingest', ?2, ?2, 'success')`)
+      .bind(oldIssue, latestIssue).run();
+    await env.DB.prepare(`insert into wind_forecasts (
+      spot_id, source_id, source_run_id, model_cycle_at, forecast_at, wind_speed_ms, wind_direction_deg, created_at
+    ) select 'stinson', 'nws:point-forecast-alerts', json_extract(item.value, '$.runId'),
+      json_extract(item.value, '$.issuedAt'), json_extract(item.value, '$.forecastAt'),
+      json_extract(item.value, '$.speed'), 45, json_extract(item.value, '$.issuedAt') from json_each(?) as item`)
+      .bind(JSON.stringify(values.map((value) => ({ ...value, forecastAt: times[value.hour] })))).run();
+
+    const firstReadAt = new Date(Date.parse(times[9]!) + 30 * 60_000);
+    const response = await buildForecastResponse({ DB: env.DB } as Env, spotId, firstReadAt, "1h", { failOnReadError: true });
+    expect(response.windows[7]).toMatchObject({ windSpeedKt: 2 * 1.94384, sourceRunIds: ["wind-previous"] });
+    expect(response.windows[7]?.sourceFreshness?.find((source) => source.capability === "wind"))
+      .toMatchObject({ updatedAt: oldIssue, sourceRunId: "wind-previous" });
+    expect(response.windows[8]?.windSpeedKt).toBeNull();
+    expect(response.windows[9]?.windSpeedKt).toBeNull();
+    expect(response.windows[10]).toMatchObject({ windSpeedKt: 4 * 1.94384, sourceRunIds: ["wind-latest"] });
+    expect(response.windows[10]?.sourceFreshness?.find((source) => source.capability === "wind"))
+      .toMatchObject({ updatedAt: latestIssue, sourceRunId: "wind-latest" });
+    expect(response.windows[11]?.windSpeedKt).toBeNull();
+    expect(response.windows[12]?.windSpeedKt).toBe(4 * 1.94384);
+    expect(response.windows[118]?.windSpeedKt).toBe(4 * 1.94384);
+    expect(response.windows[119]?.windSpeedKt).toBeNull();
+
+    const laterReadAt = new Date(Date.parse(times[12]!) + 30 * 60_000);
+    const later = await buildForecastResponse({ DB: env.DB } as Env, spotId, laterReadAt, "1h", { failOnReadError: true });
+    expect(later.windows[9]?.windSpeedKt).toBe(2 * 1.94384);
+    expect(later.windows[11]?.windSpeedKt).toBeNull();
   });
 
   it("uses NWS when mapped CDIP is absent and never consults CDIP for Bolinas", async () => {

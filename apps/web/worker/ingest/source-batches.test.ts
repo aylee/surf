@@ -55,11 +55,11 @@ function countingWorstCaseFetcher(requests: ProviderRequest[]): typeof fetch {
     if (parsed.hostname === "api.weather.gov" && parsed.pathname.startsWith("/points/")) {
       return Response.json({
         properties: {
-          forecastHourly: `https://forecast.test${parsed.pathname}`
+          forecastHourly: `https://api.weather.gov/gridpoints/MTR/85,105/forecast/hourly?from=${parsed.pathname}`
         }
       });
     }
-    if (parsed.hostname === "forecast.test") {
+    if (parsed.hostname === "api.weather.gov" && parsed.pathname.endsWith("/forecast/hourly")) {
       return Response.json({ properties: { periods: [] } });
     }
     if (parsed.hostname === "api.weather.gov" && parsed.pathname === "/alerts/active") {
@@ -106,7 +106,7 @@ function expectedRequestsForBatch(
       const pointUrl = buildNwsPointUrl(spot.lat, spot.lon);
       return [
         { method: "GET", url: pointUrl },
-        { method: "GET", url: `https://forecast.test${new URL(pointUrl).pathname}` },
+        { method: "GET", url: `https://api.weather.gov/gridpoints/MTR/85,105/forecast/hourly?from=${new URL(pointUrl).pathname}` },
         { method: "GET", url: buildNwsAlertsUrl(spot.lat, spot.lon) }
       ];
     }),
@@ -135,7 +135,12 @@ describe("configured source batches", () => {
   it("partitions the checked-in NorCal catalog exactly once into canonical stable batches", () => {
     const allBatchSpotIds = NORCAL_SOURCE_BATCHES.flatMap(({ spotIds }) => spotIds);
 
-    expect(NORCAL_SOURCE_BATCHES).toHaveLength(3);
+    expect(NORCAL_SOURCE_BATCHES.map(({ batchKey }) => batchKey)).toEqual([
+      "spots.linda-mar.obsf-central.obsf-north.obsf-south",
+      "spots.bolinas.rodeo-beach.steamer-lane.stinson",
+      "spots.cowells.jacks.pleasure-point",
+      "spots.montara.pescadero.poplar-beach"
+    ]);
     expect(new Set(allBatchSpotIds).size).toBe(NORCAL_SPOTS.length);
     expect([...allBatchSpotIds].sort()).toEqual(NORCAL_SPOTS.map(({ id }) => id).sort());
     for (const { batchKey, spotIds } of NORCAL_SOURCE_BATCHES) {
@@ -386,6 +391,6 @@ describe("configured source batches", () => {
       totals.push(requests.length);
     }
 
-    expect(totals).toEqual([36, 36, 25]);
+    expect(totals).toEqual([36, 36, 25, 25]);
   });
 });

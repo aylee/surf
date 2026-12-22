@@ -27,7 +27,7 @@ function requestUrl(input: RequestInfo | URL): string {
 async function arrayBufferWithLimit(
   response: Response,
   maxBytes: number,
-  budget: { bytes: number }
+  budget: { bytes: number; limitBytes: number }
 ): Promise<ArrayBuffer> {
   const contentLength = Number(response.headers.get("content-length"));
   if (Number.isFinite(contentLength) && contentLength > maxBytes) {
@@ -49,8 +49,8 @@ async function arrayBufferWithLimit(
       const { done, value } = await Promise.race([reader.read(), deadline]);
       if (done) break;
       if (totalBytes + value.byteLength > maxBytes ||
-          budget.bytes + value.byteLength > RAW_CAPTURE_BATCH_LIMIT_BYTES) {
-        throw new Error(`stream exceeds raw capture byte budget (${maxBytes} per response, ${RAW_CAPTURE_BATCH_LIMIT_BYTES} per source batch)`);
+          budget.bytes + value.byteLength > budget.limitBytes) {
+        throw new Error(`stream exceeds raw capture byte budget (${maxBytes} per response, ${budget.limitBytes} for this capture)`);
       }
       budget.bytes += value.byteLength;
       totalBytes += value.byteLength;
@@ -80,16 +80,18 @@ async function arrayBufferWithLimit(
 export function capturingFetcher(
   fetcher: SourceFetch,
   captures: CaptureBuffer,
-  maxCaptureBytes = DEFAULT_RAW_CAPTURE_LIMIT_BYTES
+  maxCaptureBytes = DEFAULT_RAW_CAPTURE_LIMIT_BYTES,
+  sourceBatchCount = 1
 ): SourceFetch {
-  const budget = { bytes: 0 };
+  const budget = { bytes: 0, limitBytes: RAW_CAPTURE_BATCH_LIMIT_BYTES * sourceBatchCount };
+  const maxResponses = RAW_CAPTURE_MAX_RESPONSES * sourceBatchCount;
   let responses = 0;
   return (async (input: RequestInfo | URL, init?: RequestInit) => {
     const response = await fetcher(input, init);
     if (response.ok && (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase() !== "HEAD") {
       try {
-        if (budget.bytes >= RAW_CAPTURE_BATCH_LIMIT_BYTES || responses >= RAW_CAPTURE_MAX_RESPONSES) {
-          throw new Error("source batch raw capture budget exhausted");
+        if (budget.bytes >= budget.limitBytes || responses >= maxResponses) {
+          throw new Error("raw capture budget exhausted");
         }
         responses += 1;
         const body = await arrayBufferWithLimit(response.clone(), maxCaptureBytes, budget);

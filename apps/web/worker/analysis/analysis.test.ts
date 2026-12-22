@@ -736,8 +736,8 @@ describe("Surf Analysis v5 editorial plan", () => {
       localNarrativeOperations +
       fallbackWatchdogOperations * 3 +
       emptyPullOperations;
-    expect(conservativeDailyOperations).toBe(18_344);
-    expect(conservativeDailyOperations * 31).toBe(568_664);
+    expect(conservativeDailyOperations).toBe(21_680);
+    expect(conservativeDailyOperations * 31).toBe(672_080);
     expect(conservativeDailyOperations * 31).toBeLessThan(1_000_000);
   });
 });

@@ -98,13 +98,13 @@ block the remaining eligible cases.
 Judge calls are skipped whenever either candidate fails the absolute gate.
 In `generator_only` mode the plan contains one preflight per endpoint, one
 generation per selected case/seed, and no pairwise inputs or judge calls. For
-the current 55-case, one-seed shape that is exactly 55 inference calls and 56
+the recorded 55-case, one-seed corpus that is exactly 55 inference calls and 56
 HTTP requests including model preflight.
 
-Use `caseLimit` for a deliberately small smoke bakeoff before the full 55-case
-run. The active corpus is ordered by local date and then spot, so `caseLimit: 11`
-deterministically spans all 11 spots for the earliest date instead of sampling
-several dates from one alphabetically first spot. Repeated generator and judge
+Use `caseLimit` for a deliberately small smoke bakeoff before a full-corpus
+run. Cases are ordered by local date and then spot. Set the limit to the
+number of spots in the first complete local date to sample that date across
+the coast. The recorded corpus used 11 spots. Repeated generator and judge
 seeds are recorded. Generator pairs grow quadratically, so inspect the plan
 whenever adding models.
 

@@ -90,7 +90,10 @@ describe("CDIP MOP forecast adapter", () => {
       "steamer-lane": { point: "SC149", depth: 15, scale: 1, relationship: "direct_nearshore_point" },
       "pleasure-point": { point: "SC117", depth: 15, scale: 1, relationship: "direct_nearshore_point" },
       cowells: { point: "SC149", depth: 15, scale: 0.5, relationship: "outside_cove_approach_proxy" },
-      jacks: { point: "SC117", depth: 15, scale: 1, relationship: "outside_cove_approach_proxy" }
+      jacks: { point: "SC117", depth: 15, scale: 1, relationship: "outside_cove_approach_proxy" },
+      montara: { point: "SM337", depth: 15.02, scale: 1, relationship: "direct_nearshore_point" },
+      "poplar-beach": { point: "SM265", depth: 15, scale: 1, relationship: "direct_nearshore_point" },
+      pescadero: { point: "SM141", depth: 15.02, scale: 1, relationship: "direct_nearshore_point" }
     });
     expect(getSpotProfile("bolinas").sourceMap.cdipMop.coverageStatus).toBe("absent");
   });

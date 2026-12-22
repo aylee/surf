@@ -13,6 +13,7 @@ import type { NdbcObservationRow } from "../adapters/ndbc";
 import type { NwsContextRow } from "../adapters/nws";
 import type { NwsGridWaveForecastRow } from "../adapters/nws-grid-wave";
 import type { AdapterOutcome } from "../adapters/types";
+import { readCoastAlerts } from "../forecast";
 import {
   persistCdipMopForecasts,
   persistNwsRows,
@@ -390,11 +391,49 @@ describe("source-batch persistence in real Workerd D1", () => {
       ).first()
     ).toEqual({ event_id: "old-null-ended" });
 
+    const attemptNow = new Date("2026-10-30T07:30:00.000Z");
+    const range = { startAt: GENERATED_AT, endAt: "2026-10-31T07:00:00.000Z" };
+    await env.DB.prepare(`update source_runs set completed_at = ?, metadata_json = ? where id = ?`)
+      .bind(GENERATED_AT, JSON.stringify({ metadata: { alertsFetchFailedSpotIds: [spot.id] } }), run.id).run();
+    expect((await readCoastAlerts(env.DB, [spot.id], range, attemptNow))[spot.id]).toMatchObject({
+      alertCheck: { checkedAt: GENERATED_AT, status: "failed", freshness: "fresh", freshnessMinutes: 30 },
+      hazards: [{ headline: "Old alert", endsAt: null }]
+    });
+
+    await finalizeSourceRuns(env.DB, [{
+      run,
+      outcome: adapterOutcome("nws:point-forecast-alerts", [], { alertsFetchSucceededSpotIds: [spot.id] }),
+      normalized: { rowsWritten: 0, errors: ["D1 transaction failed"] },
+      artifacts: { rowsWritten: 0, errors: [], manifestKey: null, manifestJson: null },
+      completedAt: GENERATED_AT
+    }]);
+    expect((await readCoastAlerts(env.DB, [spot.id], range, attemptNow))[spot.id]).toMatchObject({
+      alertCheck: {status:"failed"}, hazards: [{headline:"Old alert"}]
+    });
+
+    const onsetAt = "2026-10-30T09:00:00.000Z";
+    await persistNwsRows(env.DB, run.id, [{...context(false),hazards:[{
+      spotId: spot.id, event: "High Surf Warning", severity: "Severe", urgency: "Expected",
+      certainty: "Likely", headline: "Future warning", effectiveAt: GENERATED_AT,
+      onsetAt, expiresAt: null, sourceUrl: "https://api.weather.gov/alerts/active"
+    }]}], GENERATED_AT, false);
+    const before = await readCoastAlerts(env.DB, [spot.id], {...range,endAt:onsetAt}, attemptNow);
+    expect(before[spot.id]?.hazards.map(h=>h.headline)).toEqual(["Old alert"]);
+    const after = await readCoastAlerts(env.DB, [spot.id], range, attemptNow);
+    expect(after[spot.id]?.hazards).toHaveLength(2);
+    expect(after[spot.id]?.hazards).toContainEqual(expect.objectContaining({headline:"Future warning",startsAt:onsetAt}));
     await persistNwsRows(env.DB, run.id, [context(true)], GENERATED_AT, false);
     expect(
       await env.DB.prepare(
         "select event_id from hazard_events where spot_id = 'linda-mar' and event_id = 'old-null-ended'"
       ).first()
     ).toBeNull();
+    const checkedAt = "2026-10-30T07:20:00.000Z";
+    await env.DB.prepare(`update source_runs set completed_at = ?, metadata_json = ? where id = ?`)
+      .bind(checkedAt, JSON.stringify({ metadata: { alertsFetchSucceededSpotIds: [spot.id] } }), run.id).run();
+    expect((await readCoastAlerts(env.DB, [spot.id], range, attemptNow))[spot.id]).toEqual({
+      alertCheck: { checkedAt, status: "succeeded", freshness: "fresh", freshnessMinutes: 10 },
+      hazards: []
+    });
   });
 });

@@ -98,6 +98,16 @@ def test_mapping_requires_an_explicit_mop_nowcast() -> None:
         NdfdMopHistoryMapping.model_validate(payload)
 
 
+def test_mapping_requires_the_named_cdip_point_in_the_dataset_url() -> None:
+    payload = mapping().model_dump(mode="json")
+    payload["cdip_nowcast_url"] = payload["cdip_nowcast_url"].replace(
+        "M0001_nowcast.nc", "M0002_nowcast.nc"
+    )
+
+    with pytest.raises(ValueError, match="cdip_point_id"):
+        NdfdMopHistoryMapping.model_validate(payload)
+
+
 def test_parse_s3_listing_preserves_wmo_issue_and_availability() -> None:
     item = archive_object("YKUZ98_KWBN", utc(1, 4, 7))
 
@@ -127,6 +137,19 @@ def test_s3_client_uses_bounded_prefix_and_size_guard() -> None:
 
     assert requests[0].url.params["max-keys"] == "1000"
     assert requests[0].url.params["prefix"].endswith("YKUZ98_KWBN_20250401")
+
+
+def test_s3_download_is_pinned_to_the_listed_etag() -> None:
+    item = archive_object("YKUZ98_KWBN", utc(1, 4, 7))
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.headers.get("if-match") == f'"{item.etag}"':
+            return httpx.Response(412, request=request)
+        return httpx.Response(200, content=b"new!")
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        with pytest.raises(NdfdArchiveUnavailable, match="412"):
+            NdfdS3ArchiveClient(client).download(item, max_bytes=4)
 
 
 class FakeArchive:
@@ -418,6 +441,89 @@ def test_train_cutoff_cannot_leak_all_rows_into_one_partition() -> None:
             ],
             mapping(),
             train_cutoff=utc(2, 0),
+            snapshots=(),
+            cdip_metadata=metadata,
+        )
+
+
+def test_training_rejects_archive_uploaded_after_cutoff() -> None:
+    cutoff = utc(1, 12)
+    cdip_mapping = mapping()
+    available_at = utc(1, 12, 2)
+    late = archive_object("YKUZ98_KWBN", utc(1, 11, 55), last_modified=available_at)
+    holdout = archive_object("YKUZ97_KWBN", utc(1, 12, 1))
+    snapshots = [
+        NdfdArchiveSnapshot(requested_as_of=utc(1, 12, 5), objects=(late, holdout))
+    ]
+    points = extract_ndfd_point_forecasts(
+        snapshots, FakeArchive([late, holdout]), FakeExtractor(), cdip_mapping
+    )
+    metadata = CdipMopMetadata(
+        cdip_point_id=cdip_mapping.cdip_point_id,
+        dataset_url=str(cdip_mapping.cdip_nowcast_url),
+        variables=("waveTime", "waveHs"),
+        wave_time_count=2,
+    )
+    with pytest.raises(ValueError, match="available after train_cutoff"):
+        evaluate_ndfd_mop_history(
+            points, [], cdip_mapping, train_cutoff=cutoff, snapshots=snapshots,
+            cdip_metadata=metadata,
+        )
+
+    at_cutoff = late.model_copy(update={"last_modified": cutoff})
+    at_cutoff_snapshots = [
+        NdfdArchiveSnapshot(
+            requested_as_of=snapshots[0].requested_as_of,
+            objects=(at_cutoff, holdout),
+        )
+    ]
+    result = evaluate_ndfd_mop_history(
+        points, [], cdip_mapping, train_cutoff=cutoff, snapshots=at_cutoff_snapshots,
+        cdip_metadata=metadata,
+    )
+    assert result.train.metrics.forecast_count == result.holdout.metrics.forecast_count == 1
+
+    different_version = points[0].model_copy(update={"source_etag": "replacement"})
+    with pytest.raises(ValueError, match="does not match the selected archive object"):
+        evaluate_ndfd_mop_history(
+            [different_version, points[1]], [], cdip_mapping, train_cutoff=cutoff,
+            snapshots=at_cutoff_snapshots, cdip_metadata=metadata,
+        )
+
+
+@pytest.mark.parametrize(
+    ("metadata_id", "dataset_suffix", "value_id", "error"),
+    [
+        ("M0002", "", "M0001", "metadata point"),
+        ("M0001", "-different", "M0001", "metadata dataset"),
+        ("M0001", "", "M0002", "series point"),
+    ],
+)
+def test_history_evaluation_rejects_mismatched_cdip_reference(
+    metadata_id: str, dataset_suffix: str, value_id: str, error: str
+) -> None:
+    train_row = point_forecast("train", utc(1, 0))
+    holdout_row = point_forecast("holdout", utc(2, 0))
+    reference = mapping()
+    metadata = CdipMopMetadata(
+        cdip_point_id=metadata_id,
+        dataset_url=str(reference.cdip_nowcast_url).replace(
+            "/M0001_nowcast.nc", f"{dataset_suffix}/M0001_nowcast.nc"
+        ),
+        variables=("waveTime", "waveHs"),
+        wave_time_count=2,
+    )
+    values = [
+        CdipMopValue(cdip_point_id=point, observed_at=row.valid_at, wave_height_m=1.3)
+        for row, point in ((train_row, value_id), (holdout_row, "M0001"))
+    ]
+
+    with pytest.raises(ValueError, match=error):
+        evaluate_ndfd_mop_history(
+            [train_row, holdout_row],
+            values,
+            reference,
+            train_cutoff=utc(1, 12),
             snapshots=(),
             cdip_metadata=metadata,
         )

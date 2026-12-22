@@ -465,9 +465,9 @@ export async function persistNwsRows(
       }
     }
 
-    if (!context.alertsFetchSucceeded) continue;
+    // A partial feed can add valid notices. Only complete sets authorize withdrawals.
     for (const hazard of context.hazards) {
-      const eventId = `${hazard.spotId}:${hazard.event}:${hazard.effectiveAt ?? "unknown"}:${hazard.expiresAt ?? "unknown"}`;
+      const eventId = `${hazard.spotId}:${hazard.providerId ?? `${hazard.event}:${hazard.effectiveAt ?? "unknown"}:${hazard.expiresAt ?? "unknown"}`}`;
       hazardValues.push({
         spotId: hazard.spotId,
         sourceRunId,
@@ -476,7 +476,7 @@ export async function persistNwsRows(
         severity: hazard.severity,
         certainty: hazard.certainty,
         urgency: hazard.urgency,
-        startsAt: hazard.effectiveAt,
+        startsAt: hazard.onsetAt ?? hazard.effectiveAt,
         endsAt: hazard.expiresAt,
         headline: hazard.headline ?? hazard.event,
         payloadJson: JSON.stringify(hazard),

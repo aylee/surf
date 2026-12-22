@@ -11,7 +11,7 @@ from collections.abc import Sequence
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Literal, Protocol
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, HttpUrl, model_validator
@@ -79,6 +79,9 @@ class NdfdMopHistoryMapping(BaseModel):
             raise ValueError(
                 "cdip_nowcast_url must identify an explicit *_nowcast.nc dataset"
             )
+        dataset_name = urlsplit(url).path.rsplit("/", 1)[-1]
+        if dataset_name != f"{self.cdip_point_id}_nowcast.nc":
+            raise ValueError("cdip_nowcast_url dataset must match cdip_point_id")
         return self
 
     def cdip_mapping(self) -> CdipMopMapping:
@@ -328,7 +331,7 @@ class NdfdS3ArchiveClient:
             )
         url = f"{NDFD_S3_ROOT}/{quote(item.key, safe='/')}"
         try:
-            response = self.client.get(url)
+            response = self.client.get(url, headers={"If-Match": f'"{item.etag}"'})
             response.raise_for_status()
         except httpx.HTTPStatusError as error:
             raise NdfdArchiveUnavailable(
@@ -673,6 +676,17 @@ class CfgribNdfdPointExtractor:
         return tuple(unique.values())
 
 
+def _snapshot_objects_by_key(
+    snapshots: Sequence[NdfdArchiveSnapshot],
+) -> dict[str, NdfdArchiveObject]:
+    objects: dict[str, NdfdArchiveObject] = {}
+    for snapshot in snapshots:
+        for item in snapshot.objects:
+            if objects.setdefault(item.key, item) != item:
+                raise ValueError(f"Conflicting selected NDFD objects for {item.key}")
+    return objects
+
+
 def extract_ndfd_point_forecasts(
     snapshots: Sequence[NdfdArchiveSnapshot],
     archive: NdfdArchiveSource,
@@ -683,11 +697,7 @@ def extract_ndfd_point_forecasts(
 ) -> tuple[NdfdPointForecast, ...]:
     if max_object_bytes <= 0:
         raise ValueError("max_object_bytes must be positive")
-    objects = {
-        item.key: item
-        for snapshot in snapshots
-        for item in snapshot.objects
-    }
+    objects = _snapshot_objects_by_key(snapshots)
     rows: list[NdfdPointForecast] = []
     for key in sorted(objects):
         item = objects[key]
@@ -714,7 +724,33 @@ def evaluate_ndfd_mop_history(
     cdip_metadata: CdipMopMetadata,
     config: EvaluationConfig | None = None,
 ) -> NdfdMopHistoryReport:
+    if cdip_metadata.cdip_point_id != mapping.cdip_point_id:
+        raise ValueError("CDIP metadata point does not match the supplied mapping")
+    if normalize_cdip_dataset_url(cdip_metadata.dataset_url) != normalize_cdip_dataset_url(
+        mapping.cdip_nowcast_url
+    ):
+        raise ValueError("CDIP metadata dataset does not match the supplied mapping")
+    if any(value.cdip_point_id != mapping.cdip_point_id for value in cdip_values):
+        raise ValueError("CDIP series point does not match the supplied mapping")
+
     cutoff = _utc(train_cutoff, field_name="train_cutoff")
+    selected_objects = _snapshot_objects_by_key(snapshots)
+    if selected_objects:
+        for row in point_forecasts:
+            item = selected_objects.get(row.source_key)
+            if item is None or (
+                row.source_etag != item.etag
+                or row.issued_at != item.wmo_issue_at
+                or row.wmo_code != item.wmo_code
+            ):
+                raise ValueError(
+                    f"NDFD forecast {row.forecast_id} does not match the selected archive object"
+                )
+            if row.issued_at <= cutoff < item.last_modified:
+                raise ValueError(
+                    f"NDFD training object {item.key} was first available after train_cutoff"
+                )
+
     train_rows = [row.as_wave_forecast() for row in point_forecasts if row.issued_at <= cutoff]
     holdout_rows = [row.as_wave_forecast() for row in point_forecasts if row.issued_at > cutoff]
     if not train_rows or not holdout_rows:

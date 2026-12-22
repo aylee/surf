@@ -46,9 +46,10 @@ requests are deduplicated from only those spots' operational mappings, and all
 normalized persistence (including shared buoy observations) remains scoped to
 the same spot set. Exact worst-case request-URL tests cover all five provider
 attempts plus CDIP metadata `HEAD` fallback: the checked-in batches use
-36/36/25 external requests, each below the Free Worker limit of 50. Catalog or
-source-map expansion must re-pass this budget; silently growing a monolithic
-Worker ingest is not supported.
+36/36/25/25 external requests, each below the Free Worker limit of 50. The
+San Mateo pilot has its own batch so queued messages for the existing groups
+retain their identities. Catalog or source-map expansion must re-pass this
+budget.
 
 Every horizon-truncating adapter receives the same exclusive display boundary:
 the midnight after the fifth complete local forecast date. CO-OPS requests end
@@ -65,8 +66,8 @@ the final date and its official tide extrema are never clipped.
 | NOAA GFSwave inventory/artifact planning | Python | research tooling | Validates `wcoast.0p16` `.idx` inventories for f000-f072 and plans R2 keys. It is not a deployed v1 input; numeric extraction requires `wgrib2` or `cfgrib` + `xarray`. |
 | NOAA CO-OPS tide predictions | Worker | live ingest | Fetches hourly MLLW predictions plus official `hilo` extrema for mapped v1 stations. Hourly samples write to `tide_forecasts`; source-provided high/low events write additively to `tide_events`. |
 | NWS point forecast and alerts | Worker | live ingest | Resolves spot point forecasts, hourly wind periods, and active alerts; writes `wind_forecasts` and `hazard_events`. |
-| NWS MTR coastal grid waves | Worker | live ingest | Reads official `forecastGridData` wave/swell layers for 11 spot mappings across nine verified marine cells in PZZ545 and PZZ535. Shared cells and every cold-start scale remain explicit. The adapter expands ISO-8601 value intervals onto five days of local-clock 3-hour slots, preserves raw significant height, and writes a separately identified breaking-height estimate to `wave_forecasts`. |
-| CDIP/MOP nearshore forecast | Worker | live preferred ingest | Reads only `waveTime`, `waveHs`, `waveTp`, `waveDp`, and `waveDm` from constrained public per-point OPeNDAP ASCII responses. Direct mappings are SF043/SF029/SF015 for Ocean Beach, MA122 for Stinson, MA048 for Rodeo, SC149 for Steamer Lane, and SC117 for Pleasure Point. Linda Mar, Cowell's, and Jack's use visible approach proxies; Bolinas intentionally has no MOP mapping. |
+| NWS MTR coastal grid waves | Worker | live ingest | Reads official `forecastGridData` wave/swell layers for 14 spot mappings across 12 verified marine cells in PZZ545 and PZZ535. Shared cells and every cold-start scale remain explicit. The adapter expands ISO-8601 value intervals onto five days of local-clock 3-hour slots, preserves raw significant height, and writes a separately identified breaking-height estimate to `wave_forecasts`. |
+| CDIP/MOP nearshore forecast | Worker | live preferred ingest | Reads only `waveTime`, `waveHs`, `waveTp`, `waveDp`, and `waveDm` from constrained public per-point OPeNDAP ASCII responses. Direct mappings are SF043/SF029/SF015 for Ocean Beach, MA122 for Stinson, MA048 for Rodeo, SC149 for Steamer Lane, SC117 for Pleasure Point, and SM337/SM265/SM141 for the San Mateo pilot. Linda Mar, Cowell's, and Jack's use visible approach proxies; Bolinas intentionally has no MOP mapping. |
 | NDBC realtime observations | Worker | live ingest | Parses bounded `realtime2` standard-meteorological feeds for 46237, 46026, 46013, 46012, 46236, and 46042; stores the newest valid wave/period/direction/water-temperature rows in `wave_observations` and exposes the preferred fresh regional buoy per spot. |
 | NDBC history backtest | Python | harness | Parses public historical stdmet files and reports observation-summary metrics for calibration. |
 
@@ -115,6 +116,38 @@ Regional wave context comes from active NDBC stations
 current observations and therefore remains validation-only. Santa Cruz County's
 [surf-school use map](https://parks.santacruzcountyca.gov/Portals/12/pdfs/Surf%20schools/Surf%20School%20Permit%20Terms%20and%20Conditions%20of%20Use.pdf)
 supports the 38th Avenue alias; it is not evidence for a distinct model point.
+
+## San Mateo pilot
+
+The three San Mateo forecasts use the [CDIP named locations](https://cdip.ucsd.edu/mops/?xitem=mlmap&moplist=San_Mateo_County)
+and [shore-to-model transects](https://cdip.ucsd.edu/mops/?xitem=countymap&moplist=San_Mateo_County).
+Beach pins represent shoreline segments. CDIP Hs at the separate modeled
+locations supplies the central estimate with an uncalibrated `×1.00` exposure
+factor. Regional NWS wave guidance uses the same cold-start fallback scale.
+The pin-facing bearings follow the transects, with generic cold-start wind,
+swell, and tide preferences.
+
+| Beach pin and facing | CDIP model point, coordinates and depth | Verified wave grid | NWS point wind and alerts |
+|---|---|---|---|
+| [Montara State Beach](https://www.parks.ca.gov/?page_id=532), `37.5442,-122.5168` / `299°` | [SM337](https://thredds.cdip.ucsd.edu/thredds/dodsC/cdip/model/MOP_alongshore/SM337_forecast.nc.das), `37.54602,-122.52094` at 15.02 m | [MTR 79,96](https://api.weather.gov/gridpoints/MTR/79,96), PZZ545 | [MTR 79,96](https://api.weather.gov/points/37.5442,-122.5168), CAZ509 |
+| [Poplar Beach](https://www.halfmoonbay.gov/1115/Beaches) north, `37.4596,-122.4457` / `260°` | [SM265](https://thredds.cdip.ucsd.edu/thredds/dodsC/cdip/model/MOP_alongshore/SM265_forecast.nc.das), `37.4604,-122.46095` at 15 m, about 1.35 km offshore | [MTR 80,92](https://api.weather.gov/gridpoints/MTR/80,92), PZZ545 | [MTR 81,91](https://api.weather.gov/points/37.4596,-122.4457), CAZ509 |
+| [Pescadero State Beach](https://www.parks.ca.gov/?page_id=522), `37.2657,-122.4130` / `282.5°` | [SM141](https://thredds.cdip.ucsd.edu/thredds/dodsC/cdip/model/MOP_alongshore/SM141_forecast.nc.das), `37.26681,-122.41929` at 15.02 m | [MTR 80,83](https://api.weather.gov/gridpoints/MTR/80,83), PZZ545 | [MTR 80,83](https://api.weather.gov/points/37.2657,-122.413), PZZ545 |
+
+The Dec 21, 2026 Pacific-time probe through the live adapters parsed CDIP
+forecast rows, both NWS swell components with height, period and bearing,
+hourly wind, and point alerts
+for all three beaches. The Montara and Poplar shore queries returned beach
+hazards and coastal flood notices. The Pescadero point returned a small craft
+advisory. Alert scope follows the beach point in the table. CDIP provided a
+Dec 19 00:00 UTC runtime cycle and a Dec 22 file-update timestamp, which are
+retained separately.
+
+All three use [Pillar Point Harbor 9414131](https://www.tidesandcurrents.noaa.gov/stationhome.html?id=9414131)
+hourly MLLW predictions and official extrema as the regional tide reference.
+[Half Moon Bay 46012](https://www.ndbc.noaa.gov/station_page.php?station=46012)
+is the preferred offshore buoy when fresh. The live adapter probe marked its
+Dec 15 observation stale and found a fresh report at the fallback buoy,
+[San Francisco 46026](https://www.ndbc.noaa.gov/station_page.php?station=46026).
 
 ## Declared Freshness Cadence
 
@@ -172,8 +205,9 @@ weight and no LLM step, but it treats total Hs as one peak-period/direction
 component and omits bottom friction, nonlinear dissipation, and local sandbars.
 The diagnostic does **not** affect displayed height, scoring, or rankings.
 
-Ocean Beach, Stinson, Rodeo Beach, Steamer Lane, and Pleasure Point start from
-their direct mapped point Hs. Linda Mar uses SM371 outside its cove and applies
+Ocean Beach, Stinson, Rodeo Beach, Steamer Lane, Pleasure Point, and the three
+San Mateo pilot beaches start from their direct mapped point Hs. Linda Mar
+uses SM371 outside its cove and applies
 the visible cold-start `0.60` final exposure factor. Cowell's shares SC149 with
 an uncalibrated `0.50` factor; Jack's shares SC117 at `1.00` because no
 supported break-specific attenuation is known. Both are explicitly labeled
@@ -203,7 +237,8 @@ source-update timestamp; it is not labeled as an underlying model cycle.
 measurement. It is deterministically derived as raw NWS significant height
 times the explicit cold-start spot scale: Ocean Beach North/Central/South
 `1.00`, Linda Mar `0.60`, Stinson `0.55`, Bolinas `0.65`, Rodeo Beach `1.00`,
-Steamer Lane `1.00`, Pleasure Point `1.00`, Cowell's `0.50`, and Jack's `1.00`.
+Steamer Lane `1.00`, Pleasure Point `1.00`, Cowell's `0.50`, Jack's `1.00`,
+and each San Mateo pilot beach `1.00`.
 Cowell's shares Steamer Lane's SC149-area cell and Jack's shares Pleasure
 Point's SC117-area cell; the catalog does not imply break-scale grid precision.
 The API returns the raw value, scale, derived value, grid URL, and source-update
