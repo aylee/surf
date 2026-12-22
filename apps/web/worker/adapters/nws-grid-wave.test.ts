@@ -126,7 +126,10 @@ describe("NWS coastal-grid wave adapter", () => {
       "steamer-lane": { grid: "MTR/91,66", zone: "PZZ535", scale: 1 },
       "pleasure-point": { grid: "MTR/93,66", zone: "PZZ535", scale: 1 },
       cowells: { grid: "MTR/91,66", zone: "PZZ535", scale: 0.5 },
-      jacks: { grid: "MTR/93,66", zone: "PZZ535", scale: 1 }
+      jacks: { grid: "MTR/93,66", zone: "PZZ535", scale: 1 },
+      montara: { grid: "MTR/79,96", zone: "PZZ545", scale: 1 },
+      "poplar-beach": { grid: "MTR/80,92", zone: "PZZ545", scale: 1 },
+      pescadero: { grid: "MTR/80,83", zone: "PZZ545", scale: 1 }
     });
   });
 
@@ -187,5 +190,30 @@ describe("NWS coastal-grid wave adapter", () => {
     expect(outcome.caveats).toContainEqual(
       expect.objectContaining({ code: "nws_grid_wave_unit_mismatch" })
     );
+  });
+
+  it("keeps source units and validity while excluding a partition layer with mismatched units", async () => {
+    const payload = gridPayload();
+    const validTime = "2026-07-09T16:00:00Z/PT1H";
+    payload.properties.primarySwellDirection = layer("wmoUnit:degree_(angle)", 0, validTime);
+    payload.properties.secondarySwellHeight.uom = "wmoUnit:ft";
+    const outcome = await fetchNwsGridWaveForSpots([getSpotProfile("bolinas")], {
+      fetcher: async () => Response.json(payload),
+      now: new Date("2026-07-10T02:53:07Z"),
+      horizonHours: 6
+    });
+    const row = outcome.rows[0];
+    expect(outcome.status).toBe("success");
+    expect(outcome.caveats).toContainEqual(expect.objectContaining({ code: "nws_grid_wave_unit_mismatch" }));
+    expect(row).toMatchObject({
+      primarySwellDirectionDeg: 0,
+      secondarySwellHeightM: null,
+      regionalSwellLayers: {
+        primarySwellDirection: { unit: "wmoUnit:degree_(angle)", samples: [{
+          startMs: Date.parse("2026-07-09T16:00:00Z"), endMs: Date.parse("2026-07-09T17:00:00Z"), value: 0
+        }] },
+        secondarySwellHeight: { unit: "wmoUnit:ft", samples: [] }
+      }
+    });
   });
 });

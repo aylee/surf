@@ -19,7 +19,10 @@ const expectedSpotIds = [
   "steamer-lane",
   "pleasure-point",
   "cowells",
-  "jacks"
+  "jacks",
+  "montara",
+  "poplar-beach",
+  "pescadero"
 ] as const;
 
 describe("NorCal reference source mapping", () => {
@@ -83,7 +86,10 @@ describe("NorCal reference source mapping", () => {
       "steamer-lane": ["46236", "46042"],
       "pleasure-point": ["46236", "46042"],
       cowells: ["46236", "46042"],
-      jacks: ["46236", "46042"]
+      jacks: ["46236", "46042"],
+      montara: ["46012", "46026"],
+      "poplar-beach": ["46012", "46026"],
+      pescadero: ["46012", "46026"]
     });
   });
 
@@ -103,7 +109,10 @@ describe("NorCal reference source mapping", () => {
       "steamer-lane": "SC149",
       "pleasure-point": "SC117",
       cowells: "SC149",
-      jacks: "SC117"
+      jacks: "SC117",
+      montara: "SM337",
+      "poplar-beach": "SM265",
+      pescadero: "SM141"
     });
     expect(getSpotSourceMap("linda-mar").cdipMop.modelPoint).toMatchObject({
       waterDepthM: 15.01,
@@ -123,8 +132,8 @@ describe("NorCal reference source mapping", () => {
     });
   });
 
-  it("pins expanded spot identity, geometry, hazard office, marine zone, tide, and aliases", () => {
-    const expandedSpotIds = new Set<string>(expectedSpotIds.slice(6));
+  it("pins Marin and Santa Cruz spot identity, geometry, hazard office, marine zone, tide, and aliases", () => {
+    const expandedSpotIds = new Set<string>(expectedSpotIds.slice(6, 11));
     expect(
       Object.fromEntries(
         NORCAL_SPOTS.filter((spot) => expandedSpotIds.has(spot.id)).map((spot) => [
@@ -195,4 +204,46 @@ describe("NorCal reference source mapping", () => {
       }
     });
   });
+
+  it.each([
+    ["montara", "Montara", [37.5442, -122.5168], 299, "SM337", [37.54602, -122.52094], 15.02, 299.01, "79,96"],
+    ["poplar-beach", "Poplar", [37.4596, -122.4457], 260, "SM265", [37.4604, -122.46095], 15, 260.03, "80,92"],
+    ["pescadero", "Pescadero", [37.2657, -122.413], 282.5, "SM141", [37.26681, -122.41929], 15.02, 282.5, "80,83"]
+  ])(
+    "pins %s to its named nearshore model and verified marine grid",
+    (id, alias, [beachLat, beachLon], facing, pointId, [pointLat, pointLon], depth, normal, grid) => {
+      const spot = NORCAL_SPOTS.find((candidate) => candidate.id === id)!;
+      expect(spot).toMatchObject({
+        aliases: expect.arrayContaining([alias]),
+        lat: beachLat,
+        lon: beachLon,
+        timezone: "America/Los_Angeles",
+        shoreNormalDeg: facing,
+        offshoreWindFromDeg: { minDeg: facing - 225, maxDeg: facing - 135 },
+        notes: expect.stringMatching(/uncalibrated/i)
+      });
+      expect(spot.sourceMap.cdipMop).toMatchObject({
+        coverageStatus: "verified",
+        modelPoint: {
+          id: pointId,
+          lat: pointLat,
+          lon: pointLon,
+          waterDepthM: depth,
+          shoreNormalDeg: normal,
+          relationship: "direct_nearshore_point",
+          nearshoreHeightScale: 1
+        }
+      });
+      expect(spot.sourceMap.nwsWaveGrid).toMatchObject({
+        office: "MTR",
+        forecastZone: "PZZ545",
+        forecastGridData: `https://api.weather.gov/gridpoints/MTR/${grid}`,
+        breakingHeightScale: 1
+      });
+      expect(spot.sourceMap.coopsTide).toMatchObject({
+        stationId: "9414131",
+        predictionVerified: true
+      });
+    }
+  );
 });

@@ -422,16 +422,15 @@ matching published API/ledger revision.
 
 ## Capacity and retention
 
-The NorCal reference horizon can represent 11 spots across five local dates,
-or up to 55 spot-date candidates. That is the planning envelope, not a promise
-of 55 new model calls every cycle: stable exact-fact generation identity
+The NorCal reference horizon can represent 14 spots across five local dates,
+or up to 70 spot-date candidates. Stable exact-fact generation identity
 deduplicates unchanged output-visible work before delivery. Surf's Cloud D1
 keeps the idempotent ledger and revisions for seven days, pruning revisions
 before their parent jobs so foreign keys remain valid. At the observed planning
 size of about 12.3 KB per complete generation, the cadence-capped
-616-generation/day envelope is about 53 MB of row payload over seven days.
-Reserving another 50% for indexes and SQLite overhead models about 80 MB,
-roughly 1.6% of the Paid plan's included 5 GB D1 storage before core forecast
+784-generation/day envelope is about 68 MB of row payload over seven days.
+Reserving another 50% for indexes and SQLite overhead models about 101 MB,
+roughly 1% of the [D1 Paid 10 GB database limit](https://developers.cloudflare.com/d1/platform/limits/) before core forecast
 storage. Alert when narrative storage reaches 500 MB or the whole D1 database
 reaches 3.5 GB; shorten retention or
 reduce admission before either threshold grows. An additional domain must use
@@ -443,41 +442,41 @@ deletes are billed in decimal 64,000-byte chunks, and Cloudflare message
 metadata adds roughly 100 bytes. The shared application envelope remains
 capped at 60,000 serialized bytes so every narrative job is one billing chunk.
 
-Admission is account-wide, not narrative-only. The current hourly topology is
-26 small ingest messages (one root, three source batches, 11 materializations,
-and 11 Analysis signals), or 1,872 write/read/delete operations per day. The
-11 advisory Analysis signals always ACK after recording a failure, including a
+With Analysis enabled, the hourly topology produces 33 small ingest messages
+(one root, four source batches, 14 materializations, and 14 Analysis signals),
+or 2,376 write/read/delete operations per day. The 14 advisory Analysis signals
+always ACK after recording a failure, including a
 malformed or version-skewed envelope recognized at the raw Queue boundary; the next
 generation and hourly ledger reconciliation recover work without consuming
 the ingest consumer's retry/DLQ budget, and an equal-generation materialization
-skip does not emit another signal. The other 15 ingest messages retain the
+skip does not emit another signal. The other 19 ingest messages retain the
 configured three retries for source reliability, but a degraded source batch
 ACKs after its complete usable child set is accepted; provider refresh waits
 for the next hourly root instead of multiplying materialization children on
 Queue redelivery. If every retryable message instead exhausts before a
-complete child handoff, the account reserves 1,080 extra reads plus 720
+complete child handoff, the account reserves 1,368 extra reads plus 912
 ingest-DLQ write/retention-delete operations.
 
 Narrative admission is deliberately slower than deterministic forecast
 publication. Each spot's earliest recommendation-bearing date refreshes
 hourly; its four later dates refresh on a three-hour spot-local cadence. That
-caps initial Surf narrative sends at 616/day. The reconciler may reissue at
+caps initial Surf narrative sends at 784/day. The reconciler may reissue at
 most 15 stale ledger jobs/hour, another 360/day. The reference config allows
 no Queue-level delivery retry and relies on the cloud ledger's bounded reissue
 for recovery. If every first delivery instead transfers to the DLQ, the source
 write/read/delete plus DLQ write and eventual retention delete cost five
-operations per send: 4,880 for all 976 admitted initial and reconciliation
+operations per send, totaling 5,720 for all 1,144 admitted initial and reconciliation
 sends. Each admission also creates one delayed watchdog whose
-write/read/delete costs three operations, at most another 2,928/day. The
+write/read/delete costs three operations, at most another 3,432/day. The
 two-minute local idle cap reserves 1,008 reads/day under the same conservative
 jitter bound used by the executable capacity test. Normal operation plus every
-delivery taking its DLQ path is therefore 12,488 operations/day. Reserving one
+delivery taking its DLQ path is therefore 14,816 operations/day. Reserving one
 additional watchdog write/read/delete for a transient pre-claim fact-read
-failure on every admitted job adds 2,928/day. A validator-rejected primary
+failure on every admitted job adds 3,432/day. A validator-rejected primary
 callback can also enqueue one immediate `fallback_requested` watchdog; reserve
-another three operations for every admitted job, or 2,928/day. The absolute
-checked envelope is therefore 18,344/day or 568,664 in a 31-day month—56.9% of
-the Paid one-million-operation inclusion.
+another three operations for every admitted job, or 3,432/day. The checked
+envelope is therefore 21,680/day or 672,080 in a 31-day month, 67.2% of the
+Paid one-million-operation inclusion.
 
 Review capacity at 700,000 projected or observed monthly Queue operations and
 stop new narrative admission before the projection reaches 900,000. Do not add
@@ -493,7 +492,7 @@ allows at most four Gemini attempts in a rolling 24 hours and 100 in a rolling
 31-day window, with one claim per job/submission. Successful raw output is
 persisted before validation/publication and replays without another provider
 call. This is deliberately a partial host-outage fallback, not a cloud replica
-of all 55 spot-dates. Current/earliest recommendation dates become eligible
+of all 70 spot-dates. Current/earliest recommendation dates become eligible
 first; later dates are tiered five minutes apart. A stable spot/date offset
 rotates the first eligible spots from day to day so the global four-call cap
 does not chronically favor catalog order. If the projection or model bill is unacceptable, deploy

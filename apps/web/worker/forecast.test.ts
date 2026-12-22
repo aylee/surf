@@ -1136,6 +1136,30 @@ describe("forecast assembly", () => {
     expect(selectedWindow.sourceFreshnessMinutes).toBe(893);
   });
 
+  it("reads the last hours of the last three-hour block without filling the following gap", async () => {
+    const now = new Date("2026-07-10T02:53:07.000Z");
+    const dates = stableThreeHourForecastTimes(now);
+    const lastStart = Date.parse(dates.at(-1)!);
+    const windAt = new Date(lastStart + 2 * 60 * 60_000).toISOString();
+    const rows = liveRows();
+    rows.wind = [{
+      ...rows.wind[0] as object,
+      forecast_at: windAt,
+      wind_speed_ms: 9,
+      wind_direction_deg: 280
+    }];
+    const captured: CapturedQuery[] = [];
+    const response = await buildForecastResponse(env(queryDb(rows, captured)), "bolinas", now, "3h");
+    expect(requireWindow(response, dates.at(-1)!).windSpeedKt).toBeCloseTo(9 * 1.94384);
+    expect(requireWindow(response, dates.at(-2)!).windSpeedKt).toBeNull();
+    expect(captured.find((query) => query.key === "wind")?.bindings.at(-1)).toBe(
+      forecastDisplayHorizonEnd(dates, "3h")
+    );
+    rows.wind = [{ ...rows.wind[0] as object, forecast_at: new Date(lastStart - 60 * 60_000).toISOString() }];
+    const missing = await buildForecastResponse(env(queryDb(rows)), "bolinas", now, "3h");
+    expect(requireWindow(missing, dates.at(-1)!).windSpeedKt).toBeNull();
+  });
+
   it("ships adapter-declared cadence and grace on every source freshness entry", async () => {
     const response = await buildForecastResponse(
       env(queryDb(liveRows())),

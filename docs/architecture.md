@@ -164,7 +164,7 @@ fixtures, and an honest confidence posture all travel together.
 3. Each source batch attempts all five public adapters with only its configured
    spots and their operational NDBC stations. The current exact worst-case
    external-request counts, including CDIP metadata `HEAD` fallbacks, are
-   36/36/25 and are locked below the Free Worker limit by tests. CO-OPS, NWS
+   36/36/25/25 and are locked below the Free Worker limit by tests. CO-OPS, NWS
    grid wave, and CDIP share the exact next-midnight boundary after the fifth
    complete local date, including the 121-hour fall-back window.
 4. After every adapter attempt settles, source-run metadata and only that

@@ -112,8 +112,9 @@ never waive one of these failures.
 ## Offline model bakeoff
 
 Run model selection outside CI against production-shaped snapshots and the
-real cloud validator/renderer. Load all 55 current fact bundles (all 11 spots
-across five dates), record recommendation-free dates as intentional no-calls,
+real cloud validator/renderer. Load current fact bundles for every configured
+spot across five local dates, up to 70 in the current NorCal catalog. Record
+recommendation-free dates as intentional no-calls,
 and run each eligible generator with three seeds. The checked-in deterministic
 validator suite owns the synthetic/adversarial matrix above; it is both more
 repeatable and safer than paying a model to invent roughly 24 hostile payloads.

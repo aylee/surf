@@ -361,7 +361,7 @@ deployment.
 Then verify:
 
 - `/api/health` reports `status: ok`;
-- `/api/spots` returns the 11 reference spots;
+- `/api/spots` returns all 14 NorCal reference spots;
 - the dashboard shows current windows after ingest;
 - source freshness and low-confidence caveats are visible; and
 - the hourly trigger and Queue consumer are present in Cloudflare.

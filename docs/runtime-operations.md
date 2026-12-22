@@ -79,14 +79,14 @@ The value is intentionally bounded. A fixed Logfire sample selected
 '2026-08-10T14:40:00Z'`. Across its 912 successful Queue invocations,
 `cpu_time_ms` measured 887 ms at p99 and 1,149 ms at the maximum. Two seconds
 is 2.25 times that p99 and 74% above the observed maximum.
-At the current forecast-only cadence—one root, three source batches, and 11 spot
-materializations per hour—the nominal no-retry Queue load is capped at 21.6
+At the forecast-only cadence of one root, four source batches, and 14 spot
+materializations per hour, the nominal no-retry Queue load is capped at 27.36
 million CPU-ms in a 30-day month if every one of those jobs consumes the entire
 allowance. That remains below
 [Standard's included 30 million CPU-ms](https://developers.cloudflare.com/workers/platform/pricing/#workers).
-If optional Analysis also emits 11 `analysis-signal` messages every hour, the
-deliberately pessimistic ceiling becomes 37.44 million CPU-ms, an overage of
-about $0.15/month at current pricing. These figures are not an account billing
+If optional Analysis also emits 14 `analysis-signal` messages every hour, the
+deliberately pessimistic ceiling becomes 47.52 million CPU-ms for those
+ingest Queue jobs. These figures are not an account billing
 ceiling: scheduled, HTTP, Durable Object, retry, and Cloudflare limit-flexibility
 usage is outside this nominal calculation. Normal usage is materially lower
 because the limit is not a reservation. Increasing the guard is not the default
@@ -248,7 +248,7 @@ Expected results:
 - The optional legacy `pnpm ops:status` prints four compact `PASS` rows: HTTPS health and the exact
   serving Worker version; one active deployment at 100%; one ingest consumer
   with batch/concurrency `1/1` and the configured DLQ; and one ready read-model
-  row for each active spot/interval pair (`22/22` for the current 11-spot
+  row for each active spot/interval pair (`28/28` for the current 14-spot
   catalog). The active D1 spot IDs must exactly equal the checked-in NorCal
   catalog; a stale six-spot database cannot pass by reporting `12/12`. The
   models are checked against the latest completed source-generation watermark.
@@ -261,11 +261,11 @@ Expected results:
   nonzero. It performs one health GET
   plus exactly three read-only Wrangler operations and never triggers ingest,
   prints forecast JSON, or changes D1/Queue state.
-- `pnpm smoke:cloudflare` reports 11 spots, 22 ready read models, zero pending,
+- `pnpm smoke:cloudflare` reports 14 spots, 28 ready read models, zero pending,
   and scored forecasts. Run it once with the custom hostname and once with the
   emitted `workers.dev` origin when both are part of the deployment.
-- At the next actual `:17` cycle, inspect Logfire for the cron, source job, 11
-  serialized spot jobs, and 22 publication outcomes, with the same structured
+- At the next actual `:17` cycle, inspect Logfire for the cron, source job, 14
+  serialized spot jobs, and 28 publication outcomes, with the same structured
   `ingestId`/spot/generation evidence and no `exceededCpu`/1102 outcome.
 
 The Queue status row proves consumer serialization and DLQ wiring, not queue
@@ -623,48 +623,49 @@ until its deadline; an old active row is eligible only after both its deadline
 and retention cutoff have passed. The owner of this constant is
 `NARRATIVE_RETENTION_DAYS` in `apps/web/worker/ingest/retention.ts`.
 
-The current 11-spot, five-date planning envelope is 55 exact-fact generations
-per materially changed forecast issue; identical hourly materializations
-deduplicate rather than enqueueing another 55. The
+The 14-spot, five-date catalog provides up to 70 exact-fact candidates per
+forecast issue. Identical hourly materializations deduplicate before any
+further jobs are enqueued. The
 [Workers Paid Queue inclusion](https://developers.cloudflare.com/queues/platform/pricing/)
 is 1,000,000 account-wide operations/month. Cloudflare bills reads, writes, and
 deletes per decimal 64,000-byte chunk and adds roughly 100 bytes of message
 metadata, so the shared application envelope is capped at 60,000 serialized
 bytes to remain one chunk.
 
-The current ingest topology adds 26 small messages/hour, or 1,872 operations
-per day. Its 11 hourly Analysis signals are advisory and ACK even after a
+With Analysis enabled, ingest adds 33 small messages/hour, or 2,376 operations
+per day. Its 14 hourly Analysis signals are advisory and ACK even after a
 recorded signaling failure; raw malformed or version-skewed Analysis envelopes
 also ACK without redelivery, and an equal-generation materialization skip does
-not emit a second signal. The other 15 messages retain three source-ingest
+not emit a second signal. The other 19 messages retain three source-ingest
 retries, but a degraded source batch ACKs after its complete usable
 materialization child set is accepted; the next hourly root retries providers
-without multiplying those children. The envelope reserves another 1,080
-reads/day plus 720 ingest-DLQ write/retention deletes for failures before a
-complete child handoff. The earliest
+without multiplying those children. The envelope reserves another 1,368
+reads/day plus 912 ingest-DLQ write/retention deletes for failures before a
+complete child handoff. Forecast-only ingest totals up to 3,648 operations/day
+with this retry and DLQ reserve. With Analysis enabled, the earliest
 recommendation-bearing local date refreshes hourly, while four later dates
-refresh on a three-hour spot-local cadence: at most 616 initial narrative
+refresh on a three-hour spot-local cadence, for at most 784 initial narrative
 sends/day. Hourly reconciliation admits at most another 360 stale-ledger
 reissues. The local-primary consumer allows zero Queue-level delivery
 retries and relies on bounded D1-ledger reissue for recovery. If every first
 delivery transfers to the DLQ, its source write/read/delete, DLQ write, and
-eventual retention delete cost five operations, or 4,880 across all 976
+eventual retention delete cost five operations, or 5,720 across all 1,144
 initial and reconciliation sends. Every job also writes, delivers, and deletes
-one delayed cloud watchdog, reserving another 2,928 operations/day even though
+one delayed cloud watchdog, reserving another 3,432 operations/day even though
 most watchdogs observe a published primary and make no Gemini call. A transient
 fact read before the paid claim may enqueue exactly one replacement watchdog;
-reserving that failure for every job adds another 2,928 operations/day. The
+reserving that failure for every job adds another 3,432 operations/day. The
 local callback can also enqueue one immediate `fallback_requested` watchdog
 when its output fails the cloud validator; reserving that path for every job
-adds another 2,928 operations/day. The
+adds another 3,432 operations/day. The
 two-minute idle cap conservatively reserves 1,008 empty reads/day across hourly
 backoff resets and fastest jitter. The configured worst-case envelope is
-therefore 1,872 + 1,080 + 720 + 4,880 + 2,928 + 2,928 + 2,928 + 1,008 = 18,344
-operations/day, or 568,664 in a 31-day month. That is 56.9% of the included
+therefore 2,376 + 1,368 + 912 + 5,720 + 3,432 + 3,432 + 3,432 + 1,008 = 21,680
+operations/day, or 672,080 in a 31-day month. That is 67.2% of the included
 1,000,000 operations; ordinary successful delivery is materially lower.
 
 The Gemini claim caps intentionally provide partial host-outage coverage, not
-a cloud copy of all 55 spot-dates. Earliest recommendation dates become
+a cloud copy of all 70 spot-dates. Earliest recommendation dates become
 eligible first, future dates are tiered five minutes apart, and a stable
 spot/date offset rotates which current spots can reach the global four-call
 rolling-day cap first instead of preserving catalog order.
@@ -682,9 +683,10 @@ cease; deterministic Forecast remains available. Do not manually
 drain the DLQ as a quota workaround because that adds billed reads/deletes.
 
 At the observed complete-generation storage size of about 12.3 KB, the
-cadence-capped 616-generation/day envelope retains about 53 MB of row payload
+cadence-capped 784-generation/day envelope retains about 68 MB of row payload
 over seven days. A 50% reserve for indexes and SQLite overhead models about
-80 MB, roughly 1.6% of D1 Paid's 5 GB database before core forecast data.
+101 MB, roughly 1% of the [D1 Paid 10 GB database limit](https://developers.cloudflare.com/d1/platform/limits/)
+before core forecast data.
 Alert at 500 MB of narrative storage or 4 GB total D1 size and shorten the
 horizon or reduce admission before either threshold grows. The cutoff-leading
 `narrative_revisions(published_at, local_date)` and

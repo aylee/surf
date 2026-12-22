@@ -1,5 +1,5 @@
 import type { SpotId } from "@surf/contracts";
-import { isNorcalSpotId, NORCAL_SPOTS } from "@surf/forecast-core";
+import { isNorcalSpotId } from "@surf/forecast-core";
 
 export const SOURCE_BATCH_SCHEMA_VERSION = 1 as const;
 export const SOURCE_BATCH_MAX_SPOTS = 4;
@@ -37,23 +37,18 @@ export function sourceBatchRunSuffix(ingestId: string, batchKey: string): string
   return `${ingestId}.${batchKey}`;
 }
 
-function configuredBatches(): ConfiguredSourceBatch[] {
-  const spotIds = NORCAL_SPOTS.map(({ id }) => id);
-  const batches: ConfiguredSourceBatch[] = [];
-  for (let offset = 0; offset < spotIds.length; offset += SOURCE_BATCH_MAX_SPOTS) {
-    const canonical = canonicalSourceBatchSpotIds(
-      spotIds.slice(offset, offset + SOURCE_BATCH_MAX_SPOTS)
-    );
-    batches.push(
-      Object.freeze({
-        batchKey: sourceBatchKey(canonical),
-        spotIds: Object.freeze(canonical)
-      })
-    );
-  }
-  return batches;
-}
+// Inflight Queue messages require an exact batch match. Append new groups
+// without moving existing spots between groups.
+const batchMembership = [
+  ["obsf-north", "obsf-central", "obsf-south", "linda-mar"],
+  ["stinson", "bolinas", "rodeo-beach", "steamer-lane"],
+  ["pleasure-point", "cowells", "jacks"],
+  ["montara", "poplar-beach", "pescadero"]
+] as const;
 
 export const NORCAL_SOURCE_BATCHES: readonly ConfiguredSourceBatch[] = Object.freeze(
-  configuredBatches()
+  batchMembership.map((members) => {
+    const spotIds = Object.freeze(canonicalSourceBatchSpotIds(members));
+    return Object.freeze({ batchKey: sourceBatchKey(spotIds), spotIds });
+  })
 );

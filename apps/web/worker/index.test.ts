@@ -327,6 +327,7 @@ describe("worker api", () => {
 
   afterEach(() => {
     vi.useRealTimers();
+    vi.restoreAllMocks();
     vi.unstubAllGlobals();
   });
 
@@ -900,6 +901,7 @@ describe("worker api", () => {
     };
 
     expect(response.status).toBe(200);
+    expect(body.errors).toEqual([]);
     expect(body.status).toBe("success");
     const fixtureRowsPerSpot = 2;
     const expectedNwsWaveRows = NORCAL_SPOTS.reduce(
@@ -953,7 +955,6 @@ describe("worker api", () => {
       "ndbc:realtime2-standard-meteorological"
     ]);
     expect(body.sourceRuns.every((run) => run.recorded)).toBe(true);
-    expect(body.errors).toEqual([]);
     const terminalEntries = infoLog.mock.calls
       .map(([entry]) => JSON.parse(String(entry)))
       .filter(({ outcome }) => outcome !== undefined);

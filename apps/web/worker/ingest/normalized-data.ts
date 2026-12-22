@@ -467,7 +467,7 @@ export async function persistNwsRows(
 
     if (!context.alertsFetchSucceeded) continue;
     for (const hazard of context.hazards) {
-      const eventId = `${hazard.spotId}:${hazard.event}:${hazard.effectiveAt ?? "unknown"}:${hazard.expiresAt ?? "unknown"}`;
+      const eventId = `${hazard.spotId}:${hazard.providerId ?? `${hazard.event}:${hazard.effectiveAt ?? "unknown"}:${hazard.expiresAt ?? "unknown"}`}`;
       hazardValues.push({
         spotId: hazard.spotId,
         sourceRunId,

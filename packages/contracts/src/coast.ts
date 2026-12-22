@@ -1,0 +1,66 @@
+import { z } from "zod";
+import {
+  AlertCheckSchema,
+  ForecastHazardSchema,
+  RegionalSwellSchema,
+  ScoredForecastWindowSchema,
+  SpotIdSchema,
+  SunPhasesSchema,
+  TideEventSchema
+} from "./index.ts";
+
+export const COAST_TIMEZONE = "America/Los_Angeles";
+export const CoastDateSchema = z.iso.date().refine(
+  (date) => date >= "2000-01-01" && date <= "2099-12-31",
+  "Date must be a Pacific calendar date between 2000 and 2099"
+);
+const instant = z.iso.datetime({ offset: true });
+const sourceStatus = z.enum(["fresh", "stale", "missing", "unknown"]);
+
+export const CoastWindowSchema = z.lazy(() =>
+  ScoredForecastWindowSchema.pick({
+    waveHeightFt: true,
+    peakPeriodSec: true,
+    primaryDirectionDeg: true,
+    windSpeedKt: true,
+    windDirectionDeg: true,
+    tideFt: true,
+    confidence: true,
+    sourceFreshnessMinutes: true
+  }).extend({
+    forecastAt: instant,
+    windGustKt: z.number().nonnegative().nullable(),
+    tideTrend: z.enum(["rising", "falling", "steady", "unknown"]).nullable(),
+    surfaceCondition: z.enum(["clean", "fair", "choppy", "unknown"]).nullable(),
+    weatherSummary: z.string().nullable(),
+    waveState: ScoredForecastWindowSchema.shape.waveState.unwrap(),
+    regionalSwell: RegionalSwellSchema.nullable(),
+    sourceStatus: z.object({ wave: sourceStatus, wind: sourceStatus, tide: sourceStatus })
+  })
+);
+
+export const CoastSpotSchema = z.object({
+  spotId: z.lazy(() => SpotIdSchema),
+  generationId: z.string().nullable(),
+  generatedAt: instant.nullable(),
+  status: z.enum(["available", "missing", "invalid"]),
+  windows: z.array(CoastWindowSchema).max(25),
+  missingForecastAts: z.array(instant).max(25),
+  hazards: z.array(z.lazy(() => ForecastHazardSchema)).max(50),
+  alertCheck: z.lazy(() => AlertCheckSchema).nullable(),
+  sunPhases: z.lazy(() => SunPhasesSchema).nullable(),
+  tideEvents: z.array(z.lazy(() => TideEventSchema))
+});
+
+export const CoastResponseSchema = z.object({
+  date: CoastDateSchema,
+  timezone: z.literal(COAST_TIMEZONE),
+  interval: z.literal("1h"),
+  startAt: instant,
+  endAt: instant,
+  spots: z.array(CoastSpotSchema)
+});
+
+export type CoastWindow = z.infer<typeof CoastWindowSchema>;
+export type CoastSpot = z.infer<typeof CoastSpotSchema>;
+export type CoastResponse = z.infer<typeof CoastResponseSchema>;

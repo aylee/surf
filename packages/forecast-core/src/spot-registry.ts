@@ -99,6 +99,7 @@ export type NorcalSpotProfile = SpotProfile & {
 
 const checkedAt = "2026-07-08";
 const expansionCheckedAt = "2026-08-09";
+const sanMateoCheckedAt = "2026-12-21";
 
 const evidence = {
   ndbc46026: {
@@ -192,6 +193,34 @@ const evidence = {
     checkedAt: expansionCheckedAt,
     notes: "Official location map names SC117 as Pleasure Point and SC149 as Steamer Lane; no distinct Cowell's or Jack's/38th named output point is published."
   },
+  cdipMopSanMateo: {
+    id: "cdip-mop-san-mateo",
+    label: "CDIP MOP San Mateo County transects",
+    url: "https://cdip.ucsd.edu/mops/?xitem=countymap&moplist=San_Mateo_County",
+    checkedAt: sanMateoCheckedAt,
+    notes: "Official transects and named locations identify SM337 at Montara, SM265 at Poplar, and SM141 at Pescadero. Per-point forecast metadata confirms the modeled coordinates, depths, and shore normals."
+  },
+  montaraStateBeach: {
+    id: "montara-state-beach",
+    label: "California State Parks Montara State Beach",
+    url: "https://www.parks.ca.gov/?page_id=532",
+    checkedAt: sanMateoCheckedAt,
+    notes: "Identifies the sandy, west-facing beach and its two bluff access points on Highway 1."
+  },
+  poplarBeach: {
+    id: "half-moon-bay-poplar-beach",
+    label: "Half Moon Bay Poplar Beach",
+    url: "https://www.halfmoonbay.gov/1115/Beaches",
+    checkedAt: sanMateoCheckedAt,
+    notes: "The City identifies Poplar Beach at the western end of Poplar Street. The reference pin represents its north beach segment, near the SM265 shore transect."
+  },
+  pescaderoStateBeach: {
+    id: "pescadero-state-beach",
+    label: "California State Parks Pescadero State Beach",
+    url: "https://www.parks.ca.gov/?page_id=522",
+    checkedAt: sanMateoCheckedAt,
+    notes: "Identifies the sandy ocean beach north of the rocky tidal zone. The reference pin is on the ocean side of the marsh at the SM141 shore transect."
+  },
   coops9414290: {
     id: "coops-9414290",
     label: "CO-OPS 9414290 San Francisco",
@@ -203,8 +232,8 @@ const evidence = {
     id: "coops-9414131",
     label: "CO-OPS 9414131 Pillar Point Harbor",
     url: "https://api.tidesandcurrents.noaa.gov/mdapi/prod/webapi/stations/9414131.json",
-    checkedAt,
-    notes: "Pillar Point Harbor tide station; public prediction endpoint returned hilo tide predictions."
+    checkedAt: sanMateoCheckedAt,
+    notes: "Pillar Point Harbor harmonic tide station; the public prediction endpoint returned both hourly and official high/low MLLW predictions."
   },
   coops9414958: {
     id: "coops-9414958",
@@ -351,6 +380,19 @@ const observedSources = {
 
 const CDIP_MOP_BASE = "https://thredds.cdip.ucsd.edu/thredds";
 
+const sanMateoObservedSources: ObservedWaveSourceMapping[] = [
+  {
+    ...observedSources.ndbc46012,
+    role: "primary",
+    notes: "Half Moon Bay offshore buoy is the preferred regional context when fresh."
+  },
+  {
+    ...observedSources.ndbc46026,
+    role: "secondary",
+    notes: "San Francisco offshore buoy supplies regional backup when 46012 is unavailable or stale."
+  }
+];
+
 function cdipMop(
   modelRegion: "sf" | "nocal",
   observedStationIds: string[],
@@ -407,7 +449,7 @@ const coopsTideStations = {
     lon: -122.48217,
     predictionVerified: true,
     evidence: [evidence.coops9414131],
-    notes: "Closest verified public tide-prediction station for Linda Mar / Pacifica."
+    notes: "Shared regional tide reference for Linda Mar and the San Mateo pilot; heights and extrema are predictions for Pillar Point Harbor."
   },
   bolinasLagoon: {
     capability: "tide",
@@ -983,6 +1025,138 @@ const norcalSpots: NorcalSpotProfile[] = [
         forecastZone: "PZZ535",
         breakingHeightScale: 1,
         notes: "Shared verified SC117-area MTR Monterey Bay cell; no distinct NWS grid or break-scale precision is claimed for Jack's."
+      })
+    }
+  },
+  {
+    id: "montara",
+    name: "Montara State Beach",
+    aliases: ["Montara", "Montara Beach"],
+    region: "norcal",
+    lat: 37.5442,
+    lon: -122.5168,
+    timezone: "America/Los_Angeles",
+    shoreNormalDeg: 299,
+    bestSwellDeg: { minDeg: 269, maxDeg: 329 },
+    workableSwellDeg: { minDeg: 239, maxDeg: 359 },
+    bestPeriodSec: { min: 10, max: 18 },
+    bestTideFt: { min: 1, max: 5 },
+    offshoreWindFromDeg: { minDeg: 74, maxDeg: 164 },
+    maxGoodWindKt: 8,
+    maxOkWindKt: 15,
+    notes: "Uncalibrated exposed beach reference. Shore facing follows the CDIP transect. Tide and wind preferences are cold-start priors.",
+    sourceMap: {
+      observedWave: sanMateoObservedSources,
+      cdipMop: cdipMop(
+        "nocal",
+        [],
+        {
+          id: "SM337",
+          lat: 37.54602,
+          lon: -122.52094,
+          waterDepthM: 15.02,
+          shoreNormalDeg: 299.01,
+          nearshoreHeightScale: 1,
+          relationship: "direct_nearshore_point"
+        },
+        "SM337 is CDIP's named Montara transect, with modeled Hs at 15.02 m depth. Unity exposure is an uncalibrated baseline.",
+        [evidence.cdipMopSanMateo, evidence.montaraStateBeach]
+      ),
+      coopsTide: coopsTideStations.pillarPoint,
+      nwsWaveGrid: nwsWaveGrid({
+        gridX: 79,
+        gridY: 96,
+        lookupPoint: { lat: 37.546, lon: -122.5209 },
+        breakingHeightScale: 1,
+        notes: "PZZ545 marine cell at SM337 carries nonzero wave guidance. Unity scale is the uncalibrated fallback."
+      })
+    }
+  },
+  {
+    id: "poplar-beach",
+    name: "Poplar Beach",
+    aliases: ["Poplar", "Poplar Beach Half Moon Bay"],
+    region: "norcal",
+    lat: 37.4596,
+    lon: -122.4457,
+    timezone: "America/Los_Angeles",
+    shoreNormalDeg: 260,
+    bestSwellDeg: { minDeg: 230, maxDeg: 290 },
+    workableSwellDeg: { minDeg: 200, maxDeg: 320 },
+    bestPeriodSec: { min: 10, max: 18 },
+    bestTideFt: { min: 1, max: 5 },
+    offshoreWindFromDeg: { minDeg: 35, maxDeg: 125 },
+    maxGoodWindKt: 8,
+    maxOkWindKt: 15,
+    notes: "Uncalibrated north beach reference. The named 15 m model point is offshore in Half Moon Bay and represents this stretch of coast. Tide and wind preferences are cold-start priors.",
+    sourceMap: {
+      observedWave: sanMateoObservedSources,
+      cdipMop: cdipMop(
+        "nocal",
+        [],
+        {
+          id: "SM265",
+          lat: 37.4604,
+          lon: -122.46095,
+          waterDepthM: 15,
+          shoreNormalDeg: 260.03,
+          nearshoreHeightScale: 1,
+          relationship: "direct_nearshore_point"
+        },
+        "SM265 is CDIP's named Poplar transect. Its 15 m point sits about 1.35 km seaward of the north beach pin. Unity exposure is an uncalibrated baseline.",
+        [evidence.cdipMopSanMateo, evidence.poplarBeach]
+      ),
+      coopsTide: coopsTideStations.pillarPoint,
+      nwsWaveGrid: nwsWaveGrid({
+        gridX: 80,
+        gridY: 92,
+        lookupPoint: { lat: 37.4604, lon: -122.461 },
+        breakingHeightScale: 1,
+        notes: "PZZ545 marine cell at SM265 carries nonzero wave guidance. Wind and alerts use the separate shoreline point."
+      })
+    }
+  },
+  {
+    id: "pescadero",
+    name: "Pescadero State Beach",
+    aliases: ["Pescadero", "Pescadero Beach"],
+    region: "norcal",
+    lat: 37.2657,
+    lon: -122.413,
+    timezone: "America/Los_Angeles",
+    shoreNormalDeg: 282.5,
+    bestSwellDeg: { minDeg: 252.5, maxDeg: 312.5 },
+    workableSwellDeg: { minDeg: 222.5, maxDeg: 342.5 },
+    bestPeriodSec: { min: 10, max: 18 },
+    bestTideFt: { min: 1, max: 5 },
+    offshoreWindFromDeg: { minDeg: 57.5, maxDeg: 147.5 },
+    maxGoodWindKt: 8,
+    maxOkWindKt: 15,
+    notes: "Uncalibrated open beach reference at the SM141 transect. Tide and wind preferences are cold-start priors.",
+    sourceMap: {
+      observedWave: sanMateoObservedSources,
+      cdipMop: cdipMop(
+        "nocal",
+        [],
+        {
+          id: "SM141",
+          lat: 37.26681,
+          lon: -122.41929,
+          waterDepthM: 15.02,
+          shoreNormalDeg: 282.5,
+          nearshoreHeightScale: 1,
+          relationship: "direct_nearshore_point"
+        },
+        "SM141 is CDIP's named Pescadero transect, with modeled Hs at 15.02 m depth. Unity exposure is an uncalibrated baseline.",
+        [evidence.cdipMopSanMateo, evidence.pescaderoStateBeach]
+      ),
+      coopsTide: coopsTideStations.pillarPoint,
+      nwsWaveGrid: nwsWaveGrid({
+        gridX: 80,
+        gridY: 83,
+        lookupPoint: { lat: 37.2668, lon: -122.4193 },
+        breakingHeightScale: 1,
+        notes: "PZZ545 marine cell at SM141 carries nonzero wave guidance. Pillar Point tides are regional context for this reach."
       })
     }
   }

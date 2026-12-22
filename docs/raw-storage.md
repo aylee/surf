@@ -120,10 +120,10 @@ bytes, reused objects, source/run identity, logical availability, metadata expir
 to measure growth; it excludes reused bodies. Use metadata inventory totals for
 actual physical storage; sum raw D1 bytes only to measure logical evidence.
 
-The nominal 11-spot topology has three source batches and five providers:
-4 captures/day × 3 batches × 5 providers × 2 MiB = **120 MiB/day** before
+The nominal 14-spot topology has four source batches and five providers.
+4 captures/day × 4 batches × 5 providers × 2 MiB = **160 MiB/day** before
 compression and sharing. Thirty days plus a typical one-day lifecycle delay
-models roughly 3,720 MiB at nominal cadence, plus gzip overhead and metadata.
+models roughly 4,960 MiB at nominal cadence, plus gzip overhead and metadata.
 This is a capacity envelope, not a hard bucket cap: up to three Queue retries,
 changed responses on retries, repeated manual ingests, and delayed deletion can
 increase it. Compression/sharing should materially reduce measured storage;

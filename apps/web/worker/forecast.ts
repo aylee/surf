@@ -1,6 +1,9 @@
 import {
   ForecastResponseSchema,
+  ageAlertCheck,
+  ageRegionalSwell,
   freshnessVerdict,
+  type AlertCheck,
   type CalibrationStatus,
   type FieldResolution,
   type ForecastInterval,
@@ -8,6 +11,7 @@ import {
   type ForecastIssueDelta,
   type ForecastResponse,
   type ForecastWindowInput,
+  type RegionalSwell,
   type ScoredForecastWindow,
   type SourceCapability,
   type SourceFreshness,
@@ -52,7 +56,8 @@ import {
 import {
   NWS_GRID_WAVE_EXPECTED_CADENCE_MINUTES,
   NWS_GRID_WAVE_GRACE_MINUTES,
-  NWS_GRID_WAVE_SOURCE_ID
+  NWS_GRID_WAVE_SOURCE_ID,
+  regionalSwellValuesAt
 } from "./adapters/nws-grid-wave";
 import type { Env } from "./index";
 import { boundedErrorName } from "./logging";
@@ -95,6 +100,7 @@ type WindRow = {
   gust_ms: number | null;
   weather_summary: string | null;
   source_run_id: string | null;
+  period_end_at?: string | null;
 };
 
 type WaveRow = {
@@ -120,6 +126,16 @@ type HazardRow = {
   ends_at: string | null;
   headline: string;
   source_run_id: string | null;
+  event_type?: string | null;
+  severity?: string | null;
+  product_expires_at?: string | null;
+};
+
+type HazardQueryRow = Omit<HazardRow, "headline"> & {
+  spot_id: SpotId;
+  headline: string | null;
+  checked_at: string | null;
+  check_status: AlertCheck["status"] | null;
 };
 
 type ObservationRow = {
@@ -181,6 +197,7 @@ type WavePayload = {
   secondarySwellHeightM?: unknown;
   secondarySwellPeriodS?: unknown;
   secondarySwellDirectionDeg?: unknown;
+  regionalSwellLayers?: Parameters<typeof regionalSwellValuesAt>[0];
 };
 
 function asRows<T>(result: D1Result<T>): T[] {
@@ -412,10 +429,10 @@ export function preferredWaveAt(
 function worstWindInWindowFromIndex(
   index: TimeIndex<WindRow>,
   startMs: number,
+  endMs: number,
   spot: NorcalSpotProfile
 ): WindRow | null {
   if (!Number.isFinite(startMs)) return null;
-  const endMs = startMs + 3 * HOUR_MS;
   const first = lowerBoundByTime(index.rows, startMs);
   const severity = { unknown: -1, clean: 0, fair: 1, choppy: 2 } as const;
   let worstComplete: { timedRow: TimedRow<WindRow>; severity: number; speedMs: number } | null = null;
@@ -450,9 +467,7 @@ function worstWindInWindowFromIndex(
     }
   }
 
-  return worstComplete?.timedRow.row ??
-    fastest?.timedRow.row ??
-    closestByTimeIndex(index, startMs, 90 * 60 * 1000);
+  return worstComplete?.timedRow.row ?? fastest?.timedRow.row ?? null;
 }
 
 type SourceRunIndex = {
@@ -592,6 +607,36 @@ function swellComponent(heightM: unknown, periodS: unknown, directionDeg: unknow
   const parsedDirection = finiteNumber(directionDeg);
   if (heightFt === null && parsedPeriod === null && parsedDirection === null) return null;
   return { heightFt, periodSec: parsedPeriod, directionDeg: parsedDirection };
+}
+
+function regionalSwellAt(
+  selection: WaveSelection,
+  payload: WavePayload,
+  timeMs: number,
+  expectedUrl: string,
+  now: Date
+): { swell: RegionalSwell; values: ReturnType<typeof regionalSwellValuesAt>["values"] } | null {
+  if (!payload.regionalSwellLayers || payload.sourceUrl !== expectedUrl ||
+    typeof payload.sourceUpdatedAt !== "string" || payload.sourceUpdatedAt !== selection.row.model_cycle_at) return null;
+  const { values, startMs, endMs } = regionalSwellValuesAt(
+    payload.regionalSwellLayers, timeMs, Date.parse(selection.validFrom), Date.parse(selection.validTo)
+  );
+  const { primarySwellHeight, wavePeriod, primarySwellDirection, secondarySwellHeight, wavePeriod2, secondarySwellDirection } = values;
+  return {
+    values,
+    swell: ageRegionalSwell({
+      primary: primarySwellHeight !== null && wavePeriod !== null && primarySwellDirection !== null
+        ? swellComponent(primarySwellHeight, wavePeriod, primarySwellDirection) : null,
+      secondary: secondarySwellHeight !== null && wavePeriod2 !== null && secondarySwellDirection !== null
+        ? swellComponent(secondarySwellHeight, wavePeriod2, secondarySwellDirection) : null,
+      sourceUpdatedAt: payload.sourceUpdatedAt,
+      sourceUrl: expectedUrl,
+      validFrom: new Date(startMs).toISOString(),
+      validTo: new Date(endMs).toISOString(),
+      freshness: "late",
+      freshnessMinutes: null
+    }, now)
+  };
 }
 
 function activeHazardsAt(
@@ -862,6 +907,7 @@ type ForecastSourceRows = {
   waveRows: WaveRow[];
   observationRows: ObservationRow[];
   hazardRows: HazardRow[];
+  alertCheck: AlertCheck;
   sourceRuns: SourceRunRow[];
   forecastIssues: ForecastIssueRow[];
   forecastSnapshotRows: ForecastSnapshotRow[];
@@ -879,6 +925,90 @@ function preparedQuery(
 ): D1PreparedStatement {
   const statement = db.prepare(sql);
   return bindings.length > 0 ? statement.bind(...bindings) : statement;
+}
+
+function prepareAlertsForSpots(
+  db: D1Database,
+  spotIds: readonly SpotId[],
+  { startAt, endAt }: { startAt: string; endAt: string },
+  now: Date
+): D1PreparedStatement {
+  // Keep clear, failed, and aging checks independent from the retained event
+  // rows. The bounded run slice also reads legacy successful checks.
+  return preparedQuery(db, `with requested as (select value as spot_id from json_each(?)),
+    recent_runs as (
+      select id, started_at, completed_at, metadata_json
+      from source_runs
+      where started_at >= ? and started_at <= ? and source_id = '${NWS_POINT_SOURCE_ID}'
+        and completed_at is not null and json_valid(metadata_json)
+    ), alert_attempts as (
+      select spots.spot_id, run.id, run.started_at, run.completed_at,
+        case when exists (select 1 from json_each(run.metadata_json, '$.metadata.alertsFetchSucceededSpotIds')
+          where value = spots.spot_id) then 'succeeded' else 'failed' end as check_status
+      from recent_runs as run cross join requested as spots
+      where exists (select 1 from json_each(run.metadata_json, '$.metadata.alertsFetchSucceededSpotIds')
+          where value = spots.spot_id)
+        or exists (select 1 from json_each(run.metadata_json, '$.metadata.alertsFetchFailedSpotIds')
+          where value = spots.spot_id)
+    ), latest_attempts as (
+      select *, row_number() over (partition by spot_id order by started_at desc, completed_at desc, id desc) as rank
+      from alert_attempts
+    ), matching_hazards as (
+      select spot_id, source_id, starts_at, ends_at, headline, source_run_id, event_type, severity,
+        case when json_valid(payload_json) then json_extract(payload_json, '$.productExpiresAt') end as product_expires_at,
+        row_number() over (partition by spot_id order by starts_at asc, event_id asc) as rank
+      from hazard_events
+      where spot_id in (select spot_id from requested)
+        and (ends_at is null or ends_at > ?) and (starts_at is null or starts_at < ?)
+    )
+    select spots.spot_id, source_id, starts_at, ends_at, headline, source_run_id, event_type, severity,
+      product_expires_at,
+      completed_at as checked_at, check_status
+    from requested as spots
+    left join matching_hazards as hazards on hazards.spot_id = spots.spot_id and hazards.rank <= 50
+    left join latest_attempts as attempts on attempts.spot_id = spots.spot_id and attempts.rank = 1
+    order by spots.spot_id, hazards.rank`,
+    JSON.stringify(spotIds), new Date(now.getTime() - 24 * HOUR_MS).toISOString(), now.toISOString(), startAt, endAt);
+}
+
+function alertCheckFor(row: HazardQueryRow | undefined, now: Date): AlertCheck {
+  return ageAlertCheck({
+    checkedAt: row?.checked_at ?? null,
+    status: row?.check_status ?? "unknown",
+    freshness: "late",
+    freshnessMinutes: null
+  }, now);
+}
+
+function forecastHazardFor(row: HazardRow): ForecastHazard {
+  return {
+    headline: row.headline,
+    startsAt: row.starts_at,
+    endsAt: row.ends_at,
+    sourceId: row.source_id,
+    sourceRunId: row.source_run_id,
+    eventType: row.event_type ?? undefined,
+    severity: row.severity ?? undefined,
+    productExpiresAt: row.product_expires_at ?? undefined
+  };
+}
+
+export async function readCoastAlerts(
+  db: D1Database,
+  spotIds: readonly SpotId[],
+  range: { startAt: string; endAt: string },
+  now: Date
+): Promise<Partial<Record<SpotId, { hazards: ForecastHazard[]; alertCheck: AlertCheck }>>> {
+  const result: Partial<Record<SpotId, { hazards: ForecastHazard[]; alertCheck: AlertCheck }>> = {};
+  if (spotIds.length === 0) return result;
+  const rows = asRows(await prepareAlertsForSpots(db, spotIds, range, now).all<HazardQueryRow>());
+  for (const row of rows) {
+    const entry = result[row.spot_id] ??= { hazards: [], alertCheck: alertCheckFor(row, now) };
+    if (row.headline?.trim() && row.source_id?.trim()) {
+      entry.hazards.push(forecastHazardFor({ ...row, headline: row.headline }));
+    }
+  }
+  return result;
 }
 
 const WAVE_ROW_COLUMNS = `source_id, forecast_at, model_cycle_at, nearshore_height_m,
@@ -1048,13 +1178,15 @@ async function loadForecastSourceRows(
     ),
     preparedQuery(
       db,
-      `select forecast_at, model_cycle_at, wind_speed_ms, wind_direction_deg, gust_ms, weather_summary, source_run_id
+      `select forecast_at, model_cycle_at, wind_speed_ms, wind_direction_deg, gust_ms, weather_summary, source_run_id,
+         case when json_valid(payload_json) then json_extract(payload_json, '$.periodEndAt') end as period_end_at
        from wind_forecasts
-       where spot_id = ? and forecast_at >= ? and forecast_at <= ?
+       where spot_id = ?1 and forecast_at >= ?2 and forecast_at < ?3
+         and created_at = (select max(created_at) from wind_forecasts where spot_id = ?1)
        order by forecast_at asc`,
       spotId,
       horizonStart,
-      horizonEnd
+      displayHorizonEnd
     ),
     preparedQuery(
       db,
@@ -1079,18 +1211,7 @@ async function loadForecastSourceRows(
       spotId,
       new Date(now.getTime() - 24 * 60 * 60 * 1000).toISOString()
     ),
-    preparedQuery(
-      db,
-      `select source_id, starts_at, ends_at, headline, source_run_id
-       from hazard_events
-       where spot_id = ?
-         and (ends_at is null or ends_at > ?)
-         and (starts_at is null or starts_at < ?)
-       order by starts_at asc`,
-      spotId,
-      horizonStart,
-      displayHorizonEnd
-    ),
+    prepareAlertsForSpots(db, [spotId], { startAt: horizonStart, endAt: displayHorizonEnd }, now),
     preparedQuery(
       db,
       `select issue_id, issued_at
@@ -1134,7 +1255,10 @@ async function loadForecastSourceRows(
     ...fallbackWaveRows
   ]);
   const observationRows = asRows(results[4] as D1Result<ObservationRow>);
-  const hazardRows = asRows(results[5] as D1Result<HazardRow>);
+  const alertRows = asRows(results[5] as D1Result<HazardQueryRow>);
+  const hazardRows: HazardRow[] = alertRows.flatMap((row) =>
+    row.headline?.trim() && row.source_id?.trim() ? [{ ...row, headline: row.headline }] : []
+  );
   const forecastIssues = asRows(results[6] as D1Result<ForecastIssueRow>);
   // Source-run freshness is reference-driven. Global recency windows can evict
   // the still-authoritative run for a retained tide, wind, wave, observation,
@@ -1181,6 +1305,7 @@ async function loadForecastSourceRows(
     waveRows,
     observationRows,
     hazardRows,
+    alertCheck: alertCheckFor(alertRows[0], now),
     sourceRuns,
     forecastIssues,
     forecastSnapshotRows
@@ -1219,6 +1344,7 @@ export async function buildForecastResponse(
       waveRows: loadedWaveRows,
       observationRows,
       hazardRows: loadedHazardRows,
+      alertCheck,
       sourceRuns,
       forecastIssues,
       forecastSnapshotRows
@@ -1256,7 +1382,8 @@ export async function buildForecastResponse(
       );
     });
     const windRows = loadedWindRows.filter((row) =>
-      within(row.forecast_at, horizonStartMs, horizonEndMs)
+      within(row.forecast_at, horizonStartMs, displayHorizonEndMs - 1) &&
+      (!row.period_end_at || row.period_end_at > row.forecast_at)
     );
     const waveRows = loadedWaveRows.filter((row) =>
       within(row.forecast_at, waveHorizonStartMs, waveHorizonEndMs)
@@ -1273,18 +1400,20 @@ export async function buildForecastResponse(
     const observedSources = getOperationalObservedWaveSources(spot);
     const observation = preferredObservation(observedSources, observationRows, now);
     const observations = recentObservationSummaries(observedSources, observationRows, now);
-    const displayIntervalMinutes = interval === "1h" ? 60 : 180;
-    const forecastSlots = forecastTimes.map((forecastAt) => {
+    const forecastSlots = forecastTimes.map((forecastAt, index) => {
       const timeMs = Date.parse(forecastAt);
       return {
         forecastAt,
         timeMs,
-        displayValidTo: new Date(timeMs + displayIntervalMinutes * 60_000).toISOString()
+        displayValidTo: forecastTimes[index + 1] ?? displayHorizonEnd!
       };
     });
     const tideIndex = createTimeIndex(tideRows, (row) => row.forecast_at);
     const windIndex = createTimeIndex(windRows, (row) => row.forecast_at);
     const waveSelectionsByTime = preferredWaveSelectionsAt(waveRows, forecastSlots, spot.timezone);
+    const regionalSelections = preferredWaveSelectionsAt(
+      waveRows.filter((row) => row.source_id === NWS_GRID_WAVE_SOURCE_ID), forecastSlots, spot.timezone
+    );
     const waveDetailsFor = createWaveDetailsLookup();
     const hazardsByTime = activeHazardsAt(hazardRows, forecastSlots);
     const sourceRunIndex = createSourceRunIndex(sourceRuns);
@@ -1313,17 +1442,24 @@ export async function buildForecastResponse(
     );
 
     const windows: ScoredForecastWindow[] = forecastSlots.map(({ forecastAt, timeMs, displayValidTo }) => {
+      const displayEndMs = Date.parse(displayValidTo);
+      const displayIntervalMinutes = Math.round((displayEndMs - timeMs) / 60_000);
       const tide = interval === "1h"
         ? tideIndex.exact.get(timeMs) ?? null
         : closestByTimeIndex(tideIndex, timeMs, 90 * 60 * 1000);
       const wind = interval === "1h"
         ? windIndex.exact.get(timeMs) ?? null
-        : worstWindInWindowFromIndex(windIndex, timeMs, spot);
+        : worstWindInWindowFromIndex(windIndex, timeMs, displayEndMs, spot);
       const waveSelection = waveSelectionsByTime.get(timeMs) ?? null;
       const selectedWave = waveSelection?.row ?? null;
       const hazards = hazardsByTime.get(timeMs) ?? [];
       const waveDetails = selectedWave ? waveDetailsFor(selectedWave) : null;
       const payload = waveDetails?.payload ?? {};
+      const regionalSelection = regionalSelections.get(timeMs);
+      const regionalPayload = regionalSelection ? waveDetailsFor(regionalSelection.row).payload : null;
+      const regional = regionalSelection && regionalPayload
+        ? regionalSwellAt(regionalSelection, regionalPayload, timeMs, spot.sourceMap.nwsWaveGrid.forecastGridData, now)
+        : null;
       const waveClassification = waveDetails?.classification ?? null;
       // Unknown or malformed semantics fail closed: the raw row remains visible
       // through freshness/caveats, but it cannot produce a numeric surf call.
@@ -1335,14 +1471,23 @@ export async function buildForecastResponse(
           : null;
       const waveSourceUpdatedAt = waveDetails?.sourceUpdatedAt ?? selectedWave?.model_cycle_at ?? null;
       const waveHeightFt = metersToFeet(wave?.nearshore_height_m ?? null);
-      const peakPeriodSec = wave?.swell_period_s ?? wave?.peak_period_s ?? null;
-      const primaryDirectionDeg = wave?.swell_direction_deg ?? wave?.primary_direction_deg ?? null;
+      const usesCurrentRegional = wave?.source_id === NWS_GRID_WAVE_SOURCE_ID && payload.regionalSwellLayers !== undefined;
+      const peakPeriodSec = usesCurrentRegional
+        ? regional?.values.wavePeriod ?? null
+        : wave?.swell_period_s ?? wave?.peak_period_s ?? null;
+      const primaryDirectionDeg = usesCurrentRegional
+        ? regional?.values.primarySwellDirection ?? null
+        : wave?.swell_direction_deg ?? wave?.primary_direction_deg ?? null;
       const windSpeedKt = msToKt(wind?.wind_speed_ms ?? null);
       const windGustKt = msToKt(wind?.gust_ms ?? null);
       const windDirectionDeg = wind?.wind_direction_deg ?? null;
       const weatherSummary = wind?.weather_summary ?? null;
       const activeCapabilities: SourceCapability[] = [];
       const caveats: string[] = [];
+
+      if (regionalPayload?.regionalSwellLayers && !regional) {
+        caveats.push("NWS regional swell issue or source cell did not match the forecast row.");
+      }
 
       if (selectedWave && !waveClassification) {
         caveats.push(
@@ -1375,6 +1520,7 @@ export async function buildForecastResponse(
         tide?.source_run_id,
         wind?.source_run_id,
         wave?.source_run_id,
+        regional ? regionalSelection?.row.source_run_id : null,
         observationSupportsWindow ? observation?.row.source_run_id : null,
         ...hazards.map((hazard) => hazard.source_run_id)
       );
@@ -1479,7 +1625,7 @@ export async function buildForecastResponse(
           sourceId: wave.source_id,
           provider: "NOAA/NWS MTR coastal grid",
           sourceUrl,
-          sourceUpdatedAt: wave.model_cycle_at,
+          sourceUpdatedAt: waveSourceUpdatedAt ?? wave.model_cycle_at,
           rawSignificantHeightFt,
           breakingHeightScale,
           estimatedBreakingHeightFt: waveHeightFt,
@@ -1583,14 +1729,14 @@ export async function buildForecastResponse(
       const windAvailable = Boolean(wind && windSpeedKt !== null && windDirectionDeg !== null);
       const tideAvailable = Boolean(tide);
       const waveAvailable = Boolean(waveState);
-      const primarySwell = wave?.source_id === CDIP_MOP_SOURCE_ID
+      const primarySwell = usesCurrentRegional ? regional?.swell.primary ?? null : wave?.source_id === CDIP_MOP_SOURCE_ID
         ? null
         : swellComponent(
             wave?.swell_height_m ?? payload.primarySwellHeightM,
             wave?.swell_period_s ?? payload.primarySwellPeriodS,
             wave?.swell_direction_deg ?? payload.primarySwellDirectionDeg
           );
-      const secondarySwell = wave?.source_id === CDIP_MOP_SOURCE_ID
+      const secondarySwell = usesCurrentRegional ? regional?.swell.secondary ?? null : wave?.source_id === CDIP_MOP_SOURCE_ID
         ? null
         : swellComponent(
             payload.secondarySwellHeightM,
@@ -1602,6 +1748,9 @@ export async function buildForecastResponse(
         ? tideIndex.timeByRow.get(tide) ?? Date.parse(tideValidFrom)
         : timeMs;
       const tideValidTo = new Date(tideValidFromMs + HOUR_MS).toISOString();
+      const windValidFrom = wind?.forecast_at ?? forecastAt;
+      const windValidFromMs = Date.parse(windValidFrom);
+      const windValidTo = wind?.period_end_at ?? new Date(windValidFromMs + HOUR_MS).toISOString();
 
       return {
         ...score,
@@ -1627,6 +1776,7 @@ export async function buildForecastResponse(
         caveats,
         primarySwell,
         secondarySwell,
+        regionalSwell: regional?.swell ?? null,
         waveProvenance,
         waveState,
         resolution: {
@@ -1643,11 +1793,11 @@ export async function buildForecastResponse(
           }),
           wind: resolutionFor({
             available: windAvailable,
-            sourceIntervalMinutes: 60,
+            sourceIntervalMinutes: Math.max(1, Math.round((Date.parse(windValidTo) - windValidFromMs) / 60_000)),
             displayIntervalMinutes,
             method: interval === "1h" ? "exact" : "aggregated",
-            validFrom: forecastAt,
-            validTo: displayValidTo
+            validFrom: windValidFrom,
+            validTo: windValidTo
           }),
           tide: resolutionFor({
             available: tideAvailable,
@@ -1678,16 +1828,7 @@ export async function buildForecastResponse(
         sourceRunId: row.source_run_id
       }];
     });
-    const forecastHazards: ForecastHazard[] = hazardRows.flatMap((row) => {
-      if (!row.headline.trim() || !row.source_id.trim()) return [];
-      return [{
-        headline: row.headline,
-        startsAt: row.starts_at,
-        endsAt: row.ends_at,
-        sourceId: row.source_id,
-        sourceRunId: row.source_run_id
-      }];
-    });
+    const forecastHazards = hazardRows.map(forecastHazardFor);
 
     return publicForecastResponse({
       spot,
@@ -1699,6 +1840,7 @@ export async function buildForecastResponse(
       observations,
       tideEvents,
       hazards: forecastHazards,
+      alertCheck,
       sunPhases,
       issueDelta: issueDelta(forecastIssues, forecastSnapshotRows)
     });

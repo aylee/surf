@@ -322,8 +322,13 @@ export async function runNorcalIngest(
     { items: [], errors: [] },
     { items: [], errors: [] }
   ];
+  // A local manual run fetches the complete catalog in one invocation. Give
+  // its diagnostics the same aggregate budget as the equivalent queue batches.
+  const captureBatchCount = options.kind === "manual-ingest" && options.spotIds === undefined
+    ? NORCAL_SOURCE_BATCHES.length
+    : 1;
   const sourceFetcher = (index: number, maxBytes?: number): SourceFetch =>
-    captureRaw ? capturingFetcher(baseFetcher, captures[index]!, maxBytes) : baseFetcher;
+    captureRaw ? capturingFetcher(baseFetcher, captures[index]!, maxBytes, captureBatchCount) : baseFetcher;
   const [coops, nws, nwsWave, cdipMop, ndbc] = await Promise.all([
     fetchCoopsTidePredictionsForSpots(spots, {
       fetcher: sourceFetcher(0),

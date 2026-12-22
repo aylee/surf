@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { capturingFetcher, persistRawArtifacts } from "./raw-artifacts";
-import { RAW_ARTIFACT_PROVIDER_PREFIXES, RAW_CAPTURE_BATCH_LIMIT_BYTES, rawArtifactsAvailableUntil, rawArtifactMetadataExpiresAt, shouldCaptureRawArtifacts } from "./raw-policy";
+import { RAW_ARTIFACT_PROVIDER_PREFIXES, RAW_CAPTURE_BATCH_LIMIT_BYTES, RAW_CAPTURE_MAX_RESPONSES, rawArtifactsAvailableUntil, rawArtifactMetadataExpiresAt, shouldCaptureRawArtifacts } from "./raw-policy";
 import type { CaptureBuffer } from "./types";
 
 describe("bounded raw diagnostic capture", () => {
@@ -75,6 +75,33 @@ describe("bounded raw diagnostic capture", () => {
     expect(captures.items.reduce((sum, capture) => sum + capture.body.byteLength, 0))
       .toBeLessThanOrEqual(RAW_CAPTURE_BATCH_LIMIT_BYTES);
     expect(captures.errors.length).toBeGreaterThan(0);
+  });
+
+  it("gives a multi-batch capture the combined response budget", async () => {
+    const captures: CaptureBuffer = { items: [], errors: [] };
+    const fetcher = capturingFetcher(async () => new Response("sample"), captures, undefined, 2);
+    const responses = await Promise.all(Array.from(
+      { length: 2 * RAW_CAPTURE_MAX_RESPONSES + 1 },
+      (_, index) => fetcher(`https://provider.test/${index}`)
+    ));
+    expect(await responses.at(-1)!.text()).toBe("sample");
+    expect(captures.items).toHaveLength(2 * RAW_CAPTURE_MAX_RESPONSES);
+    expect(captures.errors).toHaveLength(1);
+  });
+
+  it("combines capture bytes while preserving the per-response size limit", async () => {
+    const captures: CaptureBuffer = { items: [], errors: [] };
+    const bytes = new Uint8Array(RAW_CAPTURE_BATCH_LIMIT_BYTES / 2 + 1);
+    const fetcher = capturingFetcher(async (input) => new Response(
+      String(input).endsWith("/oversize") ? new Uint8Array(RAW_CAPTURE_BATCH_LIMIT_BYTES + 1) : bytes
+    ), captures, undefined, 2);
+    for (const suffix of ["one", "two", "three", "four", "oversize"]) {
+      await (await fetcher(`https://provider.test/${suffix}`)).arrayBuffer();
+    }
+    expect(captures.items).toHaveLength(3);
+    expect(captures.errors).toHaveLength(2);
+    expect(captures.errors[0]).toContain(`${2 * RAW_CAPTURE_BATCH_LIMIT_BYTES} for this capture`);
+    expect(captures.errors[1]).toContain(`${RAW_CAPTURE_BATCH_LIMIT_BYTES} per response`);
   });
 
   it("ignores failed responses and Request-based HEAD responses", async () => {

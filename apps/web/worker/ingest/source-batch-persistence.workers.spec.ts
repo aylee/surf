@@ -13,6 +13,7 @@ import type { NdbcObservationRow } from "../adapters/ndbc";
 import type { NwsContextRow } from "../adapters/nws";
 import type { NwsGridWaveForecastRow } from "../adapters/nws-grid-wave";
 import type { AdapterOutcome } from "../adapters/types";
+import { readCoastAlerts } from "../forecast";
 import {
   persistCdipMopForecasts,
   persistNwsRows,
@@ -390,11 +391,27 @@ describe("source-batch persistence in real Workerd D1", () => {
       ).first()
     ).toEqual({ event_id: "old-null-ended" });
 
+    const attemptNow = new Date("2026-10-30T07:30:00.000Z");
+    const range = { startAt: GENERATED_AT, endAt: "2026-10-31T07:00:00.000Z" };
+    await env.DB.prepare(`update source_runs set completed_at = ?, metadata_json = ? where id = ?`)
+      .bind(GENERATED_AT, JSON.stringify({ metadata: { alertsFetchFailedSpotIds: [spot.id] } }), run.id).run();
+    expect((await readCoastAlerts(env.DB, [spot.id], range, attemptNow))[spot.id]).toMatchObject({
+      alertCheck: { checkedAt: GENERATED_AT, status: "failed", freshness: "fresh", freshnessMinutes: 30 },
+      hazards: [{ headline: "Old alert", endsAt: null }]
+    });
+
     await persistNwsRows(env.DB, run.id, [context(true)], GENERATED_AT, false);
     expect(
       await env.DB.prepare(
         "select event_id from hazard_events where spot_id = 'linda-mar' and event_id = 'old-null-ended'"
       ).first()
     ).toBeNull();
+    const checkedAt = "2026-10-30T07:20:00.000Z";
+    await env.DB.prepare(`update source_runs set completed_at = ?, metadata_json = ? where id = ?`)
+      .bind(checkedAt, JSON.stringify({ metadata: { alertsFetchSucceededSpotIds: [spot.id] } }), run.id).run();
+    expect((await readCoastAlerts(env.DB, [spot.id], range, attemptNow))[spot.id]).toEqual({
+      alertCheck: { checkedAt, status: "succeeded", freshness: "fresh", freshnessMinutes: 10 },
+      hazards: []
+    });
   });
 });

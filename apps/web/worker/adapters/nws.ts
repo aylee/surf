@@ -24,6 +24,8 @@ export type NwsHazard = {
   headline: string | null;
   effectiveAt: string | null;
   expiresAt: string | null;
+  productExpiresAt?: string | null;
+  providerId?: string;
   sourceUrl: string;
 };
 
@@ -64,6 +66,7 @@ type NwsForecastPeriod = {
 
 type NwsForecastResponse = {
   properties?: {
+    updateTime?: unknown;
     updated?: unknown;
     generatedAt?: unknown;
     periods?: NwsForecastPeriod[];
@@ -71,6 +74,7 @@ type NwsForecastResponse = {
 };
 
 type NwsAlertFeature = {
+  id?: unknown;
   properties?: {
     event?: unknown;
     severity?: unknown;
@@ -92,6 +96,7 @@ export type NwsMetadata = {
   windRowCount: number;
   hazardCount: number;
   alertsFetchSucceededSpotIds: SpotId[];
+  alertsFetchFailedSpotIds: SpotId[];
   requestUrls: string[];
 };
 
@@ -197,135 +202,126 @@ function forecastUrlFromPoint(point: NwsPointResponse, caveats: SourceCaveat[]):
   return null;
 }
 
-async function fetchSpotContext(fetcher: SourceFetch, spot: SpotProfile): Promise<{
-  row: NwsContextRow | null;
-  requestUrls: string[];
-  caveats: SourceCaveat[];
-  errors: string[];
-}> {
+async function fetchSpotWind(
+  fetcher: SourceFetch,
+  spot: SpotProfile,
+  pointUrl: string,
+  requestUrls: string[],
+  caveats: SourceCaveat[],
+  errors: string[]
+): Promise<Pick<NwsContextRow, "forecastUrl" | "office" | "gridX" | "gridY" | "forecastZone" | "windForecasts">> {
+  let point: NwsPointResponse | null = null;
+  let forecastUrl: string | null = null;
+  let windForecasts: NwsWindForecastRow[] = [];
+  try {
+    point = await readJson<NwsPointResponse>(fetcher, pointUrl);
+    forecastUrl = forecastUrlFromPoint(point, caveats);
+    if (!forecastUrl) throw new Error("NWS point metadata did not include a forecast URL.");
+    requestUrls.push(forecastUrl);
+    const forecast = await readJson<NwsForecastResponse>(fetcher, forecastUrl);
+    const periods = forecast.properties?.periods;
+    if (!Array.isArray(periods) || periods.length === 0) throw new Error("NWS returned no forecast periods.");
+
+    const issuedAt = isoOrNull(forecast.properties?.updateTime) ??
+      isoOrNull(forecast.properties?.updated) ??
+      isoOrNull(forecast.properties?.generatedAt);
+    const sourceUrl = forecastUrl;
+    windForecasts = periods.flatMap((period) => {
+      const forecastAt = isoOrNull(period?.startTime);
+      const periodEndAt = isoOrNull(period?.endTime);
+      if (!forecastAt || !periodEndAt || periodEndAt <= forecastAt) {
+        caveats.push({
+          code: "nws_invalid_period",
+          message: `Skipped a malformed NWS forecast period for ${spot.id}.`
+        });
+        return [];
+      }
+      return [{
+        spotId: spot.id,
+        issuedAt,
+        forecastAt,
+        periodEndAt,
+        windSpeedKt: parseSpeedKt(period.windSpeed),
+        windDirectionDeg: parseWindDirectionDeg(period.windDirection),
+        gustKt: parseSpeedKt(period.windGust),
+        shortForecast: stringOrNull(period.shortForecast),
+        sourceUrl
+      }];
+    });
+    if (windForecasts.length === 0) throw new Error("No valid NWS wind forecast periods were available.");
+  } catch (error) {
+    errors.push(`NWS wind ${spot.id}: ${errorMessage(error)}`);
+  }
+
+  return {
+    forecastUrl,
+    office: stringOrNull(point?.properties?.gridId),
+    gridX: numberOrNull(point?.properties?.gridX),
+    gridY: numberOrNull(point?.properties?.gridY),
+    forecastZone: stringOrNull(point?.properties?.forecastZone),
+    windForecasts
+  };
+}
+
+async function fetchSpotAlerts(
+  fetcher: SourceFetch,
+  spotId: SpotId,
+  alertsUrl: string
+): Promise<NwsHazard[]> {
+  const alerts = await readJson<NwsAlertsResponse>(fetcher, alertsUrl);
+  if (!Array.isArray(alerts?.features)) throw new Error("NWS alerts response omitted the features array");
+  return alerts.features.map((feature) => {
+    const properties = feature?.properties;
+    const event = stringOrNull(properties?.event);
+    const effectiveAt = isoOrNull(properties?.effective);
+    const productExpiresAt = isoOrNull(properties?.expires);
+    // CAP expires refers to the message. An explicit null ends is open.
+    const expiresAt = properties?.ends === undefined ? productExpiresAt : isoOrNull(properties.ends);
+    if (
+      !event || (properties?.effective != null && !effectiveAt) ||
+      (properties?.ends != null && !expiresAt) ||
+      (properties?.expires != null && !productExpiresAt) ||
+      (effectiveAt !== null && expiresAt !== null && expiresAt <= effectiveAt)
+    ) {
+      throw new Error("NWS alerts response contained a malformed active alert");
+    }
+    return {
+      spotId,
+      event,
+      severity: stringOrNull(properties?.severity),
+      urgency: stringOrNull(properties?.urgency),
+      certainty: stringOrNull(properties?.certainty),
+      headline: stringOrNull(properties?.headline),
+      effectiveAt,
+      expiresAt,
+      productExpiresAt,
+      providerId: stringOrNull(feature.id) ?? undefined,
+      sourceUrl: alertsUrl
+    };
+  });
+}
+
+async function fetchSpotContext(fetcher: SourceFetch, spot: SpotProfile) {
   const pointUrl = buildNwsPointUrl(spot.lat, spot.lon);
   const alertsUrl = buildNwsAlertsUrl(spot.lat, spot.lon);
   const requestUrls = [pointUrl, alertsUrl];
   const caveats: SourceCaveat[] = [];
   const errors: string[] = [];
-
-  try {
-    const point = await readJson<NwsPointResponse>(fetcher, pointUrl);
-    const forecastUrl = forecastUrlFromPoint(point, caveats);
-    if (forecastUrl) requestUrls.push(forecastUrl);
-
-    let windForecasts: NwsWindForecastRow[] = [];
-    if (!forecastUrl) {
-      caveats.push({
-        code: "nws_forecast_url_missing",
-        message: `NWS point metadata did not include a forecast URL for ${spot.id}.`
-      });
-    } else {
-      const forecast = await readJson<NwsForecastResponse>(fetcher, forecastUrl);
-      const periods = forecast.properties?.periods;
-      if (!Array.isArray(periods) || periods.length === 0) {
-        caveats.push({ code: "nws_empty_forecast", message: `NWS returned no forecast periods for ${spot.id}.` });
-      } else {
-        const issuedAt =
-          isoOrNull(forecast.properties?.updated) ?? isoOrNull(forecast.properties?.generatedAt);
-        windForecasts = periods.flatMap((period) => {
-          const forecastAt = isoOrNull(period.startTime);
-          if (!forecastAt) {
-            caveats.push({
-              code: "nws_invalid_period",
-              message: `Skipped a malformed NWS forecast period for ${spot.id}.`
-            });
-            return [];
-          }
-          return [
-            {
-              spotId: spot.id,
-              issuedAt,
-              forecastAt,
-              periodEndAt: isoOrNull(period.endTime),
-              windSpeedKt: parseSpeedKt(period.windSpeed),
-              windDirectionDeg: parseWindDirectionDeg(period.windDirection),
-              gustKt: parseSpeedKt(period.windGust),
-              shortForecast: stringOrNull(period.shortForecast),
-              sourceUrl: forecastUrl
-            }
-          ];
+  const [wind, alerts] = await Promise.all([
+    fetchSpotWind(fetcher, spot, pointUrl, requestUrls, caveats, errors),
+    fetchSpotAlerts(fetcher, spot.id, alertsUrl).then(
+      (hazards) => ({ hazards, alertsFetchSucceeded: true as const }),
+      (error: unknown) => {
+        caveats.push({
+          code: "nws_alerts_unavailable",
+          message: `NWS alerts context unavailable for ${spot.id}: ${errorMessage(error)}`
         });
+        return { hazards: [], alertsFetchSucceeded: false as const };
       }
-    }
-
-    let hazards: NwsHazard[] = [];
-    let alertsFetchSucceeded = false;
-    try {
-      const alerts = await readJson<NwsAlertsResponse>(fetcher, alertsUrl);
-      if (!Array.isArray(alerts.features)) {
-        throw new Error("NWS alerts response omitted the features array");
-      }
-      let malformedAlert = false;
-      const parsedHazards = alerts.features.flatMap((feature) => {
-        const event = stringOrNull(feature.properties?.event);
-        if (!event) {
-          malformedAlert = true;
-          caveats.push({
-            code: "nws_invalid_alert",
-            message: `NWS returned a malformed active alert for ${spot.id}.`
-          });
-          return [];
-        }
-        return [
-          {
-            spotId: spot.id,
-            event,
-            severity: stringOrNull(feature.properties?.severity),
-            urgency: stringOrNull(feature.properties?.urgency),
-            certainty: stringOrNull(feature.properties?.certainty),
-            headline: stringOrNull(feature.properties?.headline),
-            effectiveAt: isoOrNull(feature.properties?.effective),
-            // CAP `expires` is the message/product expiration and can precede
-            // the actual hazard end by days. Prefer the event's `ends` field,
-            // retaining `expires` only for providers that omit `ends`.
-            expiresAt:
-              isoOrNull(feature.properties?.ends) ??
-              isoOrNull(feature.properties?.expires),
-            sourceUrl: alertsUrl
-          }
-        ];
-      });
-      if (malformedAlert) {
-        throw new Error("NWS alerts response contained a malformed active alert");
-      }
-      hazards = parsedHazards;
-      alertsFetchSucceeded = true;
-    } catch (error) {
-      caveats.push({
-        code: "nws_alerts_unavailable",
-        message: `NWS alerts context unavailable for ${spot.id}: ${errorMessage(error)}`
-      });
-    }
-
-    const row: NwsContextRow = {
-      spotId: spot.id,
-      pointUrl,
-      forecastUrl,
-      alertsUrl,
-      office: stringOrNull(point.properties?.gridId),
-      gridX: numberOrNull(point.properties?.gridX),
-      gridY: numberOrNull(point.properties?.gridY),
-      forecastZone: stringOrNull(point.properties?.forecastZone),
-      windForecasts,
-      hazards,
-      alertsFetchSucceeded
-    };
-
-    if (windForecasts.length === 0) {
-      errors.push(`NWS ${spot.id}: no wind forecast rows were available.`);
-    }
-
-    return { row, requestUrls, caveats, errors };
-  } catch (error) {
-    errors.push(`NWS ${spot.id}: ${errorMessage(error)}`);
-    return { row: null, requestUrls, caveats, errors };
-  }
+    )
+  ]);
+  const row: NwsContextRow = { spotId: spot.id, pointUrl, alertsUrl, ...wind, ...alerts };
+  return { row, requestUrls, caveats, errors };
 }
 
 export async function fetchNwsContextForSpots(
@@ -339,20 +335,24 @@ export async function fetchNwsContextForSpots(
   const caveats: SourceCaveat[] = [];
   const errors: string[] = [];
   const requestUrls: string[] = [];
-  const statuses: Array<"success" | "failure"> = [];
+  const statuses: Array<"success" | "partial" | "failure"> = [];
 
   for (const spot of spots) {
     const result = await fetchSpotContext(fetcher, spot);
     requestUrls.push(...result.requestUrls);
     caveats.push(...result.caveats);
     errors.push(...result.errors);
-    if (result.row) rows.push(result.row);
-    statuses.push(result.row && result.errors.length === 0 ? "success" : "failure");
+    rows.push(result.row);
+    const windAvailable = result.row.windForecasts.length > 0;
+    statuses.push(combineStatus([
+      windAvailable ? "success" : "failure",
+      result.row.alertsFetchSucceeded ? "success" : "failure"
+    ]));
   }
 
   const windRowCount = rows.reduce((sum, row) => sum + row.windForecasts.length, 0);
   const hazardCount = rows.reduce((sum, row) => sum + row.hazards.length, 0);
-  const status = rows.length === 0 || windRowCount === 0 ? "failure" : combineStatus(statuses);
+  const status = combineStatus(statuses);
 
   return {
     sourceId: "nws:point-forecast-alerts",
@@ -369,6 +369,9 @@ export async function fetchNwsContextForSpots(
       hazardCount,
       alertsFetchSucceededSpotIds: rows
         .filter(({ alertsFetchSucceeded }) => alertsFetchSucceeded)
+        .map(({ spotId }) => spotId),
+      alertsFetchFailedSpotIds: rows
+        .filter(({ alertsFetchSucceeded }) => !alertsFetchSucceeded)
         .map(({ spotId }) => spotId),
       requestUrls
     }
