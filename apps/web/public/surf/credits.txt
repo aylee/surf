@@ -1,0 +1,17 @@
+Northern California surf forecasts
+
+Data from CDIP at Scripps Institution of Oceanography / UC San Diego, NOAA CO-OPS,
+NDBC and the National Weather Service. Local estimates are uncalibrated.
+For personal surf planning only. Check official warnings before heading out.
+
+Coastal polygons adapted from the California Department of Technology / NOAA CUSP
+https://services3.arcgis.com/uknczv4rpevve42E/ArcGIS/rest/services/California_Cartographic_Coastal_Polygons/FeatureServer
+Roads, parks and labels are illustrative. This map is unsuitable for navigation.
+
+Coast photography on Unsplash
+Akshay Nanavati https://unsplash.com/photos/00BRRTlJKkE
+Ashley Joseph https://unsplash.com/photos/QeCxzz6xuCI
+Max Mustermann https://unsplash.com/photos/BsixosyAIc0
+
+DM Sans and Barlow Condensed use the SIL Open Font License.
+See sans.txt and barlow.txt in this directory.
