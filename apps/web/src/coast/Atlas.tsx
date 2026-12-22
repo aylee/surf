@@ -283,14 +283,7 @@ export function Atlas({
   return (
     <div className="atlas">
       <section className="side" aria-label="Breaks">
-        <div
-          className="hero"
-          style={
-            {
-              "--photo": `url(/surf/${spot.id.startsWith("obsf-") ? "dawn" : "break"}.jpg)`,
-            } as CSSProperties
-          }
-        >
+        <div className={spot.id.startsWith("obsf-") ? "hero dawn" : "hero"}>
           <div className="area">{area(spot)} &nbsp; / &nbsp; California</div>
           {picker}
           <div className="heroFacts">
