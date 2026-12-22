@@ -14,6 +14,7 @@ import {
   windArrow,
 } from "./model";
 import { curve, contiguous } from "./Charts";
+import { pinLabel } from "./Atlas";
 import { SurfApp } from "./SurfApp";
 
 const catalog = SpotsResponseSchema.parse({ spots: NORCAL_SPOTS.slice(0, 2), sourceNote: "test" });
@@ -98,6 +99,12 @@ describe("One clock across surfaces", () => {
     expect(notices(list, at + 3600000, at + 7200000)).toHaveLength(6);
     expect(list[0]?.day?.alertCheck?.freshness).toBe("late");
   });
+  it("announces actual map measurements and missing swells", () => {
+    const item = coastAt(catalog.spots, fixture(), at, now)[0]!;
+    expect(pinLabel(item, "Wind")).toContain("0 knots from N");
+    expect(pinLabel(item, "Surf")).toContain("3–4 ft");
+    expect(pinLabel(item, "Swell")).toContain("Swell unavailable");
+  });
   it("stops a continuous curve at gaps and preserves extrema", () => {
     const points = contiguous([
       [0, 0],
@@ -116,8 +123,12 @@ describe("One clock across surfaces", () => {
     vi.stubGlobal("scrollTo", vi.fn());
     // jsdom doesn't implement modal dialogs.
     Object.assign(HTMLDialogElement.prototype, {
-      showModal(this: HTMLDialogElement) { this.open = true; },
-      close(this: HTMLDialogElement) { this.open = false; }
+      showModal(this: HTMLDialogElement) {
+        this.open = true;
+      },
+      close(this: HTMLDialogElement) {
+        this.open = false;
+      },
     });
     window.history.replaceState(null, "", "/?spot=obsf-north&interval=1h&issue=" + iso(-2));
     const fetch = vi.fn(async (url: string) =>

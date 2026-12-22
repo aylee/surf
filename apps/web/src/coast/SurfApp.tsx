@@ -33,6 +33,12 @@ const tabs = [
   ["Compare", "compare", Columns3],
   ["Charts", "graph", ChartSpline],
 ] as const;
+const checkedAt = new Intl.DateTimeFormat("en-US", {
+  timeZone: "America/Los_Angeles",
+  hour: "numeric",
+  minute: "2-digit",
+  timeZoneName: "short",
+});
 const savedKey = "surf.favorites.v1";
 function saved() {
   try {
@@ -192,11 +198,7 @@ export function SurfApp() {
       <div className="navend">
         <button className="replay" aria-label="Refresh forecasts" disabled={pending} onClick={reload}>
           <RefreshCw size={15} />
-          {pending
-            ? "Updating…"
-            : loaded
-              ? "Checked " + stamp(loaded.toISOString()).split(", ").at(-1)
-              : "Retry"}
+          {pending ? "Updating…" : loaded ? "Checked " + checkedAt.format(loaded) : "Retry"}
         </button>
         <button className="review" onClick={() => show("evidence")} disabled={!current}>
           <Info size={16} />

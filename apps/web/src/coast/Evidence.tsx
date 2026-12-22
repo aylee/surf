@@ -98,8 +98,12 @@ export function Evidence({
         });
         if (!response.ok) continue;
         const result = ForecastResponseSchema.parse(await response.json());
-        const generation=response.headers.get("ETag")?.replace(/^W\//,"");
-        if (generation===JSON.stringify(day?.generationId) && result.spot.id === spot.id && result.generatedAt === day?.generatedAt) {
+        const generation = response.headers.get("ETag")?.replace(/^W\//, "");
+        if (
+          generation === JSON.stringify(day?.generationId) &&
+          result.spot.id === spot.id &&
+          result.generatedAt === day?.generatedAt
+        ) {
           if (!request.signal.aborted) setDetail(result);
           return;
         }
@@ -251,9 +255,11 @@ export function Evidence({
           {stamp(day?.alertCheck?.checkedAt)} · {checkDelayed(current) ? "delayed" : "checked"}
         </span>
       </div>
-      {full?.caveats.filter(c=>!c.startsWith("Active NWS hazard:")).map((c) => (
-        <p key={c}>{c}</p>
-      ))}
+      {full?.caveats
+        .filter((c) => !c.startsWith("Active NWS hazard:"))
+        .map((c) => (
+          <p key={c}>{c}</p>
+        ))}
       <p>
         Personal surf planning only. Check local conditions and official advisories. Photos are
         illustrative.

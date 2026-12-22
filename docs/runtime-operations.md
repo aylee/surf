@@ -15,12 +15,12 @@ point one at the editable source or the obsolete relative ignored overlay.
 
 - Cron enqueues one ingest cycle every hour at minute 17.
 - Queue retries isolate public-provider failures from the scheduler.
-- A root `source-ingest` invocation dispatches three deterministic, versioned
+- A root `source-ingest` invocation dispatches four deterministic, versioned
   `source-batch` messages of at most four spots. Each batch attempts all five
   providers for only those spots, persists only that scoped input set, then
-  fans out one materialization message per batch spot. Queue batch size and
-  concurrency stay at one so every source batch and spot receives a fresh
-  Worker budget.
+  fans out one materialization message per batch spot, 14 in total. Queue
+  batch size and concurrency stay at one so every source batch and spot
+  receives a fresh Worker budget.
 - Latest normalized rows and validated 1-hour/3-hour forecast read models
   refresh each cycle.
 - Immutable issued history is sampled at 00/06/12/18 UTC and keeps only the
@@ -45,6 +45,26 @@ point one at the editable source or the obsolete relative ignored overlay.
 ```bash
 export SURF_BASE_URL=https://your-worker.your-subdomain.workers.dev
 pnpm smoke:cloudflare
+```
+
+Compare the served spot IDs with the checked-in catalog for the same release.
+The smoke command checks every advertised spot but does not know which spots
+the deployment should advertise. The following check fails on any missing,
+extra, or duplicate ID.
+
+```bash
+node --input-type=module <<'JS'
+import assert from "node:assert/strict";
+import { NORCAL_SPOTS } from "./packages/forecast-core/src/spot-registry.ts";
+
+const response = await fetch(new URL("/api/spots", process.env.SURF_BASE_URL));
+assert.equal(response.status, 200);
+const { spots } = await response.json();
+assert.deepEqual(
+  spots.map(({ id }) => id).sort(),
+  NORCAL_SPOTS.map(({ id }) => id).sort()
+);
+JS
 ```
 
 For deeper inspection:
@@ -168,16 +188,17 @@ remote binding. The recovery path is a normal local ingest.
 1. Start `pnpm dev` and retain its output, then in a second terminal run
    `pnpm ingest:local` followed by `pnpm smoke:local` to establish a healthy
    baseline. In the dev output, take the `ingestId` from the one
-   `source_ingest_dispatched` terminal object. Require exactly three healthy
-   `source_ingest_published` terminal objects with that same ID, one distinct
-   configured `batchKey` each and 11 total `spotCount`. Then require exactly one
-   `forecast_materialization_published` terminal object with that same
-   `ingestId` for every configured spot × `1h|3h` pair (22 for the current
-   catalog), each with a nonempty
-   `generationId`, `outcome: "publish"`, and a stable `reasonCode`. Started
-   events and optional-brief diagnostics are not terminal objects; do not count
-   them. Require exactly one `publish` terminal per spot/interval. An
-   at-least-once redelivery may add a nonretryable
+   `source_ingest_dispatched` terminal object with `sourceBatchJobCount: 4`.
+   Require exactly four healthy `source_ingest_published` terminals with that
+   ID, with each of the [configured batch keys](../apps/web/worker/ingest/source-batches.ts)
+   appearing exactly once.
+   Require the matching `spotCount` for each batch and 14 in total. Then
+   require exactly one `forecast_materialization_published` terminal with that
+   `ingestId` for each of the 28 spot/interval pairs. Match the `spotId` set
+   against the [NorCal catalog](../packages/forecast-core/src/spot-registry.ts)
+   and require both `1h` and `3h` for each spot, each with a nonempty
+   `generationId`, `outcome: "publish"`, and a stable `reasonCode`. Count only
+   terminal events. An at-least-once redelivery may add a nonretryable
    `forecast_materialization_skipped` terminal with
    `reasonCode: "forecast_generation_already_active"` and the same generation;
    do not count that idempotent skip as a second publication. Any missing or
@@ -211,8 +232,8 @@ remote binding. The recovery path is a normal local ingest.
    pnpm smoke:local
    ```
 
-   Apply the same one-dispatch/three-source-batch/22-interval terminal-set
-   assertion to this recovery ingest, using its new `ingestId`.
+   Repeat the exact terminal-set check from step 1 with the recovery ingest's
+   new `ingestId`.
 
 If the check is interrupted after deletion, step 4 is the rollback. Do not
 substitute a remote D1 command for this procedure.
@@ -262,11 +283,14 @@ Expected results:
   plus exactly three read-only Wrangler operations and never triggers ingest,
   prints forecast JSON, or changes D1/Queue state.
 - `pnpm smoke:cloudflare` reports 14 spots, 28 ready read models, zero pending,
-  and scored forecasts. Run it once with the custom hostname and once with the
-  emitted `workers.dev` origin when both are part of the deployment.
-- At the next actual `:17` cycle, inspect Logfire for the cron, source job, 14
-  serialized spot jobs, and 28 publication outcomes, with the same structured
-  `ingestId`/spot/generation evidence and no `exceededCpu`/1102 outcome.
+  and scored forecasts. Run it and the [spot ID check](#health-checks) once
+  with the custom hostname and once with the emitted `workers.dev` origin
+  when both are part of the deployment.
+- At the next actual `:17` cycle, inspect Logfire for the cron, one dispatch,
+  four source batches, 14 serialized spot jobs, and one publication for each
+  of the 28 configured spot/interval pairs. Use the same exact batch-key and
+  spot/interval checks above with a shared `ingestId` and no
+  `exceededCpu`/1102 outcome.
 
 The Queue status row proves consumer serialization and DLQ wiring, not queue
 quiescence, backlog depth, DLQ emptiness, retries, or historical Worker CPU
@@ -432,12 +456,12 @@ when that spot has never published a valid generation.
 
 Do not raise the ingest consumer's `max_batch_size` or `max_concurrency` above
 one. Each source batch attempts all five providers and completes scoped raw and
-normalized persistence in one invocation. Its configured worst-case external
-request count is locked at 36, 36, or 25 (including CDIP metadata `HEAD`
-fallbacks), below the Free Worker ceiling of 50; any spot/source-map change
-must update and pass that exact URL-budget test. Normalized provider rows and
-source-artifact metadata fan out inside bounded JSON-backed SQL, not through
-one D1 statement per row. The production-shaped real-D1 regression contains
+normalized persistence in one invocation. The four configured worst-case
+external request counts are 36/36/25/25, including CDIP metadata `HEAD`
+fallbacks. Each is below the Free Worker ceiling of 50. Any spot/source-map
+change must update and pass the exact URL-budget test. Bounded JSON-backed
+SQL batches normalized provider rows and source-artifact metadata. The
+production-shaped real-D1 regression contains
 nonempty 120/121-hour inputs and locks the source pipeline at 31 statements;
 the full Queue child uses 32 after its generation-fence read, below D1 Free's
 50-query invocation ceiling. Each spot's history capture, synchronized
@@ -466,9 +490,12 @@ pnpm wrangler -- d1 execute DB --remote --command \
   "with intervals(interval) as (values ('1h'), ('3h')) select s.id as spot_id, i.interval, case when r.spot_id is null then 'missing' else 'ready' end as state, r.generated_at, r.materialized_at, length(r.forecast_json) as json_chars from spots s cross join intervals i left join forecast_read_models r on r.spot_id=s.id and r.interval=i.interval where s.active=1 order by s.id,i.interval"
 ```
 
-The NorCal reference configuration should return 22 `ready` rows. If any pair
-is missing, tail structured Worker logs, run one authenticated
-`pnpm ingest:remote` (it waits and names every missing pair), rerun the query,
+Require exactly one `ready` row for every checked-in NorCal spot at both
+`1h` and `3h`, 28 rows in total. Compare the returned `spot_id` set directly
+with the checked-in catalog, or run `pnpm ops:status` for the exact active
+D1 catalog and generation checks. If any pair is missing, tail structured
+Worker logs, run one authenticated `pnpm ingest:remote` to wait for publication
+and list missing pairs, rerun the query,
 then run `pnpm smoke:cloudflare`. Inspect `forecast materialization failed for
 <spot>` and the configured `<instance>-ingest-dlq` before retrying again. Do not
 insert or hand-edit read-model JSON. A narrative Queue, runner, oMLX, or result

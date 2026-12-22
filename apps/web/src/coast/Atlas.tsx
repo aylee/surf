@@ -12,7 +12,7 @@ import {
   Table2,
   ChartSpline,
 } from "lucide-react";
-import { cardinalDirection } from "../forecast-view";
+import { cardinalDirection, surfHeightRange } from "../forecast-view";
 import { area, clock, number, short, source, notices, type Break, type View } from "./model";
 import { Arrow, Condition, Favorite, Size } from "./Controls";
 import { labels, parks, roads } from "./geography";
@@ -145,6 +145,29 @@ function Basemap({
         );
       })}
     </svg>
+  );
+}
+export function pinLabel(item: Break, layer: Layer) {
+  const w = item.window;
+  const swell = w?.regionalSwell?.primary;
+  const direction = (deg?: number | null) =>
+    deg == null ? "bearing unavailable" : "from " + cardinalDirection(deg);
+  const reading =
+    layer === "Wind"
+      ? w?.windSpeedKt == null
+        ? "unavailable"
+        : number(w.windSpeedKt) + " knots " + direction(w.windDirectionDeg)
+      : layer === "Swell"
+        ? swell
+          ? number(swell.heightFt, 1) +
+            " feet at " +
+            number(swell.periodSec, 1) +
+            " seconds " +
+            direction(swell.directionDeg)
+          : "unavailable"
+        : surfHeightRange(w?.waveHeightFt ?? null);
+  return [item.spot.name, layer + " " + reading, (w?.surfaceCondition ?? "unknown") + " surface"].join(
+    ", ",
   );
 }
 function pinReading(item: Break, layer: Layer) {
@@ -470,7 +493,7 @@ export function Atlas({
                   style={{ top: p.top, left, maxWidth: columns === 2 ? "46%" : undefined }}
                   onClick={() => pick(item.spot.id)}
                   aria-pressed={chosen}
-                  aria-label={`${item.spot.name}, ${layer}, ${item.window?.surfaceCondition ?? "unknown"} surface`}
+                  aria-label={pinLabel(item, layer)}
                 >
                   <i />
                   <span>

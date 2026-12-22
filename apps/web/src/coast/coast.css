@@ -2155,3 +2155,17 @@ body[data-page="charts"] nav button:not(.active):hover {
     font-size: 0.7rem;
   }
 }
+@media (max-width: 360px) {
+  .credit {
+    font-size: 0.65rem;
+  }
+  .dock .dates button {
+    font-size: 0.68rem;
+  }
+  .dock > div > span {
+    font-size: 0.84rem;
+  }
+  .loclist .spotlabel small {
+    font-size: 0.7rem;
+  }
+}

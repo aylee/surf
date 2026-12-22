@@ -13,9 +13,12 @@ flowchart LR
   rows --> core["Deterministic transforms + scoring"]
   core --> readmodels["D1 forecast read models"]
   readmodels --> api["Hono forecast API"]
-  api --> ui["React daily report + spot detail"]
+  readmodels --> coast["Hourly projection + independent NWS checks"]
+  coast --> ui["React Atlas, Table, Compare and Charts"]
+  coast --> mcp["Read-only Streamable HTTP MCP"]
+  api --> ui
   readmodels --> facts["Allowlisted public fact bundles"]
-  facts --> signal["Versioned Analysis signal via ingest Queue"]
+  facts -. optional .-> signal["Legacy Analysis signal via ingest Queue"]
   signal --> ledger["D1 narrative ledger + exact fact snapshot"]
   ledger --> narrativeq["Dedicated narrative Queue"]
   ledger --> watchdogq["Delayed cloud-watchdog Queue"]
@@ -34,7 +37,7 @@ flowchart LR
 | Component | Responsibility |
 |---|---|
 | `apps/web/worker` | Fetch public feeds, preserve provenance, normalize rows, retain history, and serve the API |
-| `apps/web/src` | Render the daily regional outlook and per-spot forecast without owning forecast physics |
+| `apps/web/src` | Render spot and time selections across four views, keeping forecast physics server-side |
 | `packages/contracts` | Validate API and forecast data at package boundaries |
 | `packages/forecast-core` | Own the reference spot catalog, wave transforms, surface classification, and scoring |
 | `packages/db` | Own the SQL migration history, generated reference seed, and migration checks |
@@ -62,10 +65,27 @@ Bindings are the only runtime path to these Cloudflare resources. Account IDs,
 database IDs, namespace IDs, and secrets are instance state and do not belong
 in Git.
 
-## Narrative control plane
+## Public forecast access
 
-Analysis is a generic asynchronous narrative pipeline rather than a hosted or
-interactive agent. After each spot generation publishes, its materialization
+The [coastal API and MCP](public-api.md) project only the requested intervals
+from published hourly rows. A separate lookup checks current NWS notice state.
+Each spot has its own generation. The web client checks the spot detail ETag
+against that generation before joining evidence. An unresolved mismatch is
+visible. Public requests never run a model or trigger ingestion.
+
+The browser owns one Pacific date and UTC instant. Three-hour display mode
+samples hourly rows and preserves the selected hour. The older three-hour API
+still aggregates blocks. The local map uses bundled polygons and linked markers.
+A saved favorite exists only in that browser. Connections use platform fetch,
+and the asset policy limits scripts, fonts, images and APIs to local resources.
+
+## Legacy narrative control plane
+
+This optional compatibility path is disabled by default. The coastal UI and MCP
+operate independently of its queues, runner and model. The Worker checks
+`NARRATIVE_ENABLED` before admitting jobs and processing paid watchdog calls.
+
+When enabled, after each spot generation publishes, its materialization
 invocation sends one versioned, generation-fenced `analysis-signal` message
 through the ingest Queue. That separate Queue invocation reloads the current
 active local-date bundles instead of trusting facts in the signal. For each
@@ -128,8 +148,7 @@ describes the surface; it is not an overall vendor-style surf rating. Every
 forecast window retains source run IDs and caveats so missing or stale data
 cannot be silently converted into certainty.
 
-LLMs do not own any numeric or ranking step. The optional local model writes
-only bounded connective templates around assigned value slots. Code owns surf
+LLMs do not own any numeric or ranking step. The optional v5 runner selects sentence IDs from a code-owned set. Code owns surf
 size, swell evolution, wind/surface state, tide timing, best and backup windows,
 confidence band, and the bust factor. The cloud rejects output that changes the
 recommendation semantics, authors measurements or ratings, introduces an
@@ -140,7 +159,7 @@ bookkeeping.
 
 There is no pseudo-report on failure. `/brief` v3 returns an honest
 `published`, `pending`, or `unavailable` response with `Cache-Control:
-no-store`; the deterministic Forecast tab remains available independently.
+no-store`. Current clients read forecasts directly.
 See [local narrative runner](narrative-runner.md) for the operator boundary.
 
 ## Configuration boundary
@@ -199,7 +218,7 @@ fixtures, and an honest confidence posture all travel together.
    continue advancing.
 9. Forecast GETs perform one indexed D1 lookup and return the pre-serialized
    response. Cacheable successes are also protected by Cloudflare's
-   version-scoped Worker cache. After publication, materialization emits one
+   version-scoped Worker cache. When analysis is enabled, materialization emits one
    versioned Analysis signal through the ingest Queue. Its separate invocation
    reloads every matching active date bundle and creates the narrative ledger
    jobs; request traffic never reruns forecast physics or scoring. Instrumented
@@ -209,7 +228,7 @@ fixtures, and an honest confidence posture all travel together.
    revision and returns `published`, `pending`, or `unavailable` without edge
    caching. A report generated for superseded values is never served under the
    stable spot/date URL.
-11. The UI exposes the result, source freshness, and caveats, and retains its
+11. The UI exposes forecast readings, source freshness and caveats, and retains its
    last good response through a retryable read-model refresh failure.
 
 See [feed adapters](feed-adapters.md) for provider details and

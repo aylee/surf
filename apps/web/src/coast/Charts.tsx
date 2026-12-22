@@ -247,11 +247,10 @@ export function Charts({
                             vectorEffect="non-scaling-stroke"
                           />
                           {points.map(([px, py]) => (
-                            <circle
+                            <path
                               key={px}
-                              cx={px}
-                              cy={py}
-                              r={0.1}
+                              d={`M${px},${py}h.001`}
+                              strokeLinecap="round"
                               stroke={color}
                               strokeWidth={4}
                               vectorEffect="non-scaling-stroke"
@@ -270,18 +269,16 @@ export function Charts({
                 />
                 {val != null && (
                   <g>
-                    <circle
-                      cx={h * step}
-                      cy={y(val)}
-                      r={0.1}
+                    <path
+                      d={`M${h * step},${y(val)}h.001`}
+                      strokeLinecap="round"
                       stroke="white"
                       strokeWidth={9}
                       vectorEffect="non-scaling-stroke"
                     />
-                    <circle
-                      cx={h * step}
-                      cy={y(val)}
-                      r={0.1}
+                    <path
+                      d={`M${h * step},${y(val)}h.001`}
+                      strokeLinecap="round"
                       stroke={color}
                       strokeWidth={5}
                       vectorEffect="non-scaling-stroke"
