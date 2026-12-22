@@ -271,16 +271,18 @@ describe("coast and MCP public reads in workerd", () => {
     const now = new Date();
     const date = localDateForTime(now.toISOString(), "America/Los_Angeles");
     const slots = coastDay(date).hours.slice(9, 15);
-    const spotIds = ["linda-mar", "bolinas", "obsf-north", "obsf-central"];
+    const spotIds = ["obsf-north", "montara", "poplar-beach", "pescadero"];
     for (const spotId of spotIds) {
       await publishAt(now, slots, spotId, (validFrom) => {
         const validTo = new Date(Date.parse(validFrom) + HOUR_MS).toISOString();
+        const sourceRun = `2026-12-23T08:00:00.000Z-${spotId}-batch-v1-e7a32bf7-21e5-40cf-a67b-a7d489fbb59e`;
+        const swell = { heightFt: 2, periodSec: 13, directionDeg: 0 };
         return {
           sourceFreshness: (["forecast_wave_nearshore", "wind", "tide", "observed_wave"] as const)
             .map((capability) => ({
               capability,
               sourceId: `fixture:${capability}`,
-              sourceRunId: `${capability}-e7a32bf7-21e5-40cf-a67b-a7d489fbb59e`,
+              sourceRunId: `${capability}-${sourceRun}`,
               updatedAt: now.toISOString(),
               freshnessMinutes: 0,
               status: "fresh",
@@ -290,16 +292,43 @@ describe("coast and MCP public reads in workerd", () => {
           waveProvenance: {
             sourceId: "cdip:mop-forecast",
             provider: "CDIP",
-            sourceUrl: "https://thredds.cdip.ucsd.edu/thredds/ncss/cdip/model/MOP_alongshore/example",
+            sourceUrl: "https://thredds.cdip.ucsd.edu/thredds/ncss/cdip/model/MOP_alongshore/SF043_forecast.nc?var=waveHs,waveTp,waveDp&latitude=37.75&longitude=-122.53&accept=csv&time_start=2026-12-23T08%3A00%3A00.000Z&time_end=2026-12-28T08%3A00%3A00.000Z",
             sourceUpdatedAt: now.toISOString(),
-            rawSignificantHeightFt: 3.1,
+            rawSignificantHeightFt: 3.1 + slots.indexOf(validFrom) / 10,
             breakingHeightScale: 1,
             modeledNearshoreSignificantHeightFt: 3.1,
+            modelCycleAt: null,
+            exposureScale: 1,
+            shoalingFactor: 1.25,
+            totalHeightFactor: 0.9,
+            breakerIndex: 0.78,
+            breakingDepthM: 2.4,
+            incidenceAngleDeg: 35,
+            experimentalBreakingHeightFt: 4.8,
+            transformMethod: "linear-energy-flux-snell-depth-limited",
+            transformVersion: "bulk-hs-linear-shoaling-v1",
+            sourceTimestampSemantics: "http_last_modified_source_update_not_model_cycle",
             estimatedBreakingHeightFt: null,
             heightSemantics: "modeled_significant_wave_height_not_breaking_face_height",
             derivation: "cdip_mop_point_hs",
             modelPointId: "SF043",
+            modelPointWaterDepthM: 10,
+            modelPointShoreNormalDeg: 274,
             pointRelationship: "direct_nearshore_point"
+          },
+          waveState: {
+            semantics: "direct_nearshore",
+            calibrationStatus: "modeled_uncalibrated",
+            validFrom, validTo, sourceResolutionHours: 1,
+            modeledNearshoreHeightFt: 3.1, breakingSurfHeightFt: null,
+            periodSec: 13, directionDeg: 0
+          },
+          regionalSwell: {
+            primary: swell,
+            secondary: { ...swell, heightFt: 1.2, directionDeg: 300 },
+            sourceUpdatedAt: now.toISOString(),
+            sourceUrl: "https://api.weather.gov/gridpoints/MTR/81,106",
+            validFrom, validTo, freshness: "fresh", freshnessMinutes: 0
           },
           resolution: {
             wave: { validFrom, validTo, sourceIntervalMinutes: 60, displayIntervalMinutes: 60, method: "exact" },
@@ -317,12 +346,25 @@ describe("coast and MCP public reads in workerd", () => {
     expect(new TextEncoder().encode(JSON.stringify(result)).length).toBeLessThanOrEqual(96 * 1024);
     expect(result.content[0].text).toContain("See structuredContent");
     expect(result.content[0].text).toContain("6/6 samples");
-    expect(result.structuredContent.spots).toHaveLength(4);
-    for (const spot of result.structuredContent.spots) {
+    const { evidence, spots } = result.structuredContent;
+    expect(spots).toHaveLength(4);
+    expect(evidence.sourceFreshness).toHaveLength(16);
+    for (const spot of spots) {
       expect(spot.samples).toHaveLength(6);
-      for (const { sample } of spot.samples) {
-        expect(sample.waveProvenance.modelPointId).toBe("SF043");
-        expect(sample.sourceFreshness).toHaveLength(4);
+      for (const [index, { forecastAt, sample }] of spot.samples.entries()) {
+        expect(sample.waveState.validFrom).toBe(forecastAt);
+        expect(sample.resolution.wave.validFrom).toBe(forecastAt);
+        expect(sample.regionalSwell.secondary.heightFt).toBe(1.2);
+        expect(evidence.waveProvenance[sample.waveProvenanceRef]).toMatchObject({
+          modelPointId: "SF043",
+          modelCycleAt: null,
+          rawSignificantHeightFt: 3.1 + index / 10,
+          sourceUpdatedAt: now.toISOString()
+        });
+        expect(sample.sourceFreshnessRefs).toHaveLength(4);
+        expect(evidence.sourceFreshness[sample.sourceFreshnessRefs[0]]).toMatchObject({
+          capability: "forecast_wave_nearshore", updatedAt: now.toISOString()
+        });
       }
     }
   });

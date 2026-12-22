@@ -44,6 +44,12 @@ The full tool result has a 96 KiB limit. Clients can read the samples and
 evidence in `structuredContent`. Larger successful results include a short text
 summary with forecast links.
 
+Large comparisons can also include an `evidence` object with
+`sourceFreshness` and `waveProvenance` arrays of evidence objects. In that
+format, resolve a sample's `sourceFreshnessRefs` and `waveProvenanceRef` using
+zero-based indices into the respective arrays. A null reference means evidence
+is unavailable. Forecast values and validity intervals remain in each sample.
+
 Tool results carry units, source times, confidence, daylight phases, alert
 check status, and a link preserving the selected spot, hour, and known forecast
 issuance. CO-OPS heights use feet above MLLW. Incoming directions use degrees
