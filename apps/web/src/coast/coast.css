@@ -1,12 +1,12 @@
 @font-face {
   font-family: DM;
-  src: url(/surf/dm.woff2);
+  src: url(./dm.woff2);
   font-weight: 100 1000;
   font-display: swap;
 }
 @font-face {
   font-family: Bold;
-  src: url(/surf/heavy.woff2);
+  src: url(./heavy.woff2);
   font-weight: 800;
   font-display: swap;
 }
@@ -218,13 +218,17 @@ nav button:not(.active):hover,
   box-shadow: 4px 0 18px #16405814;
   z-index: 2;
 }
+.hero.dawn {
+  --photo: url(./dawn.jpg);
+}
 .hero {
+  --photo: url(./break.jpg);
   padding: 27px 6% 24px;
   position: relative;
   color: white;
   background:
-    linear-gradient(180deg, #0e1b4210, #091b3280 44%, #071934ed),
-    url(/surf/dawn.jpg) center 52% / cover;
+    linear-gradient(180deg, #08142a1a, #091b3266 44%, #071934ed),
+    var(--photo) center 52% / cover;
   min-height: clamp(213px, 28vh, 320px);
   display: flex;
   flex-direction: column;
@@ -1633,9 +1637,6 @@ details.notice p {
   }
 }
 
-.hero {
-  background-image: linear-gradient(180deg, #08142a1a, #091b3266 44%, #071934ed), var(--photo);
-}
 .pin.chosen i {
   background: var(--c);
   box-shadow: 0 0 0 1px #fffc;

@@ -52,15 +52,40 @@ const timeInput = {
     .describe("Number of consecutive hourly samples, including the start time")
 };
 
-function success(structuredContent: Record<string, unknown>, summary = "See structuredContent for the spot catalog.") {
+function success(
+  structuredContent: Record<string, unknown>,
+  summary = "See structuredContent for the spot catalog.",
+  smallerContent?: () => Record<string, unknown>
+) {
   const serialized = JSON.stringify(structuredContent);
   const encoder = new TextEncoder();
   const makeResult = (text: string) => ({ structuredContent, content: [{ type: "text" as const, text }] });
   const detailed = makeResult(serialized);
   if (encoder.encode(JSON.stringify(detailed)).length <= MAX_RESULT_BYTES) return detailed;
   const compact = makeResult(summary);
+  if (smallerContent) {
+    const shared = { ...compact, structuredContent: smallerContent() };
+    if (encoder.encode(JSON.stringify(shared)).length <= MAX_RESULT_BYTES) return shared;
+  }
   if (encoder.encode(JSON.stringify(compact)).length <= MAX_RESULT_BYTES) return compact;
   return refusal("forecast_result_too_large", "Request fewer spots or hours.");
+}
+
+function evidenceTable() {
+  const entries = new Map<string, number>();
+  const rows: object[] = [];
+  return {
+    add(value: object) {
+      const key = JSON.stringify(value);
+      const found = entries.get(key);
+      if (found !== undefined) return found;
+      const index = rows.length;
+      entries.set(key, index);
+      rows.push(value);
+      return index;
+    },
+    rows
+  };
 }
 
 function refusal(code: string, message: string) {
@@ -153,7 +178,7 @@ function createSurfServer(db: D1Database, origin: string, now: Date) {
           selectionUrl(origin, spot.spotId, range.startAt, spot.generatedAt)
         )
       ].join("\n");
-      return success({
+      const forecast = {
         date,
         timezone: COAST_TIMEZONE,
         interval: "1h",
@@ -198,7 +223,27 @@ function createSurfServer(db: D1Database, origin: string, now: Date) {
             })
           };
         })
-      }, summary);
+      };
+      return success(forecast, summary, () => {
+        const freshness = evidenceTable();
+        const waves = evidenceTable();
+        const spots = forecast.spots.map((spot) => ({
+          ...spot,
+          samples: spot.samples.map((window) => {
+            if (!window.sample) return window;
+            const { sourceFreshness, waveProvenance, ...facts } = window.sample;
+            return {
+              ...window,
+              sample: {
+                ...facts,
+                sourceFreshnessRefs: sourceFreshness?.map(freshness.add) ?? null,
+                waveProvenanceRef: waveProvenance === null ? null : waves.add(waveProvenance)
+              }
+            };
+          })
+        }));
+        return { ...forecast, spots, evidence: { sourceFreshness: freshness.rows, waveProvenance: waves.rows } };
+      });
     } catch {
       return refusal("forecast_unavailable", "Forecast storage is temporarily unavailable. Try again shortly.");
     }
