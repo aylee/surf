@@ -52,12 +52,15 @@ const timeInput = {
     .describe("Number of consecutive hourly samples, including the start time")
 };
 
-function success(structuredContent: Record<string, unknown>) {
-  const text = JSON.stringify(structuredContent);
-  if (new TextEncoder().encode(text).length > MAX_RESULT_BYTES) {
-    return refusal("forecast_result_too_large", "Request fewer spots or hours.");
-  }
-  return { structuredContent, content: [{ type: "text" as const, text }] };
+function success(structuredContent: Record<string, unknown>, summary = "See structuredContent for the spot catalog.") {
+  const serialized = JSON.stringify(structuredContent);
+  const encoder = new TextEncoder();
+  const makeResult = (text: string) => ({ structuredContent, content: [{ type: "text" as const, text }] });
+  const detailed = makeResult(serialized);
+  if (encoder.encode(JSON.stringify(detailed)).length <= MAX_RESULT_BYTES) return detailed;
+  const compact = makeResult(summary);
+  if (encoder.encode(JSON.stringify(compact)).length <= MAX_RESULT_BYTES) return compact;
+  return refusal("forecast_result_too_large", "Request fewer spots or hours.");
 }
 
 function refusal(code: string, message: string) {
@@ -143,6 +146,13 @@ function createSurfServer(db: D1Database, origin: string, now: Date) {
     try {
       const { coast, evidenceBySpot } = await readCoast({ db, spotIds, date, now, range, includeEvidence: true });
       const timestamps = day.hours.filter((time) => time >= range.startAt && time < range.endAt);
+      const summary = [
+        `Hourly surf forecast for ${date}. See structuredContent for the selected samples and evidence.`,
+        ...coast.spots.map((spot) =>
+          `${getSpotProfile(spot.spotId).name}: ${spot.windows.length}/${timestamps.length} samples. ` +
+          selectionUrl(origin, spot.spotId, range.startAt, spot.generatedAt)
+        )
+      ].join("\n");
       return success({
         date,
         timezone: COAST_TIMEZONE,
@@ -188,7 +198,7 @@ function createSurfServer(db: D1Database, origin: string, now: Date) {
             })
           };
         })
-      });
+      }, summary);
     } catch {
       return refusal("forecast_unavailable", "Forecast storage is temporarily unavailable. Try again shortly.");
     }

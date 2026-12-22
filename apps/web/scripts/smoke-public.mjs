@@ -91,7 +91,14 @@ for (let attempt = 0; attempt < 3; attempt++) {
     continue; // Retry when ingest publishes between the browser and tool reads.
   }
   assert.equal(compared.units.windSpeed, "kt");
-  assert.deepEqual(inspected.spots[0].samples, compared.spots[0].samples);
+  // Separate reads may cross a minute or freshness boundary. Compare fixed
+  // measurements and issue identity, independently of those advancing clocks.
+  const stableSamples = (spot) => spot.samples.map(({ forecastAt, sample }) => ({
+    forecastAt, wave: sample?.waveState, wind: sample?.windSpeedKt, tide: sample?.tideFt,
+    primary: sample?.regionalSwell?.primary, secondary: sample?.regionalSwell?.secondary,
+    sourceUpdatedAt: sample?.regionalSwell?.sourceUpdatedAt, missing: sample === null
+  }));
+  assert.deepEqual(stableSamples(inspected.spots[0]), stableSamples(compared.spots[0]));
   for (const [index, { samples, link }] of compared.spots.entries()) {
     const url = new URL(link);
     assert.equal(url.origin, baseUrl.origin);
@@ -103,7 +110,7 @@ for (let attempt = 0; attempt < 3; attempt++) {
       const expected = plan[index].windows.find((window) => window.forecastAt === forecastAt);
       if (!expected) assert.equal(sample, null);
       else {
-        for (const field of ["waveHeightFt", "windSpeedKt", "windDirectionDeg", "tideFt", "surfaceCondition"]) {
+        for (const field of ["waveHeightFt", "windSpeedKt", "windDirectionDeg", "tideFt", "surfaceCondition", "peakPeriodSec", "primaryDirectionDeg"]) {
           assert.equal(sample?.[field], expected[field], `${plan[index].spotId} ${forecastAt} ${field}`);
         }
       }

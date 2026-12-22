@@ -1,6 +1,6 @@
 /// <reference types="@cloudflare/vitest-pool-workers/types" />
 
-import { CoastResponseSchema, type ForecastResponse } from "@surf/contracts";
+import { CoastResponseSchema, type ForecastResponse, type ScoredForecastWindow } from "@surf/contracts";
 import { buildFixtureForecast } from "@surf/forecast-core/test-support";
 import { env } from "cloudflare:workers";
 import { SELF } from "cloudflare:test";
@@ -15,8 +15,18 @@ const HOUR_MS = 60 * 60 * 1000;
 const NWS_SOURCE = "nws:point-forecast-alerts";
 const MCP_ACCEPT = "application/json, text/event-stream";
 
-async function publishAt(now: Date, slots: string[]) {
-  const fixture = buildFixtureForecast("linda-mar", now);
+async function publishAt(
+  now: Date,
+  slots: string[],
+  spotId = "linda-mar",
+  evidence?: (forecastAt: string) => Partial<ScoredForecastWindow>
+) {
+  const fixture = buildFixtureForecast(spotId, now);
+  const { name, lat, lon, timezone } = fixture.spot;
+  await env.DB.prepare(
+    `insert or ignore into spots (id, name, region, lat, lon, timezone, config_json)
+     values (?, ?, 'norcal', ?, ?, ?, '{}')`
+  ).bind(spotId, name, lat, lon, timezone).run();
   const hourly: ForecastResponse = {
     ...fixture,
     interval: "1h",
@@ -49,7 +59,8 @@ async function publishAt(now: Date, slots: string[]) {
         validTo: new Date(Date.parse(forecastAt) + HOUR_MS).toISOString(),
         freshness: "fresh",
         freshnessMinutes: 0
-      }
+      },
+      ...evidence?.(forecastAt)
     }))
   };
   const result = await persistForecastMaterialization({
@@ -74,7 +85,9 @@ async function publishIndependentAlerts(checkTime: Date, startsAt: string, later
   const checkedAt = checkTime.toISOString();
   await env.DB.prepare(
     `insert into source_runs (id, run_key, source_id, run_kind, started_at, completed_at, status, metadata_json)
-     values ('coast-check', 'coast-check', ?, 'ingest', ?, ?, 'partial', ?)`
+     values ('coast-check', 'coast-check', ?, 'ingest', ?, ?, 'partial', ?)
+     on conflict(id) do update set started_at = excluded.started_at, completed_at = excluded.completed_at,
+       metadata_json = excluded.metadata_json`
   ).bind(NWS_SOURCE, checkedAt, checkedAt, JSON.stringify({
     metadata: { alertsFetchFailedSpotIds: ["linda-mar", "bolinas"] }
   })).run();
@@ -84,7 +97,9 @@ async function publishIndependentAlerts(checkTime: Date, startsAt: string, later
      ) values ('linda-mar', ?, 'coast-check', 'coast-1', 'High Surf Advisory', 'Moderate', ?, null, ?, 'provider instruction', ?),
               ('bolinas', ?, 'coast-check', 'coast-2', 'High Surf Advisory', 'Moderate', ?, null, ?, 'provider instruction', ?),
               ('linda-mar', ?, 'coast-check', 'coast-3', 'Gale Warning', 'Severe', ?, null, 'Later alert', null, ?),
-              ('linda-mar', ?, 'coast-check', 'coast-4', 'Unknown provider event', 'Unknown provider severity', null, ?, 'Expired alert', null, ?)`
+              ('linda-mar', ?, 'coast-check', 'coast-4', 'Unknown provider event', 'Unknown provider severity', null, ?, 'Expired alert', null, ?)
+     on conflict(spot_id, source_id, event_id) do update set starts_at = excluded.starts_at,
+       ends_at = excluded.ends_at, headline = excluded.headline, updated_at = excluded.updated_at`
   ).bind(
     NWS_SOURCE, startsAt, PROVIDER_TEXT, checkedAt,
     NWS_SOURCE, startsAt, PROVIDER_TEXT, checkedAt,
@@ -227,6 +242,89 @@ describe("coast and MCP public reads in workerd", () => {
       { sample: { sourceFreshness: [{ capability: "wind", status: "stale" }] } },
       { sample: null }
     ]);
+  });
+
+  it("keeps valid live notices and forecast windows when one spot has a malformed notice", async () => {
+    const now = new Date();
+    const date = localDateForTime(now.toISOString(), "America/Los_Angeles");
+    const { hours } = coastDay(date);
+    await publishAt(new Date(now.getTime() - HOUR_MS), [hours[9]!]);
+    await publishIndependentAlerts(new Date(now.getTime() - 1_000), hours[9]!, hours[12]!);
+    await env.DB.prepare("update source_runs set metadata_json = ? where id = 'coast-check'")
+      .bind(JSON.stringify({ metadata: { alertsFetchSucceededSpotIds: ["linda-mar", "bolinas"] } })).run();
+    await env.DB.prepare("update hazard_events set headline = ? where event_id = 'coast-3'")
+      .bind("x".repeat(501)).run();
+    const coast = await getCoast(date);
+    expect(coast.spots.find(({ spotId }) => spotId === "linda-mar")).toMatchObject({
+      status: "available",
+      windows: [{ forecastAt: hours[9] }],
+      hazards: [{ headline: "Expired alert" }, { headline: PROVIDER_TEXT }],
+      alertCheck: { status: "failed", freshness: "fresh" }
+    });
+    expect(coast.spots.find(({ spotId }) => spotId === "bolinas")).toMatchObject({
+      hazards: [{ headline: PROVIDER_TEXT }],
+      alertCheck: { status: "succeeded", freshness: "fresh" }
+    });
+  });
+
+  it("fits all 24 populated samples in the full MCP result and keeps readable fallback text", async () => {
+    const now = new Date();
+    const date = localDateForTime(now.toISOString(), "America/Los_Angeles");
+    const slots = coastDay(date).hours.slice(9, 15);
+    const spotIds = ["linda-mar", "bolinas", "obsf-north", "obsf-central"];
+    for (const spotId of spotIds) {
+      await publishAt(now, slots, spotId, (validFrom) => {
+        const validTo = new Date(Date.parse(validFrom) + HOUR_MS).toISOString();
+        return {
+          sourceFreshness: (["forecast_wave_nearshore", "wind", "tide", "observed_wave"] as const)
+            .map((capability) => ({
+              capability,
+              sourceId: `fixture:${capability}`,
+              sourceRunId: `${capability}-e7a32bf7-21e5-40cf-a67b-a7d489fbb59e`,
+              updatedAt: now.toISOString(),
+              freshnessMinutes: 0,
+              status: "fresh",
+              expectedCadenceMinutes: 60,
+              graceMinutes: 60
+            })),
+          waveProvenance: {
+            sourceId: "cdip:mop-forecast",
+            provider: "CDIP",
+            sourceUrl: "https://thredds.cdip.ucsd.edu/thredds/ncss/cdip/model/MOP_alongshore/example",
+            sourceUpdatedAt: now.toISOString(),
+            rawSignificantHeightFt: 3.1,
+            breakingHeightScale: 1,
+            modeledNearshoreSignificantHeightFt: 3.1,
+            estimatedBreakingHeightFt: null,
+            heightSemantics: "modeled_significant_wave_height_not_breaking_face_height",
+            derivation: "cdip_mop_point_hs",
+            modelPointId: "SF043",
+            pointRelationship: "direct_nearshore_point"
+          },
+          resolution: {
+            wave: { validFrom, validTo, sourceIntervalMinutes: 60, displayIntervalMinutes: 60, method: "exact" },
+            wind: { validFrom, validTo, sourceIntervalMinutes: 60, displayIntervalMinutes: 60, method: "exact" },
+            tide: { validFrom, validTo, sourceIntervalMinutes: 60, displayIntervalMinutes: 60, method: "exact" }
+          }
+        };
+      });
+    }
+    const { result } = await rpcMessage(await rpc("tools/call", {
+      name: "compare_spots",
+      arguments: { spotIds, at: slots[0], hours: slots.length }
+    }));
+    expect(result.isError).toBeUndefined();
+    expect(new TextEncoder().encode(JSON.stringify(result)).length).toBeLessThanOrEqual(96 * 1024);
+    expect(result.content[0].text).toContain("See structuredContent");
+    expect(result.content[0].text).toContain("6/6 samples");
+    expect(result.structuredContent.spots).toHaveLength(4);
+    for (const spot of result.structuredContent.spots) {
+      expect(spot.samples).toHaveLength(6);
+      for (const { sample } of spot.samples) {
+        expect(sample.waveProvenance.modelPointId).toBe("SF043");
+        expect(sample.sourceFreshness).toHaveLength(4);
+      }
+    }
   });
 
   it("refuses invalid selections and non-public tools", async () => {

@@ -40,6 +40,10 @@ one to six consecutive hours within a Pacific date in the five-date forecast
 horizon. Compare at most 24 total samples per call. A missing sample has a
 `null` value at its requested instant.
 
+The full tool result has a 96 KiB limit. Clients can read the samples and
+evidence in `structuredContent`. Larger successful results include a short text
+summary with forecast links.
+
 Tool results carry units, source times, confidence, daylight phases, alert
 check status, and a link preserving the selected spot, hour, and known forecast
 issuance. CO-OPS heights use feet above MLLW. Incoming directions use degrees

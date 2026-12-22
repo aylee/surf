@@ -5,6 +5,7 @@ import {
   COAST_TIMEZONE,
   CoastSpotSchema,
   CoastWindowSchema,
+  ForecastHazardSchema,
   SourceFreshnessSchema,
   WaveObservationSummarySchema,
   WaveProvenanceSchema,
@@ -164,7 +165,17 @@ export async function readCoast(options: {
     const latest = currentAlerts?.[spotId];
     const withLatestAlerts = (spot: CoastSpot): CoastSpot => {
       if (latest && (latest.alertCheck.status !== "unknown" || latest.hazards.length > 0)) {
-        return { ...spot, hazards: latest.hazards, alertCheck: latest.alertCheck };
+        const hazards = latest.hazards.flatMap((hazard) => {
+          const parsed = ForecastHazardSchema.safeParse(hazard);
+          return parsed.success ? [parsed.data] : [];
+        });
+        return {
+          ...spot,
+          hazards,
+          alertCheck: hazards.length < latest.hazards.length
+            ? { ...latest.alertCheck, status: "failed" }
+            : latest.alertCheck
+        };
       }
       if (currentAlerts === null) {
         return {
