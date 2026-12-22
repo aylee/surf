@@ -4,7 +4,7 @@ import {
   isNorcalSpotId,
   NORCAL_SPOTS
 } from "@surf/forecast-core";
-import { ForecastIntervalSchema, SpotIdSchema, SpotsResponseSchema } from "@surf/contracts";
+import { CoastDateSchema, ForecastIntervalSchema, SpotIdSchema, SpotsResponseSchema } from "@surf/contracts";
 import {
   NARRATIVE_PROTOCOL_FINGERPRINT,
   NARRATIVE_RESULT_MAX_BYTES,
@@ -24,6 +24,7 @@ import {
   unavailableSurfAnalysisResponse
 } from "./analysis";
 import { bearerTokenMatches } from "./auth";
+import { readCoast } from "./coast-read";
 import {
   getActiveMaterializedForecastFactBundlesForGeneration,
   getMaterializedForecastFactBundle,
@@ -57,6 +58,7 @@ import {
   SURF_ANALYSIS_FUTURE_CADENCE_HOURS
 } from "./narrative";
 import { localDateForTime } from "./time";
+import { serveSurfMcp, SURF_MCP_PATH } from "./mcp";
 
 export type Env = Omit<
   CloudflareBindings,
@@ -164,6 +166,33 @@ app.get("/api/spots", (c) =>
     "Cache-Control": "public, max-age=3600, stale-while-revalidate=86400"
   })
 );
+
+app.get("/api/coast", async (c) => {
+  const dates = c.req.queries("date");
+  const date = CoastDateSchema.safeParse(dates?.length === 1 ? dates[0] : undefined);
+  if (!date.success) {
+    return c.json({ error: "invalid_coast_date", message: "Supply one valid Pacific date as YYYY-MM-DD." }, 400);
+  }
+  try {
+    const { coast } = await readCoast({
+      db: c.env.DB,
+      spotIds: NORCAL_SPOTS.map(({ id }) => id),
+      date: date.data,
+      now: new Date()
+    });
+    return c.json(coast);
+  } catch (error) {
+    console.error(JSON.stringify({
+      event: "coast_lookup_failed",
+      errorName: boundedPipelineErrorName(error)
+    }));
+    return c.json(
+      { error: "coast_temporarily_unavailable", retryable: true },
+      503,
+      { "Retry-After": "30" }
+    );
+  }
+});
 
 app.get("/api/forecast-readiness", async (c) => {
   try {
@@ -767,6 +796,8 @@ app.post("/api/ingest/once", async (c) => {
 
 export default {
   fetch(request, env, ctx) {
+    // MCP validates Origin separately from the public browser API's CORS middleware.
+    if (new URL(request.url).pathname === SURF_MCP_PATH) return serveSurfMcp(request, env.DB);
     return app.fetch(request, env, ctx);
   },
   async scheduled(_controller, env) {

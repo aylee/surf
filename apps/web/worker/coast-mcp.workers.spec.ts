@@ -1,0 +1,282 @@
+/// <reference types="@cloudflare/vitest-pool-workers/types" />
+
+import { CoastResponseSchema, type ForecastResponse } from "@surf/contracts";
+import { buildFixtureForecast } from "@surf/forecast-core/test-support";
+import { env } from "cloudflare:workers";
+import { SELF } from "cloudflare:test";
+import { describe, expect, it } from "vitest";
+import { coastDay } from "./coast-read";
+import { persistForecastMaterialization } from "./forecast-read-model";
+import { localDateForTime, solarPhasesForDates } from "./time";
+
+const ORIGIN = "https://surf.example.com";
+const PROVIDER_TEXT = "Test provider prose that must stay in the forecast UI.";
+const HOUR_MS = 60 * 60 * 1000;
+const NWS_SOURCE = "nws:point-forecast-alerts";
+const MCP_ACCEPT = "application/json, text/event-stream";
+
+async function publishAt(now: Date, slots: string[]) {
+  const fixture = buildFixtureForecast("linda-mar", now);
+  const hourly: ForecastResponse = {
+    ...fixture,
+    interval: "1h",
+    sunPhases: solarPhasesForDates([localDateForTime(slots[0]!, fixture.spot.timezone)], {
+      lat: fixture.spot.lat,
+      lon: fixture.spot.lon,
+      timeZone: fixture.spot.timezone
+    }),
+    windows: slots.map((forecastAt, index) => ({
+      ...fixture.windows[index]!,
+      forecastAt,
+      windSpeedKt: index === 0 ? 0 : 7,
+      weatherSummary: PROVIDER_TEXT,
+      sourceFreshness: [{
+        capability: "wind",
+        sourceId: NWS_SOURCE,
+        sourceRunId: "fixture-wind",
+        updatedAt: new Date(now.getTime() - 8 * HOUR_MS).toISOString(),
+        freshnessMinutes: 10,
+        expectedCadenceMinutes: 60,
+        graceMinutes: 60,
+        status: "fresh"
+      }],
+      regionalSwell: {
+        primary: { heightFt: 2, periodSec: 13, directionDeg: 0 },
+        secondary: null,
+        sourceUpdatedAt: now.toISOString(),
+        sourceUrl: "https://api.weather.gov/gridpoints/MTR/81,106",
+        validFrom: forecastAt,
+        validTo: new Date(Date.parse(forecastAt) + HOUR_MS).toISOString(),
+        freshness: "fresh",
+        freshnessMinutes: 0
+      }
+    }))
+  };
+  const result = await persistForecastMaterialization({
+    db: env.DB,
+    hourly,
+    threeHour: { ...fixture, interval: "3h" },
+    factBundles: [],
+    materializedAt: now.toISOString(),
+    sourceIssueFingerprint: "coast-fixture"
+  });
+  expect(result.errors).toEqual([]);
+  expect(result.forecastRowsWritten).toBe(2);
+  return { hourly, generationId: result.forecastOutcomes[0]!.generationId };
+}
+
+async function publishIndependentAlerts(checkTime: Date, startsAt: string, laterAt: string) {
+  await env.DB.prepare(
+    `insert or ignore into sources (
+       id, name, type, provider, format, parser_runtime, attribution, refresh_minutes
+     ) values (?, 'NWS', 'forecast', 'NWS', 'json', 'worker', 'NWS', 60)`
+  ).bind(NWS_SOURCE).run();
+  const checkedAt = checkTime.toISOString();
+  await env.DB.prepare(
+    `insert into source_runs (id, run_key, source_id, run_kind, started_at, completed_at, status, metadata_json)
+     values ('coast-check', 'coast-check', ?, 'ingest', ?, ?, 'partial', ?)`
+  ).bind(NWS_SOURCE, checkedAt, checkedAt, JSON.stringify({
+    metadata: { alertsFetchFailedSpotIds: ["linda-mar", "bolinas"] }
+  })).run();
+  await env.DB.prepare(
+    `insert into hazard_events (
+       spot_id, source_id, source_run_id, event_id, event_type, severity, starts_at, ends_at, headline, instruction, updated_at
+     ) values ('linda-mar', ?, 'coast-check', 'coast-1', 'High Surf Advisory', 'Moderate', ?, null, ?, 'provider instruction', ?),
+              ('bolinas', ?, 'coast-check', 'coast-2', 'High Surf Advisory', 'Moderate', ?, null, ?, 'provider instruction', ?),
+              ('linda-mar', ?, 'coast-check', 'coast-3', 'Gale Warning', 'Severe', ?, null, 'Later alert', null, ?),
+              ('linda-mar', ?, 'coast-check', 'coast-4', 'Unknown provider event', 'Unknown provider severity', null, ?, 'Expired alert', null, ?)`
+  ).bind(
+    NWS_SOURCE, startsAt, PROVIDER_TEXT, checkedAt,
+    NWS_SOURCE, startsAt, PROVIDER_TEXT, checkedAt,
+    NWS_SOURCE, laterAt, checkedAt,
+    NWS_SOURCE, startsAt, checkedAt
+  ).run();
+}
+
+async function getCoast(date: string) {
+  const response = await SELF.fetch(`${ORIGIN}/api/coast?date=${date}`);
+  expect(response.status).toBe(200);
+  return CoastResponseSchema.parse(await response.json());
+}
+
+async function rpc(method: string, params?: unknown, headers: Record<string, string> = {}) {
+  return SELF.fetch(`${ORIGIN}/api/mcp`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Accept: MCP_ACCEPT,
+      "MCP-Protocol-Version": "2025-11-25",
+      Host: new URL(ORIGIN).host,
+      ...headers
+    },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params })
+  });
+}
+
+async function rpcMessage(response: Response): Promise<Record<string, any>> {
+  const payload = await response.text();
+  expect(response.status, payload).toBe(200);
+  if (response.headers.get("Content-Type")?.includes("text/event-stream")) {
+    return JSON.parse(payload.split("\n").find((line) => line.startsWith("data: {"))!.slice(6));
+  }
+  return JSON.parse(payload);
+}
+
+describe("coast and MCP public reads in workerd", () => {
+  it("projects only the selected Pacific fall-back day, preserving both 1am slots and distinct gaps", async () => {
+    const date = "2026-11-01";
+    const { startAt, endAt, hours } = coastDay(date);
+    const now = new Date(startAt);
+    await publishAt(now, [hours[1]!, hours[2]!, endAt]);
+    const coast = await getCoast(date);
+    expect(coast).toMatchObject({ date, startAt: "2026-11-01T07:00:00.000Z", endAt: "2026-11-02T08:00:00.000Z" });
+    const lindaMar = coast.spots.find(({ spotId }) => spotId === "linda-mar")!;
+    expect(lindaMar.status).toBe("available");
+    expect(lindaMar.windows.map(({ forecastAt }) => forecastAt)).toEqual([
+      "2026-11-01T08:00:00.000Z", "2026-11-01T09:00:00.000Z"
+    ]);
+    expect(lindaMar.windows[0]).toMatchObject({
+      windSpeedKt: 0,
+      sourceStatus: { wind: "stale", wave: "unknown", tide: "unknown" },
+      regionalSwell: { primary: { directionDeg: 0 }, secondary: null, freshness: "late" }
+    });
+    expect(lindaMar.missingForecastAts).toHaveLength(23);
+    expect(coast.spots.find(({ spotId }) => spotId === "bolinas")).toMatchObject({
+      status: "missing",
+      windows: [],
+      missingForecastAts: hours
+    });
+    expect((await SELF.fetch(`${ORIGIN}/api/coast?date=2026-02-30`)).status).toBe(400);
+    expect((await SELF.fetch(`${ORIGIN}/api/coast?date=${date}&date=${date}`)).status).toBe(400);
+  });
+
+  it("agrees with the UI on the selected generation and keeps alerts independent of wave publication", async () => {
+    const now = new Date();
+    const date = localDateForTime(now.toISOString(), "America/Los_Angeles");
+    const { hours } = coastDay(date);
+    const at = hours[9]!;
+    const { hourly, generationId } = await publishAt(new Date(now.getTime() - HOUR_MS), [at, hours[11]!]);
+    await publishIndependentAlerts(new Date(now.getTime() - 1_000), at, hours[12]!);
+
+    const coast = await getCoast(date);
+    const coastSpot = coast.spots.find(({ spotId }) => spotId === "linda-mar")!;
+    expect(coastSpot).toMatchObject({
+      generationId,
+      alertCheck: { status: "failed", freshness: "fresh" },
+      hazards: expect.arrayContaining([{ headline: PROVIDER_TEXT, startsAt: at, endsAt: null,
+        severity: "Moderate", eventType: "High Surf Advisory", sourceId: NWS_SOURCE, sourceRunId: "coast-check" }])
+    });
+    expect(coast.spots.find(({ spotId }) => spotId === "bolinas")).toMatchObject({
+      status: "missing",
+      hazards: [{ headline: PROVIDER_TEXT }]
+    });
+    const legacy = await SELF.fetch(`${ORIGIN}/api/forecast/linda-mar?interval=1h`);
+    expect(legacy.headers.get("ETag")).toBe(`"${generationId}"`);
+    expect((await legacy.json<ForecastResponse>()).windows[0]!.waveHeightFt).toBe(hourly.windows[0]!.waveHeightFt);
+
+    const initialize = await rpcMessage(await rpc("initialize", {
+      protocolVersion: "2025-11-25",
+      capabilities: {},
+      clientInfo: { name: "surf-wire-test", version: "1" }
+    }));
+    expect(initialize.result.serverInfo.name).toBe("surf");
+    const discovery = await rpcMessage(await rpc("tools/list"));
+    expect(discovery.result.tools.map(({ name }: { name: string }) => name).sort()).toEqual([
+      "compare_spots", "get_spot_forecast", "list_spots"
+    ]);
+    const search = await rpcMessage(await rpc("tools/call", {
+      name: "list_spots",
+      arguments: { query: "linda mar", limit: 1 }
+    }));
+    expect(search.result.structuredContent.spots).toMatchObject([{ spotId: "linda-mar" }]);
+
+    const compare = await rpcMessage(await rpc("tools/call", {
+      name: "compare_spots",
+      arguments: { spotIds: ["linda-mar", "bolinas"], at, hours: 3 }
+    }));
+    expect(compare.result.structuredContent).toMatchObject({
+      units: { waveHeight: "ft", windSpeed: "kt", tideHeight: "ft above MLLW" },
+      spots: [
+        {
+          spotId: "linda-mar",
+          generationId,
+          alertCheck: { status: "failed" },
+          hazards: [{ startsAt: at, endsAt: null, kind: "high_surf_advisory", severity: "moderate" }],
+          sunPhases: { firstLight: coastSpot.sunPhases?.firstLight, lastLight: coastSpot.sunPhases?.lastLight },
+          samples: [
+            { forecastAt: at, sample: { waveHeightFt: coastSpot.windows[0]!.waveHeightFt, windSpeedKt: 0 } },
+            { forecastAt: hours[10], sample: null },
+            { forecastAt: hours[11], sample: { windSpeedKt: 7 } }
+          ]
+        },
+        { spotId: "bolinas", status: "missing", samples: [{ sample: null }, { sample: null }, { sample: null }] }
+      ]
+    });
+    expect(JSON.stringify(compare)).not.toContain(PROVIDER_TEXT);
+    expect(JSON.stringify(compare)).not.toContain("provider instruction");
+    const link = new URL(compare.result.structuredContent.spots[0].link);
+    expect(Object.fromEntries(link.searchParams)).toEqual({
+      spot: "linda-mar", view: "table", interval: "1h", at, issue: hourly.generatedAt
+    });
+
+    const inspected = await rpcMessage(await rpc("tools/call", {
+      name: "get_spot_forecast",
+      arguments: { spotId: "linda-mar", at, hours: 2 }
+    }));
+    expect(inspected.result.structuredContent.spots[0].samples).toMatchObject([
+      { sample: { sourceFreshness: [{ capability: "wind", status: "stale" }] } },
+      { sample: null }
+    ]);
+  });
+
+  it("refuses invalid selections and non-public tools", async () => {
+    const at = coastDay(localDateForTime(new Date().toISOString(), "America/Los_Angeles")).hours[9]!;
+    for (const args of [
+      { spotIds: ["linda-mar", "linda-mar"], at },
+      { spotIds: ["linda-mar", "unregistered-spot"], at },
+      { spotIds: ["linda-mar", "bolinas"], at, hours: 48 },
+      { spotIds: ["linda-mar", "bolinas"], at, sql: "select 1" }
+    ]) {
+      const refused = await rpcMessage(await rpc("tools/call", { name: "compare_spots", arguments: args }));
+      expect(Boolean(refused.error || refused.result?.isError)).toBe(true);
+    }
+    const dateRefusal = await rpcMessage(await rpc("tools/call", {
+      name: "get_spot_forecast",
+      arguments: { spotId: "linda-mar", at: "2000-01-01T19:00:00Z", hours: 2 }
+    }));
+    expect(dateRefusal.result).toMatchObject({
+      isError: true,
+      structuredContent: { code: "outside_forecast_dates" }
+    });
+    const nonPublic = await rpcMessage(await rpc("tools/call", { name: "trigger_ingestion", arguments: {} }));
+    expect(Boolean(nonPublic.error || nonPublic.result?.isError)).toBe(true);
+  });
+
+  it("bounds origins, batches, chunked bodies and repeat requests", async () => {
+    const denied = await rpc("tools/list", undefined, { Origin: "https://outside.example" });
+    expect(denied.status).toBe(403);
+    expect(denied.headers.has("Access-Control-Allow-Origin")).toBe(false);
+    const post = (body: BodyInit) => SELF.fetch(`${ORIGIN}/api/mcp`, {
+      method: "POST",
+      body,
+      headers: { "Content-Type": "application/json", Accept: MCP_ACCEPT }
+    });
+    expect((await post("[{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}]")).status).toBe(400);
+    expect((await post(new ReadableStream<Uint8Array>({
+      start(controller) {
+        const encoder = new TextEncoder();
+        controller.enqueue(encoder.encode(" ".repeat(9 * 1024)));
+        controller.enqueue(encoder.encode(" ".repeat(9 * 1024)));
+        controller.close();
+      }
+    }))).status).toBe(413);
+    const statuses = await Promise.all(Array.from({ length: 61 }, () =>
+      rpc("tools/list", undefined, {
+        "CF-Connecting-IP": "192.0.2.252",
+        "Content-Type": "text/plain"
+      }).then((response) => response.status)
+    ));
+    expect(statuses.filter((status) => status === 429)).toHaveLength(1);
+    expect(statuses.filter((status) => status === 415)).toHaveLength(60);
+  });
+});
