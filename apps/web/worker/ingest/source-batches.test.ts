@@ -55,11 +55,11 @@ function countingWorstCaseFetcher(requests: ProviderRequest[]): typeof fetch {
     if (parsed.hostname === "api.weather.gov" && parsed.pathname.startsWith("/points/")) {
       return Response.json({
         properties: {
-          forecastHourly: `https://forecast.test${parsed.pathname}`
+          forecastHourly: `https://api.weather.gov/gridpoints/MTR/85,105/forecast/hourly?from=${parsed.pathname}`
         }
       });
     }
-    if (parsed.hostname === "forecast.test") {
+    if (parsed.hostname === "api.weather.gov" && parsed.pathname.endsWith("/forecast/hourly")) {
       return Response.json({ properties: { periods: [] } });
     }
     if (parsed.hostname === "api.weather.gov" && parsed.pathname === "/alerts/active") {
@@ -106,7 +106,7 @@ function expectedRequestsForBatch(
       const pointUrl = buildNwsPointUrl(spot.lat, spot.lon);
       return [
         { method: "GET", url: pointUrl },
-        { method: "GET", url: `https://forecast.test${new URL(pointUrl).pathname}` },
+        { method: "GET", url: `https://api.weather.gov/gridpoints/MTR/85,105/forecast/hourly?from=${new URL(pointUrl).pathname}` },
         { method: "GET", url: buildNwsAlertsUrl(spot.lat, spot.lon) }
       ];
     }),

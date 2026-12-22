@@ -944,7 +944,9 @@ function prepareAlertsForSpots(
     ), alert_attempts as (
       select spots.spot_id, run.id, run.started_at, run.completed_at,
         case when exists (select 1 from json_each(run.metadata_json, '$.metadata.alertsFetchSucceededSpotIds')
-          where value = spots.spot_id) then 'succeeded' else 'failed' end as check_status
+          where value = spots.spot_id)
+          and coalesce(json_extract(run.metadata_json, '$.alertsReconciled'), 1) = 1
+          then 'succeeded' else 'failed' end as check_status
       from recent_runs as run cross join requested as spots
       where exists (select 1 from json_each(run.metadata_json, '$.metadata.alertsFetchSucceededSpotIds')
           where value = spots.spot_id)
@@ -1146,6 +1148,7 @@ async function loadForecastSourceRows(
   const horizonEnd = forecastTimes.at(-1)!;
   const displayHorizonEnd = forecastDisplayHorizonEnd(forecastTimes, interval);
   if (!displayHorizonEnd) throw new Error("Forecast display horizon is invalid");
+  const currentHour = new Date(Math.floor(now.getTime() / HOUR_MS) * HOUR_MS).toISOString();
   const waveHorizonStart = new Date(
     new Date(horizonStart).getTime() - 3 * 60 * 60 * 1000
   ).toISOString();
@@ -1178,14 +1181,27 @@ async function loadForecastSourceRows(
     ),
     preparedQuery(
       db,
-      `select forecast_at, model_cycle_at, wind_speed_ms, wind_direction_deg, gust_ms, weather_summary, source_run_id,
-         case when json_valid(payload_json) then json_extract(payload_json, '$.periodEndAt') end as period_end_at
-       from wind_forecasts
-       where spot_id = ?1 and forecast_at >= ?2 and forecast_at < ?3
-         and created_at = (select max(created_at) from wind_forecasts where spot_id = ?1)
-       order by forecast_at asc`,
+      // A new NWS package can omit hours that have already elapsed. Retain
+      // those exact prior rows while preserving every gap in the new issue.
+      `with latest_wind_issue as (
+         select created_at, min(forecast_at) as first_at
+         from wind_forecasts
+         where spot_id = ?1 and source_id = '${NWS_POINT_SOURCE_ID}'
+         group by created_at
+         order by created_at desc
+         limit 1
+       )
+       select wind.forecast_at, wind.model_cycle_at, wind.wind_speed_ms, wind.wind_direction_deg,
+         wind.gust_ms, wind.weather_summary, wind.source_run_id,
+         case when json_valid(wind.payload_json) then json_extract(wind.payload_json, '$.periodEndAt') end as period_end_at
+       from wind_forecasts as wind cross join latest_wind_issue as latest
+       where wind.spot_id = ?1 and wind.source_id = '${NWS_POINT_SOURCE_ID}'
+         and wind.forecast_at >= ?2 and wind.forecast_at < ?4
+         and (wind.created_at = latest.created_at or (wind.forecast_at < latest.first_at and wind.forecast_at < ?3))
+       order by wind.forecast_at asc`,
       spotId,
       horizonStart,
+      currentHour,
       displayHorizonEnd
     ),
     preparedQuery(

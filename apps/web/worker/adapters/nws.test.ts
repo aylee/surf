@@ -30,7 +30,30 @@ describe("NWS point context", () => {
     ]);
   });
 
-  it("prefers updateTime for wind issue time and rejects a malformed alert set", async () => {
+  it("keeps a valid future warning beside a malformed alert and confines forecast links to NWS", async () => {
+    const requests: string[] = [];
+    const outcome = await fetchNwsContextForSpots([spot], {
+      fetcher: async (input, init) => {
+        expect(init?.redirect).toBe("manual");
+        const url = String(input);
+        requests.push(url);
+        if (url.includes("/points/")) return Response.json({ properties: { forecastHourly: "https://example.org/untrusted" } });
+        return Response.json({ features: [
+          { properties: { event: "Flood", effective: "2026-12-22T02:00Z", ends: "2026-12-21T00:00Z" } },
+          { properties: { event: "High Surf Warning", effective: "2026-12-21T00:00Z",
+             onset: "2026-12-23T00:00Z", ends: "2026-12-24T00:00Z" } }
+        ] });
+      }
+    });
+    expect(requests).toHaveLength(2);
+    expect(requests.every(url=>new URL(url).origin==="https://api.weather.gov")).toBe(true);
+    expect(outcome.rows[0]).toMatchObject({
+      alertsFetchSucceeded: false, windForecasts: [],
+      hazards: [{event:"High Surf Warning", onsetAt:"2026-12-23T00:00:00.000Z", effectiveAt:"2026-12-21T00:00:00.000Z"}]
+    });
+  });
+
+  it("prefers updateTime for wind issue time and flags an incomplete alert set", async () => {
     const outcome = await fetchNwsContextForSpots([spot], {
       fetcher: async (input) => {
         const url = String(input);
@@ -47,7 +70,7 @@ describe("NWS point context", () => {
     expect(outcome.rows[0]?.windForecasts[0]).toMatchObject({
       issuedAt: "2026-12-21T03:00:00.000Z", periodEndAt: "2026-12-21T05:00:00.000Z", windDirectionDeg: 0
     });
-    expect(outcome.rows[0]?.hazards).toEqual([]);
+    expect(outcome.rows[0]?.hazards).toMatchObject([{ event: "Surf" }]);
     expect(outcome.metadata.alertsFetchFailedSpotIds).toEqual([spot.id]);
   });
 });

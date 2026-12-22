@@ -200,6 +200,10 @@ function finalizedSourceRun(input: SourceRunFinalization): {
     adapterStatus: input.outcome.status,
     adapterRows: outcomeRowCount(input.outcome),
     normalizedRowsWritten: input.normalized.rowsWritten,
+    // Hazard insertions and withdrawals share the normalized D1 transaction.
+    alertsReconciled: input.run.sourceId === "nws:point-forecast-alerts"
+      ? input.normalized.errors.length === 0
+      : undefined,
     rawArtifactsWritten: input.artifacts.rowsWritten,
     caveats: input.outcome.caveats,
     metadata: input.outcome.metadata,

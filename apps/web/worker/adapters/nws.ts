@@ -23,6 +23,7 @@ export type NwsHazard = {
   certainty: string | null;
   headline: string | null;
   effectiveAt: string | null;
+  onsetAt?: string | null;
   expiresAt: string | null;
   productExpiresAt?: string | null;
   providerId?: string;
@@ -82,6 +83,7 @@ type NwsAlertFeature = {
     certainty?: unknown;
     headline?: unknown;
     effective?: unknown;
+    onset?: unknown;
     ends?: unknown;
     expires?: unknown;
   };
@@ -179,7 +181,11 @@ function parseSpeedKt(value: unknown): number | null {
 }
 
 async function readJson<T>(fetcher: SourceFetch, url: string): Promise<T> {
-  const response = await fetcher(url, { headers: nwsHeaders() });
+  const target = new URL(url);
+  if (target.origin !== NWS_BASE_URL || target.username || target.password) {
+    throw new Error("Unexpected NWS data origin");
+  }
+  const response = await fetcher(url, { headers: nwsHeaders(), redirect: "manual" });
   if (!response.ok) {
     throw new Error(`NWS returned HTTP ${response.status} for ${url}`);
   }
@@ -267,27 +273,36 @@ async function fetchSpotAlerts(
   fetcher: SourceFetch,
   spotId: SpotId,
   alertsUrl: string
-): Promise<NwsHazard[]> {
+): Promise<Pick<NwsContextRow, "hazards" | "alertsFetchSucceeded">> {
   const alerts = await readJson<NwsAlertsResponse>(fetcher, alertsUrl);
   if (!Array.isArray(alerts?.features)) throw new Error("NWS alerts response omitted the features array");
-  return alerts.features.map((feature) => {
+  const hazards: NwsHazard[] = [];
+  let alertsFetchSucceeded = true;
+  for (const feature of alerts.features) {
     const properties = feature?.properties;
     const event = stringOrNull(properties?.event);
     const effectiveAt = isoOrNull(properties?.effective);
+    const onsetAt = isoOrNull(properties?.onset);
+    const startsAt = onsetAt ?? effectiveAt;
     const productExpiresAt = isoOrNull(properties?.expires);
     // CAP expires refers to the message. An explicit null ends is open.
     const expiresAt = properties?.ends === undefined ? productExpiresAt : isoOrNull(properties.ends);
     if (
-      !event || (properties?.effective != null && !effectiveAt) ||
+      !event || event.length > 160 || (stringOrNull(properties?.headline)?.length ?? 0) > 500 ||
+      (properties?.onset != null && !onsetAt) ||
+      (properties?.effective != null && !effectiveAt) ||
       (properties?.ends != null && !expiresAt) ||
       (properties?.expires != null && !productExpiresAt) ||
-      (effectiveAt !== null && expiresAt !== null && expiresAt <= effectiveAt)
+      (startsAt !== null && expiresAt !== null && expiresAt <= startsAt)
     ) {
-      throw new Error("NWS alerts response contained a malformed active alert");
+      // Keep valid siblings, but never withdraw previous alerts from an incomplete set.
+      alertsFetchSucceeded = false;
+      continue;
     }
-    return {
+    hazards.push({
       spotId,
       event,
+      onsetAt,
       severity: stringOrNull(properties?.severity),
       urgency: stringOrNull(properties?.urgency),
       certainty: stringOrNull(properties?.certainty),
@@ -297,8 +312,9 @@ async function fetchSpotAlerts(
       productExpiresAt,
       providerId: stringOrNull(feature.id) ?? undefined,
       sourceUrl: alertsUrl
-    };
-  });
+    });
+  }
+  return { hazards, alertsFetchSucceeded };
 }
 
 async function fetchSpotContext(fetcher: SourceFetch, spot: SpotProfile) {
@@ -310,7 +326,13 @@ async function fetchSpotContext(fetcher: SourceFetch, spot: SpotProfile) {
   const [wind, alerts] = await Promise.all([
     fetchSpotWind(fetcher, spot, pointUrl, requestUrls, caveats, errors),
     fetchSpotAlerts(fetcher, spot.id, alertsUrl).then(
-      (hazards) => ({ hazards, alertsFetchSucceeded: true as const }),
+      (result) => {
+        if (!result.alertsFetchSucceeded) caveats.push({
+          code: "nws_alerts_incomplete",
+          message: "NWS returned an incomplete set of alerts for " + spot.id
+        });
+        return result;
+      },
       (error: unknown) => {
         caveats.push({
           code: "nws_alerts_unavailable",

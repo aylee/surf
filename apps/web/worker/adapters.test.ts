@@ -259,7 +259,9 @@ describe("NWS adapter", () => {
 
     const outcome = await fetchNwsContextForSpots([NORCAL_SPOTS[1]!], { fetcher });
 
-    expect(outcome.status).toBe("success");
+    // A usable wind forecast no longer masks an independent alert outage.
+    expect(outcome.status).toBe("partial");
+    expect(outcome.metadata.alertsFetchFailedSpotIds).toEqual(["obsf-central"]);
     expect(outcome.rows[0]?.windForecasts).toHaveLength(1);
     expect(outcome.rows[0]?.hazards).toEqual([]);
     expect(outcome.rows[0]?.alertsFetchSucceeded).toBe(false);
