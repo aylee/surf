@@ -12,6 +12,7 @@ from surf_extractor.backtest import (
     NdbcArchiveInvalid,
     NdbcArchiveUnavailable,
     NdbcParseError,
+    NdbcWaveObservation,
     WaveForecast,
     WaveObservation,
     circular_difference_degrees,
@@ -185,6 +186,23 @@ def test_normalized_json_aliases_are_supported() -> None:
         )
 
 
+def test_forecast_rejects_known_availability_after_replay_issue() -> None:
+    payload = {
+        "source_id": "model",
+        "issued_at": "2025-01-01T00:00:00Z",
+        "valid_at": "2025-01-01T06:00:00Z",
+        "first_available_at": "2024-12-31T16:00:00-08:00",
+        "fetched_at": "2026-12-21T22:00:00Z",
+    }
+    assert WaveForecast.model_validate(payload).first_available_at == dt(1, 0)
+    with pytest.raises(ValidationError, match="first_available_at.*issued_at"):
+        WaveForecast.model_validate({**payload, "first_available_at": dt(1, 0, 1)})
+    with pytest.raises(ValidationError, match="first_available_at.*UTC offset"):
+        WaveForecast.model_validate(
+            {**payload, "first_available_at": datetime(2025, 1, 1)}
+        )
+
+
 def test_time_match_defaults_to_no_future_observations() -> None:
     forecast = WaveForecast(
         source_id="model",
@@ -223,6 +241,43 @@ def test_time_match_defaults_to_no_future_observations() -> None:
     assert no_lookahead.observation_lag_minutes == -20
     assert nearest.observation_id == "after"
     assert nearest.observation_lag_minutes == 5
+
+
+def test_time_match_uses_only_the_explicit_observation_source() -> None:
+    forecast = WaveForecast(
+        source_id="model",
+        observation_source_id="ndbc:46026",
+        issued_at=dt(1, 0),
+        valid_at=dt(1, 6),
+        wave_height_m=2,
+    )
+    near = NdbcWaveObservation(
+        station_id="46012", observed_at=dt(1, 6), wave_height_m=2
+    ).as_wave_observation()
+    intended = NdbcWaveObservation(
+        station_id="46026", observed_at=dt(1, 5, 40), wave_height_m=1.5
+    ).as_wave_observation()
+
+    sample = match_forecasts_to_observations(
+        [forecast], [intended, near], EvaluationConfig()
+    )[0]
+    assert sample.observation_source_id == "ndbc:46026"
+    assert sample.observation_lag_minutes == -20
+    assert sample.wave_height_error_m == 0.5
+
+    missing = match_forecasts_to_observations(
+        [forecast], [near], EvaluationConfig()
+    )[0]
+    assert missing.observation_id is None
+    assert missing.wave_height_error_m is None
+
+    unqualified = WaveForecast(
+        source_id="model", issued_at=dt(1, 0), valid_at=dt(1, 6)
+    )
+    with pytest.raises(ValueError, match="observation_source_id"):
+        match_forecasts_to_observations(
+            [unqualified], [intended, near], EvaluationConfig()
+        )
 
 
 def test_evaluator_reports_linear_circular_coverage_and_lead_buckets() -> None:

@@ -415,6 +415,7 @@ def apply_fixed_height_transform(
             forecast_id=forecast.forecast_id,
             source_id=f"{forecast.source_id}:height-scale-{mapping.height_scale:g}",
             issued_at=forecast.issued_at,
+            first_available_at=forecast.first_available_at,
             valid_at=forecast.valid_at,
             wave_height_m=(
                 forecast.wave_height_m * mapping.height_scale
