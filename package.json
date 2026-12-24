@@ -11,9 +11,9 @@
   "packageManager": "pnpm@11.7.0",
   "scripts": {
     "analysis:bakeoff": "pnpm --filter @surf/narrative-runner bakeoff",
-    "check": "node scripts/check-portability.mjs && pnpm check:wrangler-wrapper && pnpm -r --if-present check",
+    "check": "node scripts/check-portability.mjs && node scripts/check-architecture.mjs && pnpm check:wrangler-wrapper && pnpm -r --if-present check",
     "check:wrangler-wrapper": "pnpm wrangler -- --version",
-    "test": "node --test scripts/test/*.test.mjs && pnpm -r --if-present test && uv run --project services/extractor --locked pytest",
+    "test": "node --test scripts/test/*.test.mjs && pnpm -r --if-present test && uv run --project services/extractor --locked --extra grib pytest",
     "verify": "pnpm verify:local-d1 && pnpm check && pnpm test && pnpm check:cloudflare",
     "verify:local-d1": "node scripts/verify-local-d1.mjs",
     "setup:local": "pnpm --filter @surf/web setup:local",

@@ -101,6 +101,23 @@ for (const file of worktreeFiles.filter(
   }
 }
 
+// The page may talk only to its own origin and may not be framed.
+const pagePolicy = /Content-Security-Policy:\s*(.+)/.exec(
+  readFileSync(resolve(root, "apps/web/public/_headers"), "utf8")
+)?.[1] ?? "";
+for (const directive of [
+  "default-src 'none'",
+  "script-src 'self'",
+  "connect-src 'self'",
+  "form-action 'none'",
+  "frame-ancestors 'none'"
+]) {
+  assert(
+    pagePolicy.split(";").some((entry) => entry.trim() === directive),
+    `apps/web/public/_headers must keep the policy "${directive}".`
+  );
+}
+
 const dashboardImage = readFileSync(resolve(root, "docs/assets/dashboard.png"));
 assert(
   dashboardImage.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])),
@@ -123,12 +140,22 @@ for (const file of worktreeFiles.filter(
   }
 }
 
+for (const file of worktreeFiles.filter(
+  (candidate) =>
+    /(?:\.md|\.env\.example|\.dev\.vars\.example)$/.test(candidate) && existsSync(resolve(root, candidate))
+)) {
+  const owner = /\/Users\/(?!YOU\/|Shared\/)[A-Za-z0-9._-]+\//.exec(readFileSync(resolve(root, file), "utf8"));
+  assert(!owner, `${file} contains the personal path ${owner?.[0]}; write /Users/YOU/ instead.`);
+}
+
 const portableFiles = [...new Set([
   ".env.example",
   "apps/web/wrangler.jsonc",
   "apps/web/scripts/smoke-cloudflare.mjs",
   "scripts/cf-deploy.mjs",
-  ...trackedFiles.filter((file) => /(^|\/)wrangler[^/]*\.(jsonc|json|toml)$/i.test(file))
+  ...trackedFiles.filter(
+    (file) => /(^|\/)wrangler[^/]*\.(jsonc|json|toml)$/i.test(file) || file.endsWith(".sql")
+  )
 ])];
 const forbiddenPatterns = [
   {

@@ -172,7 +172,7 @@ the old ignored `apps/web/wrangler.instance.jsonc` path:
 
 ```bash
 set -euo pipefail
-config_root="/Users/alex/Services/surf/config"
+config_root="/Users/YOU/Services/surf/config"
 activation_id="$(date -u +%Y%m%dT%H%M%SZ)-setup"
 config_source="$config_root/wrangler.source.jsonc"
 config_snapshot="$config_root/activations/$activation_id/wrangler.instance.jsonc"

@@ -377,7 +377,7 @@ export async function fetchNwsContextForSpots(
   const status = combineStatus(statuses);
 
   return {
-    sourceId: "nws:point-forecast-alerts",
+    sourceId: NWS_POINT_SOURCE_ID,
     provider: "NOAA NWS",
     capabilities: ["wind", "hazard"],
     status,

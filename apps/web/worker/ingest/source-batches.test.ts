@@ -222,7 +222,7 @@ describe("configured source batches", () => {
       }
     } as unknown as D1Database;
     const outcome: AdapterOutcome<never> = {
-      sourceId: "test:batch-source",
+      sourceId: "ndbc:realtime2-standard-meteorological",
       provider: "test",
       capabilities: [],
       status: "success",

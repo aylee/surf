@@ -1,8 +1,13 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, it, expect, vi } from "vitest";
 import { NORCAL_SPOTS } from "@surf/forecast-core";
-import { SpotsResponseSchema, type CoastResponse, type ForecastHazard } from "@surf/contracts";
+import {
+  ForecastResponseSchema,
+  SpotsResponseSchema,
+  type CoastResponse,
+  type ForecastHazard,
+} from "@surf/contracts";
 import {
   clock,
   coastAt,
@@ -157,5 +162,61 @@ describe("One clock across surfaces", () => {
     fireEvent.click(nav.getByText("Atlas"));
     expect(screen.getByRole("slider").getAttribute("aria-valuetext")).toBe("10am PST");
     expect(fetch).toHaveBeenCalledTimes(2);
+  });
+  it("shows sources only from the same forecast issue as the page", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(now);
+    vi.stubGlobal("scrollTo", vi.fn());
+    Object.assign(HTMLDialogElement.prototype, {
+      showModal(this: HTMLDialogElement) {
+        this.open = true;
+      },
+    });
+    window.history.replaceState(null, "", "/?spot=obsf-north&interval=1h");
+    // The body matches the page exactly; only the ETag names another issue.
+    vi.spyOn(ForecastResponseSchema, "parse").mockReturnValue({
+      spot: catalog.spots[0],
+      generatedAt: iso(-1),
+      windows: [],
+      observation: null,
+    } as never);
+    let etag = '"another-issue"';
+    const fetch = vi.fn(async (url: string) =>
+      url.includes("/api/forecast/")
+        ? Response.json({}, { headers: { ETag: etag } })
+        : Response.json(url.includes("/api/spots") ? catalog : fixture()),
+    );
+    vi.stubGlobal("fetch", fetch);
+    render(<SurfApp />);
+    fireEvent.click(await screen.findByRole("button", { name: "Sources" }));
+    await screen.findByText(/Matching issue unavailable/);
+    expect(fetch.mock.calls.filter(([url]) => url.includes("/api/forecast/"))).toHaveLength(2);
+    cleanup();
+    etag = 'W/"same-issue"';
+    render(<SurfApp />);
+    fireEvent.click(await screen.findByRole("button", { name: "Sources" }));
+    await waitFor(() => expect(screen.queryByText("Checking sources…")).toBeNull());
+    expect(screen.queryByText(/Matching issue unavailable/)).toBeNull();
+  });
+  it("keeps the last good forecast on screen when a refresh fails", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(now);
+    window.history.replaceState(null, "", "/?spot=obsf-north&interval=1h");
+    let online = true;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) =>
+        online
+          ? Response.json(url.includes("/api/spots") ? catalog : fixture())
+          : new Response("bad gateway", { status: 502 }),
+      ),
+    );
+    const { container } = render(<SurfApp />);
+    await screen.findByRole("navigation");
+    await waitFor(() => expect(container.querySelectorAll("tbody tr")).toHaveLength(24));
+    online = false;
+    fireEvent.click(screen.getByRole("button", { name: "Refresh forecasts" }));
+    await screen.findByText(/Showing the last available forecast/);
+    expect(container.querySelectorAll("tbody tr")).toHaveLength(24);
   });
 });

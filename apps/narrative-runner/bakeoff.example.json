@@ -1,7 +1,5 @@
 {
   "evaluationMode": "full",
-  "expectedBundleCount": 55,
-  "caseLimit": 55,
   "outputDirectory": ".analysis-bakeoff",
   "endpoints": {
     "local": {

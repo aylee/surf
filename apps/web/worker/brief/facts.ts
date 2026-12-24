@@ -1,4 +1,10 @@
-import type { ForecastResponse, ScoredForecastWindow } from "@surf/contracts";
+import {
+  freshnessVerdict,
+  LEGACY_WAVE_FALLBACK_CADENCE_MINUTES,
+  LEGACY_WAVE_FALLBACK_GRACE_MINUTES,
+  type ForecastResponse,
+  type ScoredForecastWindow
+} from "@surf/contracts";
 import {
   intervalOverlapsCivilLight,
   selectCanonicalRecommendationIds,
@@ -483,7 +489,16 @@ function sourceHealth(forecast: ForecastResponse, windows: ForecastBriefWindowIn
     );
     bySource.set("combined-required-sources", {
       sourceId: "combined-required-sources",
-      status: maximumAge === null ? "missing" : maximumAge > 360 ? "stale" : "fresh",
+      status:
+        maximumAge === null
+          ? "missing"
+          : freshnessVerdict({
+                ageMinutes: maximumAge,
+                expectedCadenceMinutes: LEGACY_WAVE_FALLBACK_CADENCE_MINUTES,
+                graceMinutes: LEGACY_WAVE_FALLBACK_GRACE_MINUTES
+              }) === "late"
+            ? "stale"
+            : "fresh",
       ageMinutes: maximumAge
     });
   }

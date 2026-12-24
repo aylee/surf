@@ -6,7 +6,7 @@ import type { AdapterOutcome } from "../adapters/types";
 import { sourceGenerationIsCurrent } from "./queue";
 import { recordSourceRun } from "./source-runs";
 
-const sourceId = "test:monotonic-source";
+const sourceId = "ndbc:realtime2-standard-meteorological";
 const lineage = "stable-deploy-lineage";
 const t1 = "2026-08-04T01:00:00.000Z";
 const t15 = "2026-08-04T01:05:00.000Z";

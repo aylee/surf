@@ -35,6 +35,7 @@ import {
   runNorcalIngest,
   type ForecastMaterializationQueueMessage
 } from "./ingest";
+import type { RawArtifactSink } from "./ingest/raw-artifacts";
 import {
   boundedPipelineErrorName,
   dispatchSurfAnalysisSignal,
@@ -80,7 +81,9 @@ export type Env = Omit<
   | "NARRATIVE_FALLBACK_ROLLING_31_DAY_CAP"
   | "CF_VERSION_METADATA"
   | "GEMINI_API_KEY"
+  | "RAW_ARTIFACTS"
 > & {
+  RAW_ARTIFACTS: RawArtifactSink;
   ENVIRONMENT: string;
   SURF_REGION: "norcal";
   SURF_USER_AGENT: string;

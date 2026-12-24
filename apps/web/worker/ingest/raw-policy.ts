@@ -1,3 +1,4 @@
+import { LIVE_SOURCE_IDS } from "../adapters/types";
 import type { IngestKind } from "./types";
 
 // Raw bodies support incident diagnosis, not forecast reads or video replay.
@@ -5,16 +6,14 @@ import type { IngestKind } from "./types";
 export const RAW_ARTIFACT_RETENTION_DAYS = 30;
 // Keep references beyond normal upload-age expiry and processing lag.
 export const RAW_ARTIFACT_METADATA_RETENTION_DAYS = 35;
-export const RAW_ARTIFACT_PROVIDER_PREFIXES = [
-  "cdip-mop-forecast",
-  "coops-tide-predictions",
-  "ndbc-realtime2-standard-meteorological",
-  "nws-mtr-grid-wave",
-  "nws-point-forecast-alerts"
-] as const;
+export const RAW_ARTIFACT_PROVIDER_PREFIXES = LIVE_SOURCE_IDS.map(safeKeyPart);
 export const RAW_CAPTURE_CADENCE_HOURS = 6;
 export const RAW_CAPTURE_BATCH_LIMIT_BYTES = 2 * 1024 * 1024;
 export const RAW_CAPTURE_MAX_RESPONSES = 40;
+
+export function safeKeyPart(value: string): string {
+  return value.toLowerCase().replace(/[^a-z0-9._-]+/g, "-").replace(/^-|-$/g, "");
+}
 
 export function shouldCaptureRawArtifacts(kind: IngestKind, generation: Date): boolean {
   return kind === "manual-ingest" || generation.getUTCHours() % RAW_CAPTURE_CADENCE_HOURS === 0;

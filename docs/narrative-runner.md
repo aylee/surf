@@ -168,8 +168,8 @@ fi
 wait_label_unloaded "$runner_label" 960
 
 status_json="$(mktemp)"
-release_path="/Users/alex/Services/surf/releases/REPLACE_WITH_ACTIVE_SHA"
-record="/Users/alex/Services/surf/launch-agents/REPLACE/activation-record.json"
+release_path="/Users/YOU/Services/surf/releases/REPLACE_WITH_ACTIVE_SHA"
+record="/Users/YOU/Services/surf/launch-agents/REPLACE/activation-record.json"
 if node "$release_path/apps/narrative-runner/scripts/run-verified-runner.mjs" \
   --record "$record" --command status \
   > "$status_json"; then
@@ -227,7 +227,7 @@ Fill the ignored file. Keep the target map free of secret values:
 ```dotenv
 NARRATIVE_RUNNER_RELEASE_SHA=<exact-merged-40-character-sha>
 NARRATIVE_RUNNER_STATUS_HMAC_KEY=<separate-high-entropy-secret>
-NARRATIVE_RUNNER_STATUS_FILE=/Users/alex/Services/surf/state/narrative-runner-status.json
+NARRATIVE_RUNNER_STATUS_FILE=/Users/YOU/Services/surf/state/narrative-runner-status.json
 NARRATIVE_RUNNER_CF_QUEUE_NAME=surf-narrative
 NARRATIVE_RUNNER_CF_DLQ_NAME=surf-narrative-dlq
 NARRATIVE_RUNNER_TARGET_MAP_JSON={"surf.analysis.v5":{"url":"https://your-worker.example/api/internal/narratives/results","tokenEnv":"SURF_NARRATIVE_RESULT_TOKEN"}}
@@ -321,7 +321,7 @@ the installed service and reconstructs a sanitized environment from the file
 that the deploy boundary and plist renderer validated:
 
 ```bash
-record="/Users/alex/Services/surf/launch-agents/REPLACE/activation-record.json"
+record="/Users/YOU/Services/surf/launch-agents/REPLACE/activation-record.json"
 node "$release_path/apps/narrative-runner/scripts/run-verified-runner.mjs" \
   --record "$record" --command check
 node "$release_path/apps/narrative-runner/scripts/run-verified-runner.mjs" \
@@ -575,17 +575,17 @@ Queue credentials, model selection, or fallback policy.
 The tracked narrative-runner and oMLX-server plist templates contain no secrets
 and are not installed automatically. Production must run from a dedicated,
 detached release worktree at the exact merged SHA, never from
-`/Users/alex/code/surf` or another mutable developer checkout. Use a new path
+`/Users/YOU/code/surf` or another mutable developer checkout. Use a new path
 for every SHA; do not pull, switch, or edit an activated release:
 
 ```bash
 release_sha=REPLACE_WITH_EXACT_MERGED_40_CHARACTER_SHA
-release_path="/Users/alex/Services/surf/releases/${release_sha}"
+release_path="/Users/YOU/Services/surf/releases/${release_sha}"
 activation_id="${release_sha}-r1"
-launch_agents_path="/Users/alex/Services/surf/launch-agents/${activation_id}"
-runner_env_path="/Users/alex/Services/surf/secrets/${activation_id}.env"
+launch_agents_path="/Users/YOU/Services/surf/launch-agents/${activation_id}"
+runner_env_path="/Users/YOU/Services/surf/secrets/${activation_id}.env"
 model_id="REPLACE_WITH_ACCEPTED_EXACT_OMLX_MODEL_ID"
-model_artifact_path="$(realpath "/Users/alex/.omlx/models/${model_id}")"
+model_artifact_path="$(realpath "/Users/YOU/.omlx/models/${model_id}")"
 
 git worktree add --detach "$release_path" "$release_sha"
 test "$(git -C "$release_path" rev-parse HEAD)" = "$release_sha"
@@ -620,9 +620,9 @@ pnpm --dir "$release_path" --filter @surf/narrative-runner \
   --runnerArtifactManifestPath "$release_path/apps/narrative-runner/dist/narrative-runner.manifest.json" \
   --nodeBinPath "$(dirname "$(realpath "$(command -v node)")")" \
   --omlxPath "$(realpath "$(command -v omlx)")" \
-  --omlxDataPath "/Users/alex/.omlx" \
+  --omlxDataPath "/Users/YOU/.omlx" \
   --modelArtifactPath "$model_artifact_path" \
-  --logDir "/Users/alex/Services/surf/logs"
+  --logDir "/Users/YOU/Services/surf/logs"
 plutil -lint "$launch_agents_path/ai.alex.narrative-runner.plist"
 plutil -lint "$launch_agents_path/ai.alex.omlx-server.plist"
 ```

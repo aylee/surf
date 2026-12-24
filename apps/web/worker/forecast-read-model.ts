@@ -1,11 +1,8 @@
 import type { ForecastInterval, ForecastResponse, SpotId } from "@surf/contracts";
 import { NORCAL_SPOTS } from "@surf/forecast-core";
 import { errorMessage } from "./adapters/types";
-import {
-  buildForecastFactBundle,
-  ForecastFactBundleSchema,
-  type ForecastFactBundle
-} from "./brief";
+import { buildForecastFactBundle } from "./brief/facts";
+import { ForecastFactBundleSchema, type ForecastFactBundle } from "./brief/types";
 import { buildSynchronizedForecastResponses } from "./forecast";
 import {
   forecastSourceIssueFingerprint,
