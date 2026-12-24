@@ -478,14 +478,29 @@ nav button:not(.active):hover,
   background: #a2d5f0;
 }
 #canvas,
+.apple-map,
 .geo,
 .wire {
   position: absolute;
   inset: 0;
 }
+.apple-map {
+  isolation: isolate;
+}
+#map:not(.with-apple) .apple-map {
+  visibility: hidden;
+}
+/* Keep the SDK's wordmark and legal links visible and clickable below the dock. */
+#map.with-apple .strip {
+  bottom: 52px;
+}
 #canvas {
   cursor: grab;
   touch-action: none;
+}
+#canvas:focus-visible {
+  outline: 3px solid #eb8224;
+  outline-offset: -3px;
 }
 #canvas:active {
   cursor: grabbing;

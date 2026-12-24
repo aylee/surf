@@ -1,6 +1,9 @@
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { defineConfig } from "vite";
+import { readFileSync, writeFileSync } from "node:fs";
+import { resolve } from "node:path";
+import maps from "./src/coast/mapkit-config.json" with { type: "json" };
 import { resolveWebBuildIdentity } from "../../scripts/lib/build-identity.mjs";
 import { extractCssReferencePaths } from "../../scripts/lib/static-assets-smoke.mjs";
 
@@ -14,6 +17,20 @@ export default defineConfig({
   plugins: [
     react(),
     tailwindcss(),
+    {
+      name: "surf-mapkit-headers",
+      writeBundle({ dir }) {
+        if (!dir || !maps.token.trim() || !maps.domain.trim()) return;
+        // Only opt-in builds need Apple resources and WebAssembly. Leave public/ untouched.
+        const path = resolve(dir, "_headers");
+        const cdn = "https://*.apple-mapkit.com";
+        const headers = readFileSync(path, "utf8")
+          .replace("script-src 'self'", "script-src 'self' https://cdn.apple-mapkit.com 'wasm-unsafe-eval'")
+          .replace("img-src 'self' data:", `img-src 'self' data: blob: ${cdn}`)
+          .replace("connect-src 'self'", `connect-src 'self' blob: ${cdn}; worker-src blob: ${cdn}; frame-src ${cdn}`);
+        writeFileSync(path, headers);
+      }
+    },
     {
       name: "surf-verify-stylesheets",
       writeBundle(_, bundle) {
