@@ -14,8 +14,10 @@ pnpm ops:status
 pnpm smoke:cloudflare
 ```
 
-`ops:status` compares the live spots with the checked-in catalog and requires a
-ready forecast for every spot at `1h` and `3h`. `smoke:cloudflare` must report 0
+`ops:status` compares the spots in D1 with the checked-in catalog and requires a
+ready forecast for every spot at `1h` and `3h`. To compare the spots an origin
+serves, run `node apps/web/scripts/smoke-public.mjs ORIGIN` from the checkout of
+the live release. `smoke:cloudflare` must report 0
 `pendingForecastReadModels` and `scored forecasts present`.
 
 Tail Worker logs and list the newest source runs:
@@ -144,7 +146,8 @@ and [Logfire OTLP documentation](https://logfire.pydantic.dev/docs/how-to-guides
 ## Manual ingest
 
 Production needs the Worker secret `INGEST_TOKEN` and the same value in
-`SURF_INGEST_TOKEN`, from the shell or the ignored root `.env`:
+`SURF_INGEST_TOKEN`, from the shell or the ignored root `.env`. Run
+`chmod 600 .env` before you put a credential in it:
 
 ```bash
 export SURF_BASE_URL=https://your-worker.your-subdomain.workers.dev
@@ -312,20 +315,22 @@ pnpm storage:audit --bucket YOUR_BUCKET --prefix raw/ \
   --before 2026-10-02T00:00:00Z --output /tmp/raw-inventory.jsonl
 ```
 
-The listing is not a snapshot. For an approved cleanup:
+The listing is not a snapshot, and it includes objects newer than the cutoff. For
+an approved cleanup:
 
-1. Name the bucket, prefixes, cutoff, object count, bytes, manifest checksum and
-   impact in the approval.
+1. Name the bucket, prefixes, cutoff, selected object count and bytes, age range,
+   dependencies, manifest checksum and feature impact in the approval.
 2. Confirm the live binding and every writer.
 3. Recheck each key's ETag, size and modification time. Skip changed objects and
    stop on any doubt.
-4. Delete the confirmed R2 keys first. Then clear only their `source_artifacts`
-   rows and `source_runs` archive pointers. Never delete a source run that a
-   forecast references.
+4. Delete only the approved, rechecked R2 keys. Then use the verified deletion
+   receipts to clear only their `source_artifacts` rows and `source_runs` archive
+   pointers. Never delete a source run that a forecast references.
 
 Leave migration 0006 in place on a rollback. During a long rollback, keep
 expiring v2 metadata, because its foreign keys block source-run retention.
-Reverting the writer does not bring back expired bodies.
+Reverting the writer does not bring back expired bodies. Do not resume unbounded
+legacy writes without a time limit and a storage limit.
 
 ## Capacity limits
 
@@ -363,7 +368,8 @@ If the predecessor does not understand the current `source-batch` or
 
 1. Deploy `NARRATIVE_ENABLED=false`.
 2. Stop new work. Remove the cron trigger in the Cloudflare dashboard and run no
-   manual ingest. The next release puts the trigger back.
+   manual ingest. Most releases do not restore it, so add `17 * * * *` back by
+   hand after the recovered Worker passes its smoke test.
 3. Wait for every root, source-batch, materialization and Analysis-signal job to
    settle. Keep Queue delivery on, because a paused Queue does not drain.
 4. Prove that the ingest Queue has no available, delayed, leased or retrying
@@ -373,11 +379,13 @@ If the predecessor does not understand the current `source-batch` or
    message into the predecessor.
 7. Complete [narrative rollback quiescence](#narrative-rollback-quiescence).
 
-Then, if the schema is backward compatible, roll back the Worker version:
+Then, if the schema is backward compatible, roll back to the exact version you
+verified. Without an ID, Wrangler picks the previous deployment, which can be the
+Worker you just disabled:
 
 ```bash
 pnpm wrangler -- versions list
-pnpm wrangler -- rollback
+pnpm wrangler -- rollback VERIFIED_VERSION_ID
 ```
 
 - Do not roll Worker code behind an incompatible schema. Leave additive D1 tables
@@ -397,7 +405,8 @@ pnpm wrangler -- rollback
 1. Pause Queue delivery and remove the cron trigger in the Cloudflare dashboard.
 2. Wait for in-flight work to finish.
 3. Confirm that `source_runs` has stopped advancing.
-4. Resume both only after the recovered Worker passes a smoke test.
+4. After the recovered Worker passes a smoke test, resume Queue delivery, add the
+   `17 * * * *` cron trigger back by hand, and check it in Cloudflare.
 
 ## Removing an instance
 

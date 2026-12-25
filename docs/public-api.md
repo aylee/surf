@@ -41,8 +41,8 @@ client must run on the same origin.
 - Alerts carry only kind, severity, times and source. Follow `link` for the
   provider's wording.
 
-Check a populated instance from a clone, with an optional date as the second
-argument:
+Check a populated instance from a clone of its release, with an optional date as
+the second argument:
 
 ```sh
 node apps/web/scripts/smoke-public.mjs https://surf.alexlee.ai

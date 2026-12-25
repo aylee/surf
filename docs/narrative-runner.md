@@ -31,6 +31,10 @@ The examples use the reference instance `surf`. A renamed instance uses
   `NARRATIVE_RESULT_TOKEN` in the Worker file and `SURF_NARRATIVE_RESULT_TOKEN`
   in the runner file. Do not put it in a command argument, stdout, a clipboard
   log or shell history.
+- Give each callback origin its own token, and map a token only to an HTTPS
+  endpoint you control. A shared token lets one origin act on another.
+- If you use `apps/narrative-runner/.env`, run `chmod 600` on it before you put a
+  credential in it. Production credentials stay in the external file.
 - The Cloudflare API token needs Queues Read and Write, because pull, ACK and
   retry all change leases. It belongs only in `NARRATIVE_RUNNER_CF_API_TOKEN`.
 - Never put a token in the target map, a plist, an issue, a test fixture or a
@@ -45,8 +49,10 @@ Keep `NARRATIVE_ENABLED=false` until step 6.
 
 ### 1. Queues
 
-`pnpm setup:cloudflare` and `pnpm release:prod` create missing Queues. Only if
-you use neither, list first and create only the names that are absent:
+`pnpm setup:cloudflare` creates missing Queues. `pnpm release:prod` does so only
+when its preview lists Queue changes; preview with `--plan --force-full` if a
+Queue is absent. Only if you use neither, list first and create only the names
+that are absent:
 
 ```bash
 pnpm wrangler -- queues list
@@ -104,7 +110,15 @@ one owner for port 8000:
   endpoint, API authentication and model. Turn on launch at login and automatic
   server start. Quitting the app stops inference for every client.
 
+For a first managed activation, stop the server once you have checked the model
+ID. Activation waits for `127.0.0.1:8000` to be free. Leave an external server
+running.
+
 ### 5. Render and activate
+
+If a managed release already exists, compare its recorded runner activation with
+the one you plan to install. An enabled release refuses a runner that differs
+from its record, so plan that migration first.
 
 `pnpm release:prod` handles later runner releases, but it needs an earlier
 activation record. The first activation is manual. Run it from the Surf
@@ -261,11 +275,11 @@ and its callback can still publish.
    The primary Queue may keep available messages. It must show no HTTP consumer
    and no leased or retrying message. Record the primary and DLQ counts from
    metrics. Do not pull either Queue to inspect it.
-4. Keep the disabled current Worker live until Queue metrics show
-   `surf-narrative-fallback` with zero available, delayed, leased and retrying
-   messages. With the default 600-second `NARRATIVE_FALLBACK_DELAY_SECONDS`, a
-   new message can wait 32 minutes. Only then activate an older Worker that does
-   not understand the fallback payload.
+4. Keep the disabled current Worker live for at least 32 minutes, the longest wait
+   with the default 600-second `NARRATIVE_FALLBACK_DELAY_SECONDS`. Then require
+   Queue metrics to show `surf-narrative-fallback` with zero available, delayed,
+   leased and retrying messages. Only then activate an older Worker that does not
+   understand the fallback payload.
 5. Revoke the result and Queue credentials only after steps 2 to 4 are proven.
 
 Never delete a Queue, the DLQ or D1 rows as a rollback. Leave migration 0005 in

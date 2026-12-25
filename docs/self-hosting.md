@@ -111,7 +111,9 @@ hash.
 If setup fails:
 
 - Before the Worker exists, fix the reported error and rerun the command.
-- After the Worker exists, do not rerun it. Set up the
+- After the Worker exists, do not rerun it. Keep its identity receipt. Set the
+  ingest token (step 4) if it is missing, and add the D1 `database_id` to the
+  private source. Then set up the
   [production profile](production-releases.md#one-time-profile) and use
   `pnpm release:prod` to adopt the Worker and fix forward.
 - Do not delete resources to retry.
