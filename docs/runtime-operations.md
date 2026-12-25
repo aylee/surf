@@ -287,6 +287,46 @@ A D1 export does not include R2. Deleting raw artifacts, or changing how long
 they are kept, needs its own lifecycle and recovery plan. Deploying code does not
 install the R2 lifecycle policy or delete stored objects.
 
+## Raw storage
+
+Raw R2 bodies are evidence for incidents. Forecasts never read them.
+
+- Nothing in this repository installs an R2 expiry rule. An operator applies
+  [the proposed policy](raw-storage-lifecycle.proposed.json) by hand, once it is
+  authorized. Keep the bucket's multipart-abort rule and every unrelated rule.
+- Expiry also deletes objects that already exist, usually within 24 hours.
+  Removing the rule stops later expiry and restores nothing. Export any evidence
+  you need for longer than 30 days first.
+- D1 metadata outlives a body by five days. If expiry is blocked for longer,
+  bodies outlive their metadata, so inspect both.
+- Aim for under 1 GiB. Investigate at 2 GiB, or at more than 50 MiB of new
+  `storedBytes` a day in the `raw_artifact_storage` log. At 8 GiB across the
+  account, find the cause before you capture more. None of these is an installed
+  alert.
+- To stop growth, stop capture. Never stop the forecast schedule.
+
+List objects without changing anything:
+
+```bash
+pnpm storage:audit --bucket YOUR_BUCKET --prefix raw/ \
+  --before 2026-10-02T00:00:00Z --output /tmp/raw-inventory.jsonl
+```
+
+The listing is not a snapshot. For an approved cleanup:
+
+1. Name the bucket, prefixes, cutoff, object count, bytes, manifest checksum and
+   impact in the approval.
+2. Confirm the live binding and every writer.
+3. Recheck each key's ETag, size and modification time. Skip changed objects and
+   stop on any doubt.
+4. Delete the confirmed R2 keys first. Then clear only their `source_artifacts`
+   rows and `source_runs` archive pointers. Never delete a source run that a
+   forecast references.
+
+Leave migration 0006 in place on a rollback. During a long rollback, keep
+expiring v2 metadata, because its foreign keys block source-run retention.
+Reverting the writer does not bring back expired bodies.
+
 ## Capacity limits
 
 - Review the measured breakdown at 700,000 projected month-end Queue operations.

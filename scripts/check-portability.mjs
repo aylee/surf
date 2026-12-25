@@ -62,6 +62,24 @@ const worktreeFiles = execFileSync(
   .split("\n")
   .filter(Boolean);
 
+// Agent instructions load into every session. In a blinded test on 2026-12-24,
+// neither the full docs nor a short domain guide beat this one small file.
+const agentGuide = readFileSync(resolve(root, "AGENTS.md"));
+assert(
+  agentGuide.length <= 1000,
+  `AGENTS.md is ${agentGuide.length} bytes; the limit is 1000. Turn a new rule into a check, or replace a line.`
+);
+assert(
+  readFileSync(resolve(root, "CLAUDE.md"), "utf8") === "@AGENTS.md\n",
+  "CLAUDE.md must only import AGENTS.md, so every agent reads the same text."
+);
+for (const file of worktreeFiles.filter((candidate) => existsSync(resolve(root, candidate)))) {
+  assert(
+    !/(?:^|\/)(?:SKILL\.md|GEMINI\.md|\.cursorrules|copilot-instructions\.md)$|(?:^|\/)\.cursor\/|.\/(?:AGENTS|CLAUDE)\.md$/.test(file),
+    `${file} adds agent instructions outside AGENTS.md. Turn the rule into a check instead.`
+  );
+}
+
 assert(
   !trackedFiles.some(
     (file) => file.endsWith(".dev.vars") || (/\.dev\.vars/.test(file) && !file.endsWith(".dev.vars.example"))
