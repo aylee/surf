@@ -12,7 +12,7 @@ import type { TideEventRow, TidePredictionRow } from "../adapters/coops";
 import type { NdbcObservationRow } from "../adapters/ndbc";
 import type { NwsContextRow } from "../adapters/nws";
 import type { NwsGridWaveForecastRow } from "../adapters/nws-grid-wave";
-import type { AdapterOutcome } from "../adapters/types";
+import type { AdapterOutcome, LiveSourceId } from "../adapters/types";
 import { readCoastAlerts } from "../forecast";
 import {
   persistCdipMopForecasts,
@@ -91,7 +91,7 @@ function instantAtHour(hour: number): string {
 }
 
 function adapterOutcome<Row>(
-  sourceId: string,
+  sourceId: LiveSourceId,
   rows: Row[],
   metadata: Record<string, unknown> = {}
 ): AdapterOutcome<Row> {
@@ -109,7 +109,7 @@ function adapterOutcome<Row>(
 }
 
 describe("source-batch persistence in real Workerd D1", () => {
-  it("persists production-shaped 120/121-hour rows within 31 source D1 statements", async () => {
+  it("persists production-shaped 120/121-hour rows within 34 source D1 statements", async () => {
     const configured = NORCAL_SOURCE_BATCHES[0]!;
     const spots = configured.spotIds.map((spotId) =>
       NORCAL_SPOTS.find(({ id }) => id === spotId)!

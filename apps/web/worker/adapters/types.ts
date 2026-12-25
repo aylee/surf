@@ -9,8 +9,19 @@ export type SourceCaveat = {
   message: string;
 };
 
+// Every live feed. Adding one here makes the build ask for its seed row and
+// its R2 expiry rule, so a new source cannot archive bodies that never expire.
+export const LIVE_SOURCE_IDS = [
+  "cdip:mop-forecast",
+  "coops:tide-predictions",
+  "ndbc:realtime2-standard-meteorological",
+  "nws:mtr-grid-wave",
+  "nws:point-forecast-alerts"
+] as const;
+export type LiveSourceId = (typeof LIVE_SOURCE_IDS)[number];
+
 export type AdapterOutcome<Row, Metadata = Record<string, unknown>> = {
-  sourceId: string;
+  sourceId: LiveSourceId;
   provider: string;
   capabilities: SourceCapability[];
   status: AdapterStatus;

@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { capturingFetcher, persistRawArtifacts } from "./raw-artifacts";
 import { RAW_ARTIFACT_PROVIDER_PREFIXES, RAW_CAPTURE_BATCH_LIMIT_BYTES, RAW_CAPTURE_MAX_RESPONSES, rawArtifactsAvailableUntil, rawArtifactMetadataExpiresAt, shouldCaptureRawArtifacts } from "./raw-policy";
+import { LIVE_SOURCE_IDS } from "../adapters/types";
 import type { CaptureBuffer } from "./types";
 
 describe("bounded raw diagnostic capture", () => {
@@ -21,7 +22,7 @@ describe("bounded raw diagnostic capture", () => {
       .toBe("2026-12-07T10:30:00.000Z");
   });
 
-  it("limits the physical 30-day policy to the five known legacy and v2 providers", () => {
+  it("gives every live source a 30-day expiry rule and expires nothing else", () => {
     const proposal = JSON.parse(readFileSync(new URL("../../../../docs/raw-storage-lifecycle.proposed.json", import.meta.url), "utf8"));
     const expiryRules = proposal.rules.filter((rule: { deleteObjectsTransition?: unknown }) => rule.deleteObjectsTransition);
     expect(expiryRules.map((rule: { conditions: { prefix: string } }) => rule.conditions.prefix).sort())
@@ -30,6 +31,11 @@ describe("bounded raw diagnostic capture", () => {
       rule.deleteObjectsTransition.condition.type === "Age" && rule.deleteObjectsTransition.condition.maxAge === 30 * 86_400)).toBe(true);
     expect(proposal.rules.find((rule: { abortMultipartUploadsTransition?: unknown }) => rule.abortMultipartUploadsTransition)
       .abortMultipartUploadsTransition.condition.maxAge).toBe(7 * 86_400);
+  });
+
+  it("has a seed row for every live source", () => {
+    const seed = readFileSync(new URL("../../../../packages/db/seeds/0000_v1_norcal.sql", import.meta.url), "utf8");
+    for (const sourceId of LIVE_SOURCE_IDS) expect(seed).toContain(`('${sourceId}',`);
   });
 
   it("returns an oversized tee without waiting for the adapter to consume its original", async () => {

@@ -319,7 +319,7 @@ export async function fetchCoopsTidePredictionsForSpots(
 
   const status = rows.length === 0 ? "failure" : combineStatus(statuses);
   return {
-    sourceId: "coops:tide-predictions",
+    sourceId: COOPS_TIDE_SOURCE_ID,
     provider: "NOAA CO-OPS",
     capabilities: ["tide"],
     status,

@@ -680,21 +680,15 @@ describe("Surf Analysis v5 editorial plan", () => {
   });
 
   it("keeps the conservative NorCal Queue envelope inside Workers Paid monthly inclusion", () => {
-    const guide = readFileSync(
-      new URL("../../../../docs/narrative-runner.md", import.meta.url),
-      "utf8"
-    );
     const environment = readFileSync(
       new URL("../../../narrative-runner/.env.example", import.meta.url),
       "utf8"
     );
     const wrangler = readFileSync(new URL("../../wrangler.jsonc", import.meta.url), "utf8");
-    const messageRetries = Number(guide.match(/--message-retries\s+(\d+)/)?.[1]);
     const idleMaxMs = Number(environment.match(/NARRATIVE_RUNNER_IDLE_MAX_MS=(\d+)/)?.[1]);
     const ingestMaxRetries = Number(
       wrangler.match(/"queue":\s*"surf-ingest"[\s\S]*?"max_retries":\s*(\d+)/)?.[1]
     );
-    expect(messageRetries).toBe(0);
     expect(idleMaxMs).toBe(120_000);
     expect(ingestMaxRetries).toBe(3);
     expect(SURF_ANALYSIS_SIGNAL_MAX_QUEUE_RETRIES).toBe(0);

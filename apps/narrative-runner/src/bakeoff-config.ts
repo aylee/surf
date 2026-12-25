@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { isAbsolute, relative, resolve, sep } from "node:path";
 import { z } from "zod";
+import { NORCAL_SPOTS } from "../../../packages/forecast-core/src/index";
 
 const IdentifierSchema = z
   .string()
@@ -27,12 +28,15 @@ const ModelSchema = z
   })
   .strict();
 
+// One complete local corpus: every configured break for five local dates.
+export const COMPLETE_CORPUS_BUNDLES = NORCAL_SPOTS.length * 5;
+
 const BakeoffFileConfigSchema = z
   .object({
     evaluationMode: z.enum(["full", "generator_only"]).default("full"),
     databasePath: z.string().min(1).optional(),
-    expectedBundleCount: z.number().int().min(1).max(10_000).default(55),
-    caseLimit: z.number().int().min(1).max(10_000).default(55),
+    expectedBundleCount: z.number().int().min(1).max(10_000).default(COMPLETE_CORPUS_BUNDLES),
+    caseLimit: z.number().int().min(1).max(10_000).default(COMPLETE_CORPUS_BUNDLES),
     outputDirectory: z.string().min(1).default(".analysis-bakeoff"),
     endpoints: z.record(IdentifierSchema, EndpointSchema),
     generators: z.array(ModelSchema).min(1).max(16),

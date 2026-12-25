@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import {
   getOperationalObservedWaveSources,
   NORCAL_SPOTS
@@ -32,14 +32,31 @@ const narrativeFallbackMigrationSql = readFileSync(
 const sharedRawMigrationSql = readFileSync(
   new URL("../migrations/0006_shared_raw_artifacts.sql", import.meta.url), "utf8"
 );
-const allMigrationSql = `${migrationSql}\n${historyMigrationSql}\n${trustWorkbenchMigrationSql}\n${readModelMigrationSql}\n${narrativeMigrationSql}\n${narrativeFallbackMigrationSql}\n${sharedRawMigrationSql}`;
 const seedSql = readFileSync(new URL("../seeds/0000_v1_norcal.sql", import.meta.url), "utf8");
 
-const appliedMigrationHashes = {
+const migrationsUrl = new URL("../migrations/", import.meta.url);
+const migrationFiles = readdirSync(migrationsUrl).filter((file) => file.endsWith(".sql")).sort();
+
+// SQL migrations are the schema authority and are append-only: live databases
+// have already run these exact bytes. Add a new file and its hash; never edit
+// an old one. `shasum -a 256 packages/db/migrations/<file>` prints the hash.
+//
+// 0000 also creates spot_source_map, tide_observations, wind_observations,
+// spot_scores, session_feedback, backtest_runs, backtest_metrics and
+// forecast_reports. Nothing reads or writes them; they are not a contract.
+const appliedMigrationHashes: Record<string, string> = {
   "0000_initial.sql": "f020c33694ac21a922820ed50b50588f6dfe6f2afca842ed53c091239860c482",
   "0001_forecast_history.sql": "4648120b46a8991a8b734a7546501461a16b2db37654eeeca629e471725293eb",
-  "0002_trust_workbench.sql": "eb5b67858eba74687d29abf032d07b1e97beaa53bba4bc7f5126ae6fc4c0a04f"
+  "0002_trust_workbench.sql": "eb5b67858eba74687d29abf032d07b1e97beaa53bba4bc7f5126ae6fc4c0a04f",
+  "0003_forecast_read_models.sql": "42a44afee196e04afb54c7b8a2b0080782b2846e410cf099e0560ca73bc410a7",
+  "0004_narrative_jobs.sql": "ab61997d429abe59112a666fd47e3b994dc972a2c9bd23fa5461af57a71f298d",
+  "0005_narrative_fallback.sql": "d379f82388ccf673bdda2e496481c4bfb75da3b4bfcedb132b2dd6a5d6a629a0",
+  "0006_shared_raw_artifacts.sql": "bcc47e0eb5f2173770506a00cd6698ab5861e5c72b9430b22438cf6064618eb3"
 };
+
+const allMigrationSql = migrationFiles
+  .map((file) => readFileSync(new URL(file, migrationsUrl), "utf8"))
+  .join("\n");
 
 function tableBody(tableName: string): string {
   const match = allMigrationSql.match(
@@ -157,16 +174,15 @@ describe("D1 migration", () => {
     ]
   };
 
-  it("keeps already-applied migrations byte-for-byte immutable", () => {
-    expect(createHash("sha256").update(migrationSql).digest("hex")).toBe(
-      appliedMigrationHashes["0000_initial.sql"]
-    );
-    expect(createHash("sha256").update(historyMigrationSql).digest("hex")).toBe(
-      appliedMigrationHashes["0001_forecast_history.sql"]
-    );
-    expect(createHash("sha256").update(trustWorkbenchMigrationSql).digest("hex")).toBe(
-      appliedMigrationHashes["0002_trust_workbench.sql"]
-    );
+  it("pins every migration byte-for-byte, so a shipped file cannot change", () => {
+    expect(
+      Object.fromEntries(
+        migrationFiles.map((file) => [
+          file,
+          createHash("sha256").update(readFileSync(new URL(file, migrationsUrl))).digest("hex")
+        ])
+      )
+    ).toEqual(appliedMigrationHashes);
   });
 
   it("allows shared raw keys without rewriting evidence rows or weakening capture identity", () => {

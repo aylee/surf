@@ -12,7 +12,8 @@ import {
   RAW_CAPTURE_BATCH_LIMIT_BYTES,
   RAW_CAPTURE_MAX_RESPONSES,
   rawArtifactsAvailableUntil,
-  rawArtifactMetadataExpiresAt
+  rawArtifactMetadataExpiresAt,
+  safeKeyPart
 } from "./raw-policy";
 
 const DEFAULT_RAW_CAPTURE_LIMIT_BYTES = RAW_CAPTURE_BATCH_LIMIT_BYTES;
@@ -109,10 +110,6 @@ export function capturingFetcher(
   }) as SourceFetch;
 }
 
-function safeKeyPart(value: string): string {
-  return value.toLowerCase().replace(/[^a-z0-9._-]+/g, "-").replace(/^-|-$/g, "");
-}
-
 function hex(bytes: ArrayBuffer): string {
   return [...new Uint8Array(bytes)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 }
@@ -123,8 +120,12 @@ function artifactExtension(contentType: string): string {
   return "bin";
 }
 
+// Archived bodies are evidence for incident diagnosis. No forecast, API or job
+// path reads them back, so the runtime type cannot.
+export type RawArtifactSink = Pick<R2Bucket, "put">;
+
 export async function persistRawArtifacts(
-  bucket: R2Bucket,
+  bucket: RawArtifactSink,
   db: D1Database,
   run: SourceRunRecord,
   captures: CaptureBuffer,

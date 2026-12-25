@@ -11,6 +11,8 @@ import {
 
 export const NWS_GRID_WAVE_EXPECTED_CADENCE_MINUTES = 720;
 export const NWS_GRID_WAVE_GRACE_MINUTES = 240;
+export const ALERT_CHECK_EXPECTED_CADENCE_MINUTES = 60;
+export const ALERT_CHECK_GRACE_MINUTES = 60;
 
 export function timestampAgeMinutes(value: string | null | undefined, now: Date): number | null {
   const elapsedMs = now.getTime() - Date.parse(value ?? "");
@@ -46,7 +48,11 @@ export function ageAlertCheck(check: AlertCheck, now: Date): AlertCheck {
   return {
     ...check,
     freshnessMinutes,
-    freshness: freshnessVerdict({ ageMinutes: freshnessMinutes, expectedCadenceMinutes: 60, graceMinutes: 60 })
+    freshness: freshnessVerdict({
+      ageMinutes: freshnessMinutes,
+      expectedCadenceMinutes: ALERT_CHECK_EXPECTED_CADENCE_MINUTES,
+      graceMinutes: ALERT_CHECK_GRACE_MINUTES
+    })
   };
 }
 

@@ -1,0 +1,46 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { architectureFailures, manifestFailures } from "../lib/architecture-rules.mjs";
+
+const rejects = [
+  ["model code in an adapter", "apps/web/worker/adapters/coops.ts", 'import { ask } from "../brief/gemini";'],
+  ["the brief barrel, which re-exports Gemini", "apps/web/worker/forecast.ts", 'import { x } from "./brief";'],
+  ["an AI SDK in forecast-core", "packages/forecast-core/src/scoring.ts", 'import { generateText } from "ai";'],
+  ["model code in a worker file nobody listed", "apps/web/worker/water-level.ts", 'import { generateText } from "ai";'],
+  ["a dynamic model import", "apps/web/worker/ingest/queue.ts", 'await import("../analysis/snapshot");'],
+  ["a clock read in scoring", "packages/forecast-core/src/scoring.ts", "const now = Date.now();"],
+  ["an implicit current date in scoring", "packages/forecast-core/src/scoring.ts", "const now = new Date();"],
+  ["a paid or unknown feed host", "apps/web/worker/adapters/surfline.ts", 'const url = "https://api.stormglass.io/v2";'],
+  ["a lookalike host", "apps/web/worker/adapters/ndbc.ts", 'const url = "https://noaa.gov.example.com/x";'],
+  ["a feed that needs a key", "apps/web/worker/adapters/ndbc.ts", 'headers.set("Authorization", secret);'],
+  ["an inline cadence", "apps/web/worker/forecast.ts", "freshnessVerdict({ expectedCadenceMinutes: 60 })"],
+  ["a private staleness threshold", "apps/web/src/coast/model.ts", 'const s = ageMinutes > 180 ? "stale" : "fresh";']
+];
+for (const [name, path, source] of rejects) {
+  test(`architecture check rejects ${name}`, () => {
+    assert.equal(architectureFailures(path, source).length, 1);
+  });
+}
+
+const accepts = [
+  ["deterministic fact types", "apps/web/worker/forecast-read-model.ts", 'import { x } from "./brief/facts";'],
+  ["the optional-path switch", "apps/web/worker/ingest/queue.ts", 'import { narrativeEnabled } from "../narrative/config";'],
+  ["the MCP transport package", "apps/web/worker/mcp.ts", 'import { h } from "agents/mcp/server";'],
+  ["a public agency feed", "apps/web/worker/adapters/ndbc.ts", 'const url = "https://www.ndbc.noaa.gov/data";'],
+  ["an explicit time", "packages/forecast-core/src/scoring.ts", "const at = new Date(forecastAt);"],
+  ["a named cadence", "apps/web/worker/forecast.ts", "f({ expectedCadenceMinutes: NDBC_EXPECTED_CADENCE_MINUTES })"],
+  ["a comment that mentions the clock", "packages/forecast-core/src/scoring.ts", "// never call Date.now() here"],
+  ["model code importing facts", "apps/web/worker/narrative/producer.ts", 'import { x } from "../analysis";'],
+  ["tests", "packages/forecast-core/src/scoring.test.ts", "Date.now();"]
+];
+for (const [name, path, source] of accepts) {
+  test(`architecture check accepts ${name}`, () => {
+    assert.deepEqual(architectureFailures(path, source), []);
+  });
+}
+
+test("GRIB and netCDF decoders stay out of JavaScript packages", () => {
+  assert.equal(manifestFailures("apps/web/package.json", { dependencies: { netcdfjs: "3.0.0" } }).length, 1);
+  assert.equal(manifestFailures("apps/web/package.json", { devDependencies: { "@x/grib2-wasm": "1.0.0" } }).length, 1);
+  assert.deepEqual(manifestFailures("apps/web/package.json", { dependencies: { hono: "4.13.16" } }), []);
+});
