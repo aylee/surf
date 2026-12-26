@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "evaluatedDate": "2026-07-09",
-  "purpose": "Pin the object selections, mappings, options, and published summaries behind docs/accuracy-evaluation.md.",
+  "purpose": "Pin the object selections, mappings, options, and published summaries behind the 2026-07-09 accuracy evaluation. Its write-up is in the git history.",
   "reproducibility": {
     "status": "object-selection-pinned-not-byte-reproducible",
     "limitations": [

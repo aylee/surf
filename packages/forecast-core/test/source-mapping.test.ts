@@ -132,6 +132,18 @@ describe("NorCal reference source mapping", () => {
     });
   });
 
+  it("says a height scale is uncalibrated wherever one is applied", () => {
+    // No scale here comes from measured break heights, so none may read like one.
+    const honest = /uncalibrated|cold-start/i;
+    for (const { id, sourceMap } of NORCAL_SPOTS) {
+      const { modelPoint, notes } = sourceMap.cdipMop;
+      if (modelPoint && modelPoint.nearshoreHeightScale !== 1) expect(notes, `${id} CDIP`).toMatch(honest);
+      if (sourceMap.nwsWaveGrid.breakingHeightScale !== 1) {
+        expect(sourceMap.nwsWaveGrid.notes, `${id} NWS`).toMatch(honest);
+      }
+    }
+  });
+
   it("pins Marin and Santa Cruz spot identity, geometry, hazard office, marine zone, tide, and aliases", () => {
     const expandedSpotIds = new Set<string>(expectedSpotIds.slice(6, 11));
     expect(

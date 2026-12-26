@@ -160,6 +160,26 @@ describe("NWS coastal-grid wave adapter", () => {
     });
   });
 
+  it("scales a shared cell separately for every break and publishes nothing from a dry cell", async () => {
+    const options = { now: new Date("2026-07-10T02:53:07Z"), horizonHours: 6 };
+    const wet = await fetchNwsGridWaveForSpots(NORCAL_SPOTS, {
+      ...options,
+      fetcher: async () => Response.json(gridPayload())
+    });
+    for (const spot of NORCAL_SPOTS) {
+      const scale = spot.sourceMap.nwsWaveGrid.breakingHeightScale;
+      const heights = wet.rows
+        .filter((row) => row.spotId === spot.id)
+        .map((row) => row.estimatedBreakingHeightM);
+      expect(new Set(heights), spot.id).toEqual(new Set([Number((1.2 * scale).toFixed(5))]));
+    }
+    const dry = await fetchNwsGridWaveForSpots(NORCAL_SPOTS, {
+      ...options,
+      fetcher: async () => Response.json(gridPayload(0))
+    });
+    expect(dry.rows).toEqual([]);
+  });
+
   it("rejects an all-zero marine mapping instead of manufacturing a wave forecast", async () => {
     const fetcher: SourceFetch = async () => Response.json(gridPayload(0));
     const outcome = await fetchNwsGridWaveForSpots([getSpotProfile("bolinas")], {

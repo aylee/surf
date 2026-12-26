@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { NORCAL_SPOTS } from "../../../packages/forecast-core/src/spot-registry.ts";
 
 const baseUrl = new URL(process.argv[2] ?? "http://127.0.0.1:8787");
 const coastUrl = new URL("/api/coast", baseUrl);
@@ -63,6 +64,13 @@ assert.deepEqual(discovery.result.tools.map(({ name }) => name).sort(), [
   "compare_spots", "get_spot_forecast", "list_spots"
 ]);
 assert.ok((await tool("list_spots", {})).spots.length > 1);
+const catalog = await fetch(new URL("/api/spots", baseUrl), { signal: AbortSignal.timeout(15_000) });
+assert.equal(catalog.status, 200);
+assert.deepEqual(
+  (await catalog.json()).spots.map(({ id }) => id).sort(),
+  NORCAL_SPOTS.map(({ id }) => id).sort(),
+  "This origin serves different spots than this checkout. Run the check from the live release's checkout."
+);
 
 let confirmed;
 for (let attempt = 0; attempt < 3; attempt++) {

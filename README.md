@@ -91,10 +91,6 @@ from NWS at their own cadence. They never add to the modeled height.
 The UI uses local fonts and cartography. See [credits](apps/web/public/surf/credits.txt)
 for the coastline, illustrative photos and font licenses.
 
-See [architecture](docs/architecture.md), [data sources](docs/feed-adapters.md),
-and the candid [accuracy evaluation](docs/accuracy-evaluation.md) for the full
-method and evidence.
-
 ## Limits
 
 - Forecast height is an estimate, not a breaking-wave measurement or safety
@@ -120,9 +116,8 @@ pnpm verify
 
 The root verification gate exercises an isolated fresh D1, checks generated
 files and types, runs every TypeScript/Python test, builds the app, and performs
-a secretless deploy dry-run. See
-[CONTRIBUTING.md](CONTRIBUTING.md) for change-specific checks and
-[docs/README.md](docs/README.md) for the documentation map.
+a secretless deploy dry-run.
+Operators should also read [runtime operations](docs/runtime-operations.md).
 
 ## Repository map
 

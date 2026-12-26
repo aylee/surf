@@ -184,6 +184,22 @@ describe("CDIP MOP forecast adapter", () => {
     expect(outcome.caveats).toContainEqual(expect.objectContaining({ code: "cdip_mop_bolinas_unmapped" }));
   });
 
+  it("scales a shared point separately for every break and keeps a missing hour missing", async () => {
+    const mapped = NORCAL_SPOTS.filter((spot) => spot.sourceMap.cdipMop.modelPoint);
+    const outcome = await fetchCdipMopForecastsForSpots(mapped, {
+      fetcher: successfulFetcher(asciiFixture({ waveHs: "1.2, -999.99" })),
+      now: new Date("2026-07-10T02:00:00Z"),
+      horizonHours: 6
+    });
+    for (const spot of mapped) {
+      const scale = spot.sourceMap.cdipMop.modelPoint!.nearshoreHeightScale;
+      expect(
+        outcome.rows.filter((row) => row.spotId === spot.id).map((row) => row.nearshoreHeightM),
+        spot.id
+      ).toEqual([Number((1.2 * scale).toFixed(5))]);
+    }
+  });
+
   it("rejects shape drift instead of misaligning the bulk arrays", () => {
     expect(() => parseCdipMopAscii(asciiFixture({ waveHs: "1.2" }))).toThrow(
       "bulk arrays declared different lengths"
