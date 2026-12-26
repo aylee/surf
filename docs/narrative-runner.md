@@ -359,9 +359,10 @@ model weights, settings and caches.
 2. Install oMLX there and copy the model with the model server's own mechanism.
 3. Create a new mode-`0600` environment file with a distinct
    `NARRATIVE_RUNNER_ID`. Move tokens through the password manager.
-4. Run the package script `config:check` on the new Mac. It reads
-   `apps/narrative-runner/.env` and needs `NARRATIVE_EXPECTED_RELEASE_SHA`
-   exported. It does not pull or settle a message.
+4. Start the model server there, then run the package script `config:check`. It
+   reads `apps/narrative-runner/.env`, needs `NARRATIVE_EXPECTED_RELEASE_SHA`
+   exported, and fails if the model server is down. It does not pull or settle a
+   message. Stop a managed server again before step 6, which needs port 8000 free.
 5. Stop the old runner with step 2 of
    [Stop and roll back](#stop-and-roll-back). Unacknowledged leases remain
    recoverable.

@@ -39,6 +39,7 @@ export type CdipMopSourceMapping = {
     forecastAsciiUrl: string;
     forecastDasUrl: string;
     forecastFileUrl: string;
+    /** 1 until a fitted evaluation supports another factor. Say what is unmeasured in `notes`. */
     nearshoreHeightScale: number;
     relationship: "direct_nearshore_point" | "outside_cove_approach_proxy";
   } | null;
@@ -81,6 +82,10 @@ export type NwsWaveGridSourceMapping = {
   };
   forecastZone: "PZZ535" | "PZZ545";
   forecastGridData: string;
+  /**
+   * Multiplies modeled height; it is not a second measurement. 1 until a fitted
+   * evaluation supports another factor. Say what is unmeasured in `notes`.
+   */
   breakingHeightScale: number;
   evidence: SourceEvidence[];
   notes: string;

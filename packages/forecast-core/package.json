@@ -10,7 +10,7 @@
     "./test-support": "./test-support/index.ts"
   },
   "scripts": {
-    "check": "tsc -p tsconfig.json --noEmit",
+    "check": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.src.json --noEmit",
     "test": "vitest run --config vitest.config.ts"
   },
   "dependencies": {

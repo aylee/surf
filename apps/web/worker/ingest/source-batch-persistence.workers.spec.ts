@@ -355,6 +355,36 @@ describe("source-batch persistence in real Workerd D1", () => {
     ).toEqual({ ends_at: "2026-08-13T09:00:00.000Z" });
   });
 
+  it("marks a run partial, never failed, when only the raw archive write fails", async () => {
+    await seedBatchReferences([NORCAL_SPOTS[0]!]);
+    const outcome = adapterOutcome("nws:point-forecast-alerts", [], {});
+    const [run] = await recordSourceRuns(env.DB, [{
+      outcome,
+      startedAt: GENERATED_AT,
+      completedAt: GENERATED_AT,
+      idSuffix: "archive-down"
+    }]);
+    const bucket = { put: async () => { throw new Error("R2 unavailable"); } } as unknown as R2Bucket;
+    const artifacts = await persistRawArtifacts(bucket, env.DB, run!, {
+      items: [{
+        requestUrl: "https://provider.test/archive",
+        contentType: "application/json",
+        capturedAt: GENERATED_AT,
+        body: new TextEncoder().encode("{}").buffer
+      }],
+      errors: []
+    }, "archive-down", GENERATED_AT);
+    const [finalized] = await finalizeSourceRuns(env.DB, [{
+      run: run!,
+      outcome,
+      normalized: { rowsWritten: 3, errors: [] },
+      artifacts,
+      completedAt: GENERATED_AT
+    }]);
+    expect(finalized).toMatchObject({ status: "partial", recorded: true, rowCount: 3 });
+    expect(finalized!.error).toContain("R2 unavailable");
+  });
+
   it("withdraws alerts only after a successful active-alert response", async () => {
     const spot = NORCAL_SPOTS.find(({ id }) => id === "linda-mar")!;
     await seedBatchReferences([spot]);

@@ -2,7 +2,10 @@
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
     "rootDir": "src",
-    "noEmit": true
+    "noEmit": true,
+    // No DOM or Node types: this package cannot fetch, read files or touch a binding.
+    "lib": ["ES2022"],
+    "types": []
   },
   "include": ["src/**/*.ts"]
 }

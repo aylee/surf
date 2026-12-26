@@ -639,6 +639,22 @@ describe("forecast assembly", () => {
     expect(cdipWindow.caveats.join(" ")).toContain("does not affect the displayed height or score");
     expect(response.sourceNote).toContain("prefer public CDIP MOP");
     expect(response.sourceNote).toContain("not a model cycle");
+
+    // The breaking diagnostic is recorded only. Moving it must not move a call.
+    const cdipRow = rows.wave.at(-1) as { payload_json: string };
+    cdipRow.payload_json = JSON.stringify({
+      ...JSON.parse(cdipRow.payload_json),
+      experimentalBreakingHeightM: 9
+    });
+    const moved = requireWindow(
+      await buildForecastResponse(
+        env(queryDb(rows)),
+        "obsf-north",
+        new Date("2026-07-10T02:53:07.000Z")
+      )
+    );
+    expect(moved.waveProvenance?.experimentalBreakingHeightFt).toBeCloseTo(9 * 3.28084);
+    expect({ ...moved, waveProvenance: null }).toEqual({ ...cdipWindow, waveProvenance: null });
   });
 
   it("keeps the outside-cove CDIP mapping explicitly proxy-calibrated and confidence-capped", async () => {

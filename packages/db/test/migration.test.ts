@@ -185,6 +185,13 @@ describe("D1 migration", () => {
     ).toEqual(appliedMigrationHashes);
   });
 
+  it("numbers migrations so Wrangler applies them in this order", () => {
+    // Wrangler sorts by number and the release tool by name. Four digits and no gaps keep both the same.
+    expect(migrationFiles.map((file) => /^(\d{4})_[a-z0-9_]+\.sql$/.exec(file)?.[1])).toEqual(
+      migrationFiles.map((_, index) => String(index).padStart(4, "0"))
+    );
+  });
+
   it("allows shared raw keys without rewriting evidence rows or weakening capture identity", () => {
     expect(sharedRawMigrationSql).not.toMatch(/drop (table|index)|delete from|alter table/i);
     expect(sharedRawMigrationSql).toContain("id text primary key");
