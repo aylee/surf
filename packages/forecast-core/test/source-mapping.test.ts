@@ -93,6 +93,21 @@ describe("NorCal reference source mapping", () => {
     });
   });
 
+  it("adds no spot with an invented height factor", () => {
+    // Cold-start guesses that predate this rule. Do not add to them.
+    const grandfathered = ["linda-mar", "stinson", "bolinas", "cowells"];
+    const invented = NORCAL_SPOTS.filter(({ id, sourceMap }) =>
+      !grandfathered.includes(id) &&
+      [sourceMap.nwsWaveGrid.breakingHeightScale, sourceMap.cdipMop.modelPoint?.nearshoreHeightScale ?? 1]
+        .some((scale) => scale !== 1)
+    ).map(({ id }) => id);
+    expect(
+      invented,
+      "Use a scale of 1 and say in the notes that the effect is unmeasured. Shelter, local reports and " +
+        "comparisons with another break are not a calibration; only a fitted evaluation is."
+    ).toEqual([]);
+  });
+
   it("pins direct CDIP points and transparent shared proxies without inventing a Bolinas mapping", () => {
     expect(
       Object.fromEntries(

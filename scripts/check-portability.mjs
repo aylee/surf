@@ -75,7 +75,7 @@ assert(
 );
 for (const file of worktreeFiles.filter((candidate) => existsSync(resolve(root, candidate)))) {
   assert(
-    !/(?:^|\/)(?:SKILL\.md|GEMINI\.md|\.cursorrules|copilot-instructions\.md)$|(?:^|\/)\.cursor\/|.\/(?:AGENTS|CLAUDE)\.md$/.test(file),
+    !/(?:^|\/)(?:SKILL\.md|GEMINI\.md|AGENTS\.override\.md|\.cursorrules|copilot-instructions\.md)$|(?:^|\/)\.cursor\/|(?:^|\/)\.claude\/.*\.md$|.\/(?:AGENTS|CLAUDE)\.md$/.test(file),
     `${file} adds agent instructions outside AGENTS.md. Turn the rule into a check instead.`
   );
 }

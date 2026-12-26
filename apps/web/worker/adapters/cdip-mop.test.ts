@@ -200,6 +200,21 @@ describe("CDIP MOP forecast adapter", () => {
     }
   });
 
+  it("does not report a provider failure for a batch with no mapped point", async () => {
+    const outcome = await fetchCdipMopForecastsForSpots([getSpotProfile("bolinas")], {
+      fetcher: async (input) => { throw new Error(`Unexpected request: ${String(input)}`); },
+      now: new Date("2026-07-10T02:00:00Z"),
+      horizonHours: 6
+    });
+    expect(outcome).toMatchObject({
+      status: "success",
+      rows: [],
+      errors: [],
+      caveats: [{ code: "cdip_mop_bolinas_unmapped" }],
+      metadata: { configuredSpotIds: [], unavailableSpotIds: ["bolinas"] }
+    });
+  });
+
   it("rejects shape drift instead of misaligning the bulk arrays", () => {
     expect(() => parseCdipMopAscii(asciiFixture({ waveHs: "1.2" }))).toThrow(
       "bulk arrays declared different lengths"

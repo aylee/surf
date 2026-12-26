@@ -1,0 +1,10 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    // No DOM or Node types: forecast physics cannot fetch, read files or touch a binding.
+    // Tests are excluded because Vitest brings those types back.
+    "lib": ["ES2022"],
+    "types": []
+  },
+  "include": ["src/**/*.ts"]
+}

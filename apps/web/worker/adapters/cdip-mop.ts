@@ -511,10 +511,10 @@ export async function fetchCdipMopForecastsForSpots(
     configured.map((spot) => fetchSpotForecast(fetcher, spot, now, horizonHours, horizonEndMs))
   );
   const caveats: SourceCaveat[] = results.flatMap((result) => result.caveats);
-  if (unavailable.some((spot) => spot.id === "bolinas")) {
+  for (const spot of unavailable) {
     caveats.push({
-      code: "cdip_mop_bolinas_unmapped",
-      message: "Bolinas has no safe direct CDIP MOP mapping and remains uncalibrated on the NWS fallback."
+      code: `cdip_mop_${spot.id.replaceAll("-", "_")}_unmapped`,
+      message: `${spot.name} has no safe direct CDIP MOP mapping and remains uncalibrated on the NWS fallback.`
     });
   }
 
@@ -522,7 +522,10 @@ export async function fetchCdipMopForecastsForSpots(
     sourceId: CDIP_MOP_SOURCE_ID,
     provider: "CDIP/MOP",
     capabilities: ["forecast_wave_nearshore"],
-    status: combineStatus(results.map((result) => result.status)),
+    // A batch of only unmapped spots has nothing to fetch, which is not a provider failure.
+    status: spots.length > 0 && configured.length === 0
+      ? "success"
+      : combineStatus(results.map((result) => result.status)),
     rows: results.flatMap((result) => result.rows),
     caveats,
     errors: results.flatMap((result) => result.errors),

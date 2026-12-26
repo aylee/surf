@@ -156,7 +156,9 @@ pnpm ingest:remote
 ```
 
 The command waits for publication. On timeout it names the spot and interval
-pairs that did not publish.
+pairs that did not publish. If an error says `do not retry`, the ingest may
+already be queued, and running the command again adds a second one. Check the
+ingest Queue and recent `source_runs` first.
 
 Do not weaken production authentication to simplify automation. Use the scheduled
 Queue path.
@@ -286,6 +288,11 @@ A Time Travel restore overwrites the remote database in place. Use it only for
 confirmed data corruption, with explicit operator approval. For application
 defects, prefer a forward fix or a recovery database.
 
+A restore also rewinds `narrative_fallback_attempts`, the ledger that caps paid
+Gemini calls. If Analysis is on, first finish
+[narrative rollback quiescence](#narrative-rollback-quiescence) and export that
+table. Compare it with the restored table before you turn Analysis back on.
+
 A D1 export does not include R2. Deleting raw artifacts, or changing how long
 they are kept, needs its own lifecycle and recovery plan. Deploying code does not
 install the R2 lifecycle policy or delete stored objects.
@@ -359,6 +366,10 @@ legacy writes without a time limit and a storage limit.
 Worker activation is the rollback boundary: cron, traffic or backlog can use the
 new version immediately. Fix forward by default, as described in
 [production releases](production-releases.md).
+
+A manual rollback also blocks `pnpm release:prod`. The live Worker no longer
+matches the active release receipt, and no option adopts it again. Plan how you
+will release afterwards before you start.
 
 Roll back only after you prove that the Queue is quiescent, no consumer is in
 flight, and every queued payload is compatible with the predecessor.

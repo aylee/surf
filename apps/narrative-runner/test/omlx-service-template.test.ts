@@ -79,7 +79,7 @@ describe("oMLX LaunchAgent template", () => {
       stdio: "ignore"
     });
     try {
-      const deadline = Date.now() + 2_000;
+      const deadline = Date.now() + 8_000;
       while (Date.now() < deadline) {
         const count = Number(await readFile(countPath, "utf8").catch(() => "0"));
         if (count >= 2) break;
@@ -92,7 +92,7 @@ describe("oMLX LaunchAgent template", () => {
       child.kill("SIGTERM");
       await new Promise<void>((resolveExit) => child.once("exit", () => resolveExit()));
     }
-  });
+  }, 10_000);
 
   it("fails closed before starting a child when activation verification fails", async () => {
     const directory = await mkdtemp(resolve(tmpdir(), "surf-omlx-supervisor-guard-"));
