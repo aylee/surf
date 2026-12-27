@@ -219,6 +219,9 @@ export function Atlas({
 }: Props) {
   const { spot, window: w } = current;
   const map = useRef<HTMLDivElement>(null);
+  const controls = useRef<HTMLDivElement>(null);
+  const strip = useRef<HTMLDivElement>(null);
+  const [pinBounds, setPinBounds] = useState<{ minTop: number; maxTop: number }>();
   const [size, setSize] = useState({ width: 840, height: 740 });
   const [region, setRegion] = useState<Region>(() => regionFor(current));
   const [offset, setOffset] = useState<Position>([0, 0]);
@@ -265,6 +268,16 @@ export function Atlas({
   useLayoutEffect(() => {
     apple.camera.current?.reset();
   }, [region, offset]);
+  // Controls follow the window breakpoint, while a sidebar can make the map much narrower.
+  const hasApple = !!apple.points;
+  useLayoutEffect(() => {
+    if (!controls.current || !strip.current?.offsetTop) return;
+    // Labels are centered on their anchors. Reserve half a label plus a focus ring.
+    setPinBounds({
+      minTop: controls.current.offsetTop + controls.current.offsetHeight + 22,
+      maxTop: strip.current.offsetTop - 22,
+    });
+  }, [width, height, hasApple]);
   const pins = list
     .map((item) => {
       const point = apple.points?.get(item.spot.id);
@@ -280,8 +293,7 @@ export function Atlas({
         p.y < height - 100 &&
         (!only || favorites.includes(p.item.spot.id)),
     );
-  const minTop = small ? 73 : 94,
-    maxTop = height - (small ? 179 : 201) - (apple.points ? 16 : 0);
+  const { minTop, maxTop } = pinBounds ?? { minTop: 94, maxTop: height - 201 };
   // Distribute labels across two columns at low zoom. Leaders retain the actual position.
   const columns = pins.length > Math.floor((maxTop - minTop) / (small ? 36 : 41)) + 1 ? 2 : 1;
   for (let col = 0; col < columns; col++) {
@@ -422,8 +434,8 @@ export function Atlas({
           )}
         </div>
       </section>
-      <div id="map" ref={map} className={apple.points ? "with-apple" : undefined}>
-        <div className="layers">
+      <div id="map" ref={map} className={hasApple ? "with-apple" : undefined}>
+        <div className="layers" ref={controls}>
           {layers.map(([name, Icon]) => (
             <button
               key={name}
@@ -538,7 +550,7 @@ export function Atlas({
             );
           })}
         </div>
-        <div className="strip">
+        <div className="strip" ref={strip}>
           <div className="under">
             <div className="legend">
               <span>

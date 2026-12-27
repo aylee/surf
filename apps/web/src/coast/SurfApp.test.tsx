@@ -297,6 +297,22 @@ describe("Optional Apple basemap", () => {
     },
   );
 
+  it("places pins above the measured forecast dock on a narrow desktop map", async () => {
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(
+      new DOMRect(377, 72, 444, 778),
+    );
+    vi.spyOn(HTMLElement.prototype, "offsetTop", "get").mockImplementation(function (this: HTMLElement) {
+      return this.classList.contains("strip") ? 580 : 14;
+    });
+    vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(46);
+    const { container } = await openAtlas("");
+    const canvas = screen.getByRole("group", { name: "Coastal forecast map" });
+    for (let i = 0; i < 4; i++) fireEvent.keyDown(canvas, { key: "ArrowUp" });
+    const pins = container.querySelectorAll<HTMLElement>(".pin");
+    expect(pins.length).toBeGreaterThan(0);
+    for (const pin of pins) expect(parseFloat(pin.style.top)).toBeLessThanOrEqual(558);
+  });
+
   it("ignores a stale mount and frames a warm map at the actual mobile size", async () => {
     await openAtlas();
     const nav = within(screen.getByRole("navigation"));
