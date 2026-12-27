@@ -8,6 +8,7 @@ type Region = {
   span: { latitudeDelta: number; longitudeDelta: number };
 };
 type AppleMap = EventTarget & {
+  mapType: "standard" | "satellite";
   region: Region;
   center: Coordinate;
   cameraDistance: number;
@@ -89,6 +90,7 @@ function loadMapKit(token: string) {
 
 type Point = { x: number; y: number };
 type Camera = {
+  toggleSatellite: () => void;
   zoom: (factor: number) => void;
   pan: (dx: number, dy: number) => void;
   reset: () => void;
@@ -98,7 +100,7 @@ type Camera = {
 export function useAppleMap(list: Break[], region: Region, width: number, height: number) {
   const host = useRef<HTMLDivElement>(null);
   const camera = useRef<Camera | null>(null);
-  const [points, setPoints] = useState<Map<string, Point>>();
+  const [view, setView] = useState<{ points: Map<string, Point>; satellite: boolean }>();
   const initialRegion = useEffectEvent(() => region);
   const project = useEffectEvent((map: AppleMap, element: HTMLElement) => {
     // MapKit returns document coordinates, including scroll. Pins live inside #canvas.
@@ -111,7 +113,7 @@ export function useAppleMap(list: Break[], region: Region, width: number, height
       if (!Number.isFinite(x) || !Number.isFinite(y)) throw new Error("Invalid map position");
       projected.set(spot.id, { x, y });
     }
-    setPoints(projected);
+    setView({ points: projected, satellite: map.mapType === "satellite" });
   });
 
   useEffect(() => {
@@ -136,7 +138,7 @@ export function useAppleMap(list: Break[], region: Region, width: number, height
     }
     function fallback() {
       disable();
-      setPoints(undefined);
+      setView(undefined);
       dispose();
     }
     function update(change?: (map: AppleMap) => void) {
@@ -176,6 +178,10 @@ export function useAppleMap(list: Break[], region: Region, width: number, height
         map.addEventListener("region-change-start", start, { signal });
         map.addEventListener("region-change-end", end, { signal });
         camera.current = {
+          toggleSatellite: () =>
+            update((m) => {
+              m.mapType = m.mapType === "satellite" ? "standard" : "satellite";
+            }),
           refresh: () => update(),
           reset: () =>
             update((m) => {
@@ -203,5 +209,5 @@ export function useAppleMap(list: Break[], region: Region, width: number, height
   useEffect(() => {
     camera.current?.refresh();
   }, [list, width, height]);
-  return { host, points, camera };
+  return { host, points: view?.points, satellite: view?.satellite, camera };
 }

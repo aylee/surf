@@ -6,6 +6,7 @@ import {
   Info,
   LocateFixed,
   Minus,
+  Satellite,
   Waves,
   Wind,
   Star,
@@ -434,7 +435,12 @@ export function Atlas({
           )}
         </div>
       </section>
-      <div id="map" ref={map} className={hasApple ? "with-apple" : undefined}>
+      <div
+        id="map"
+        ref={map}
+        className={hasApple ? "with-apple" : undefined}
+        data-satellite={apple.satellite}
+      >
         <div className="layers" ref={controls}>
           {layers.map(([name, Icon]) => (
             <button
@@ -447,6 +453,17 @@ export function Atlas({
               {name}
             </button>
           ))}
+          {apple.points && (
+            <button
+              className="satellite"
+              aria-pressed={apple.satellite}
+              title="Satellite imagery is independent of the forecast hour"
+              onClick={() => apple.camera.current?.toggleSatellite()}
+            >
+              <Satellite size={17} />
+              Satellite
+            </button>
+          )}
         </div>
         <div className="zoom">
           <button aria-label="Zoom in" onClick={() => scaleBy(1.35)}>

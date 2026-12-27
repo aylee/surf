@@ -253,6 +253,7 @@ describe("Optional Apple basemap", () => {
     vi.setSystemTime(now);
     fireEvent.click(screen.getByText("Atlas"));
     expect(view.container.querySelector(".geo")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Satellite" })).toBeNull();
     return view;
   }
 
@@ -365,6 +366,7 @@ describe("Optional Apple basemap", () => {
       }
       center = { latitude: 37, longitude: -122 };
       region;
+      mapType = "standard";
       cameraDistance = 1350;
       convertCoordinateToPointOnPage = project;
       convertPointOnPageToCoordinate = vi.fn(() => ({ latitude: 37, longitude: -121 }));
@@ -418,6 +420,15 @@ describe("Optional Apple basemap", () => {
     expect(map.center.longitude).toBe(-121);
     fireEvent.click(screen.getByLabelText("Zoom in"));
     expect(map.cameraDistance).toBeCloseTo(1000);
+    const satellite = screen.getByRole("button", { name: "Satellite", pressed: false });
+    fireEvent.click(satellite);
+    expect(map.mapType).toBe("satellite");
+    expect(satellite.getAttribute("aria-pressed")).toBe("true");
+    expect(map.center.longitude).toBe(-121);
+    expect(map.cameraDistance).toBeCloseTo(1000);
+    expect(circle()?.getAttribute("cx")).toBe("450");
+    expect(container.querySelector(".chosen")?.getAttribute("aria-label")).toContain("Central, Surf");
+    expect(screen.getByRole("slider").getAttribute("aria-valuetext")).toBe("11am PST");
     fireEvent.change(screen.getByLabelText("Map region"), { target: { value: "Santa Cruz" } });
     expect(map.region.center.latitude).toBeLessThan(37);
     fireEvent.click(screen.getByLabelText("Center selected break"));
@@ -432,11 +443,19 @@ describe("Optional Apple basemap", () => {
     const selected = () => container.querySelector(".chosen")?.getAttribute("aria-label");
     expect(selected()).toContain("Central, Wind 12 knots");
     expect(container.querySelectorAll(".pin")).toHaveLength(1);
+    expect(map.mapType).toBe("satellite");
+    fireEvent.click(satellite);
+    expect(map.mapType).toBe("standard");
+    expect(satellite.getAttribute("aria-pressed")).toBe("false");
+    expect(selected()).toContain("Central, Wind 12 knots");
+    expect(container.querySelectorAll(".pin")).toHaveLength(1);
+    fireEvent.click(satellite);
     expect(maps).toHaveLength(1);
     act(() => {
       sdk.dispatchEvent(new Event("error"));
     });
     expect(screen.getByText(/Illustrative map/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Satellite" })).toBeNull();
     expect(host.textContent).toBe("");
     expect(selected()).toContain("Central, Wind 12 knots");
     expect(screen.getByRole("slider").getAttribute("aria-valuetext")).toBe("11am PST");
