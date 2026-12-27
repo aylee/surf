@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { StrictMode } from "react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, it, expect, vi } from "vitest";
 import { NORCAL_SPOTS } from "@surf/forecast-core";
 import {
@@ -74,6 +75,8 @@ function fixture(): CoastResponse {
 }
 afterEach(() => {
   cleanup();
+  localStorage.clear();
+  vi.doUnmock("./mapkit-config.json");
   vi.restoreAllMocks();
   vi.useRealTimers();
   vi.unstubAllGlobals();
@@ -218,5 +221,251 @@ describe("One clock across surfaces", () => {
     fireEvent.click(screen.getByRole("button", { name: "Refresh forecasts" }));
     await screen.findByText(/Showing the last available forecast/);
     expect(container.querySelectorAll("tbody tr")).toHaveLength(24);
+  });
+});
+
+describe("Optional Apple basemap", () => {
+  const script = () =>
+    document.querySelector<HTMLScriptElement>('script[src^="https://cdn.apple-mapkit.com/"]');
+  async function openAtlas(token = "synthetic", domain = location.hostname) {
+    // Each test gets a new page-level loader, including its Strict Mode remount.
+    vi.resetModules();
+    vi.doMock("./mapkit-config.json", () => ({ default: { token, domain } }));
+    const { SurfApp } = await import("./SurfApp");
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(now);
+    vi.stubGlobal("scrollTo", vi.fn());
+    const coast = fixture();
+    coast.spots[1]!.windows[11]!.windSpeedKt = 12;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => Response.json(url.includes("/api/spots") ? catalog : coast)),
+    );
+    window.history.replaceState(null, "", "/?view=table");
+    const view = render(
+      <StrictMode>
+        <SurfApp />
+      </StrictMode>,
+    );
+    await screen.findByText(/Coastal Flood Warning/);
+    expect(script()).toBeNull();
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    vi.setSystemTime(now);
+    fireEvent.click(screen.getByText("Atlas"));
+    expect(view.container.querySelector(".geo")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Satellite" })).toBeNull();
+    return view;
+  }
+
+  it.each([
+    ["   ", location.hostname],
+    ["synthetic", "other.example"],
+  ])("never contacts Apple with token '%s' on configured domain '%s'", async (token, domain) => {
+    await openAtlas(token, domain);
+    expect(script()).toBeNull();
+    expect(screen.getByText(/Illustrative map/)).toBeTruthy();
+  });
+
+  it.each(["script", "authorization", "constructor", "timeout"])(
+    "keeps working on %s failure",
+    async (failure) => {
+      const { container } = await openAtlas();
+      expect(script()?.dataset.libraries).toBe("map");
+      const sdk = Object.assign(new EventTarget(), {
+        init: vi.fn(),
+        Map: class {
+          constructor() {
+            throw new Error("unavailable");
+          }
+        },
+      });
+      vi.stubGlobal("mapkit", sdk);
+      await act(async () => {
+        if (failure === "script") script()!.dispatchEvent(new Event("error"));
+        else if (failure === "timeout") {
+          await vi.advanceTimersByTimeAsync(10000);
+        } else {
+          window.surfMapKitLoaded!();
+          sdk.dispatchEvent(
+            new Event(failure === "authorization" ? "error" : "configuration-change"),
+          );
+        }
+      });
+      expect(script()).toBeNull();
+      expect(container.querySelector(".geo")).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: "Wind" }));
+      expect(container.querySelector(".pin")?.getAttribute("aria-label")).toContain("0 knots");
+    },
+  );
+
+  it("places pins above the measured forecast dock on a narrow desktop map", async () => {
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(
+      new DOMRect(377, 72, 444, 778),
+    );
+    vi.spyOn(HTMLElement.prototype, "offsetTop", "get").mockImplementation(function (this: HTMLElement) {
+      return this.classList.contains("strip") ? 580 : 14;
+    });
+    vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(46);
+    const { container } = await openAtlas("");
+    const canvas = screen.getByRole("group", { name: "Coastal forecast map" });
+    for (let i = 0; i < 4; i++) fireEvent.keyDown(canvas, { key: "ArrowUp" });
+    const pins = container.querySelectorAll<HTMLElement>(".pin");
+    expect(pins.length).toBeGreaterThan(0);
+    for (const pin of pins) expect(parseFloat(pin.style.top)).toBeLessThanOrEqual(558);
+  });
+
+  it("ignores a stale mount and frames a warm map at the actual mobile size", async () => {
+    await openAtlas();
+    const nav = within(screen.getByRole("navigation"));
+    fireEvent.click(nav.getByText("Table"));
+    const created = vi.fn(),
+      destroy = vi.fn();
+    const sdk = Object.assign(new EventTarget(), {
+      init: vi.fn(),
+      Map: class extends EventTarget {
+        constructor(_host: HTMLElement, options: unknown) {
+          super();
+          created(options);
+        }
+        convertCoordinateToPointOnPage = () => ({ x: 150, y: 180 });
+        destroy = destroy;
+      },
+    });
+    vi.stubGlobal("mapkit", sdk);
+    await act(async () => {
+      window.surfMapKitLoaded!();
+      sdk.dispatchEvent(new Event("configuration-change"));
+    });
+    expect(created).not.toHaveBeenCalled();
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(
+      new DOMRect(0, 0, 390, 530),
+    );
+    await act(async () => {
+      fireEvent.click(nav.getByText("Atlas"));
+    });
+    expect(created).toHaveBeenCalledOnce();
+    expect(created.mock.calls[0]![0].region.span.latitudeDelta).toBeCloseTo(0.597);
+    expect(sdk.init).toHaveBeenCalledOnce();
+    fireEvent.click(nav.getByText("Table"));
+    expect(destroy).toHaveBeenCalledOnce();
+  });
+
+  it("shares Surf's interactive pins, follows camera motion and recovers from a late SDK error", async () => {
+    const { container } = await openAtlas();
+    const token = vi.fn();
+    let shift = 0;
+    const destroy = vi.fn();
+    const project = vi.fn(() => ({ x: 465 + shift, y: 316 }));
+    const maps: MockMap[] = [];
+    class MockMap extends EventTarget {
+      constructor(host: HTMLElement, options: { region: { center: { latitude: number } } }) {
+        super();
+        this.region = options.region;
+        host.textContent = "Mock legal links";
+        maps.push(this);
+      }
+      center = { latitude: 37, longitude: -122 };
+      region;
+      mapType = "standard";
+      cameraDistance = 1350;
+      convertCoordinateToPointOnPage = project;
+      convertPointOnPageToCoordinate = vi.fn(() => ({ latitude: 37, longitude: -121 }));
+      destroy = destroy;
+    }
+    const sdk = Object.assign(new EventTarget(), {
+      init: vi.fn(({ authorizationCallback }) => authorizationCallback(token)),
+      Map: MockMap,
+    });
+    vi.stubGlobal("mapkit", sdk);
+    vi.stubGlobal("scrollY", 66);
+    const host = container.querySelector<HTMLElement>(".apple-map")!;
+    vi.spyOn(host, "getBoundingClientRect").mockReturnValue(new DOMRect(65, 50, 840, 740));
+    expect(script()?.dataset.callback).toBe("surfMapKitLoaded");
+    window.surfMapKitLoaded!();
+    expect(token).toHaveBeenCalledWith("synthetic");
+    expect(maps).toHaveLength(0);
+    fireEvent.change(screen.getByRole("slider"), { target: { value: "11" } });
+    fireEvent.click(screen.getByRole("button", { name: /Ocean Beach Central, Surf 3–4 ft/ }));
+    await act(async () => {
+      sdk.dispatchEvent(new Event("configuration-change"));
+    });
+    const map = maps[0]!;
+    expect(container.querySelector(".geo")).toBeNull();
+    expect(screen.queryByText(/Illustrative map/)).toBeNull();
+    expect(project).toHaveBeenCalledWith({ latitude: 37.782, longitude: -122.514 });
+    const circle = () => container.querySelector(".wire circle");
+    expect(circle()?.getAttribute("cx")).toBe("400");
+    expect(circle()?.getAttribute("cy")).toBe("200");
+    const frame = vi.fn();
+    vi.stubGlobal("requestAnimationFrame", frame.mockReturnValue(123));
+    vi.stubGlobal("cancelAnimationFrame", vi.fn());
+    map.dispatchEvent(new Event("region-change-start"));
+    shift = 25;
+    act(() => frame.mock.calls[0]![0]());
+    expect(circle()?.getAttribute("cx")).toBe("425");
+    shift = 50;
+    act(() => {
+      map.dispatchEvent(new Event("region-change-end"));
+    });
+    expect(circle()?.getAttribute("cx")).toBe("450");
+    expect(cancelAnimationFrame).toHaveBeenCalledWith(123);
+    fireEvent.keyDown(host, { key: "ArrowRight" });
+    expect(map.convertPointOnPageToCoordinate).not.toHaveBeenCalled();
+    fireEvent.keyDown(screen.getByRole("group", { name: "Coastal forecast map" }), {
+      key: "ArrowRight",
+    });
+    expect(map.convertPointOnPageToCoordinate).toHaveBeenCalledWith(
+      expect.objectContaining({ x: 580 }),
+    );
+    expect(map.center.longitude).toBe(-121);
+    fireEvent.click(screen.getByLabelText("Zoom in"));
+    expect(map.cameraDistance).toBeCloseTo(1000);
+    const satellite = screen.getByRole("button", { name: "Satellite", pressed: false });
+    fireEvent.click(satellite);
+    expect(map.mapType).toBe("satellite");
+    expect(satellite.getAttribute("aria-pressed")).toBe("true");
+    expect(map.center.longitude).toBe(-121);
+    expect(map.cameraDistance).toBeCloseTo(1000);
+    expect(circle()?.getAttribute("cx")).toBe("450");
+    expect(container.querySelector(".chosen")?.getAttribute("aria-label")).toContain("Central, Surf");
+    expect(screen.getByRole("slider").getAttribute("aria-valuetext")).toBe("11am PST");
+    fireEvent.change(screen.getByLabelText("Map region"), { target: { value: "Santa Cruz" } });
+    expect(map.region.center.latitude).toBeLessThan(37);
+    fireEvent.click(screen.getByLabelText("Center selected break"));
+    expect(map.region.center.latitude).toBeGreaterThan(37);
+    fireEvent.click(screen.getAllByLabelText("Favorite Ocean Beach Central")[0]!);
+    fireEvent.click(screen.getByText("Favorites"));
+    fireEvent.click(screen.getByText("Swell"));
+    expect(container.querySelector(".pin")?.getAttribute("aria-label")).toContain(
+      "Swell unavailable",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Wind" }));
+    const selected = () => container.querySelector(".chosen")?.getAttribute("aria-label");
+    expect(selected()).toContain("Central, Wind 12 knots");
+    expect(container.querySelectorAll(".pin")).toHaveLength(1);
+    expect(map.mapType).toBe("satellite");
+    fireEvent.click(satellite);
+    expect(map.mapType).toBe("standard");
+    expect(satellite.getAttribute("aria-pressed")).toBe("false");
+    expect(selected()).toContain("Central, Wind 12 knots");
+    expect(container.querySelectorAll(".pin")).toHaveLength(1);
+    fireEvent.click(satellite);
+    expect(maps).toHaveLength(1);
+    act(() => {
+      sdk.dispatchEvent(new Event("error"));
+    });
+    expect(screen.getByText(/Illustrative map/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Satellite" })).toBeNull();
+    expect(host.textContent).toBe("");
+    expect(selected()).toContain("Central, Wind 12 knots");
+    expect(screen.getByRole("slider").getAttribute("aria-valuetext")).toBe("11am PST");
+    expect(destroy).toHaveBeenCalledOnce();
+    const nav = within(screen.getByRole("navigation"));
+    fireEvent.click(nav.getByText("Table"));
+    await act(async () => {
+      fireEvent.click(nav.getByText("Atlas"));
+    });
+    expect(maps).toHaveLength(1);
+    expect(screen.getByText(/Illustrative map/)).toBeTruthy();
   });
 });

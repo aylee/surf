@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import {
   CirclePlus,
   Crosshair,
@@ -6,6 +6,7 @@ import {
   Info,
   LocateFixed,
   Minus,
+  Satellite,
   Waves,
   Wind,
   Star,
@@ -16,9 +17,15 @@ import { cardinalDirection, surfHeightRange } from "../forecast-view";
 import { area, clock, number, short, source, notices, type Break, type View } from "./model";
 import { Arrow, Condition, Favorite, Size } from "./Controls";
 import { labels, parks, roads } from "./geography";
+import { useAppleMap } from "./apple-map";
 
 type Position = [number, number];
-const project = (lon: number, lat: number): Position => [(lon + 122.51) * 7900, (37.76 - lat) * 10000];
+const origin = { lon: -122.51, lat: 37.76 };
+const units = { lon: 7900, lat: 10000 };
+const project = (lon: number, lat: number): Position => [
+  (lon - origin.lon) * units.lon,
+  (origin.lat - lat) * units.lat,
+];
 const path = (points: Position[]) =>
   "M" + points.map(([lon, lat]) => project(lon, lat).join(",")).join("L");
 const regionCenters = {
@@ -213,6 +220,9 @@ export function Atlas({
 }: Props) {
   const { spot, window: w } = current;
   const map = useRef<HTMLDivElement>(null);
+  const controls = useRef<HTMLDivElement>(null);
+  const strip = useRef<HTMLDivElement>(null);
+  const [pinBounds, setPinBounds] = useState<{ minTop: number; maxTop: number }>();
   const [size, setSize] = useState({ width: 840, height: 740 });
   const [region, setRegion] = useState<Region>(() => regionFor(current));
   const [offset, setOffset] = useState<Position>([0, 0]);
@@ -222,8 +232,12 @@ export function Atlas({
   const drag = useRef<Position | null>(null);
   const centre = regionCenters[region];
   const { width, height } = size;
-  useEffect(() => {
-    if (!map.current || typeof ResizeObserver === "undefined") return;
+  useLayoutEffect(() => {
+    if (!map.current) return;
+    // A cached SDK can resolve before the first ResizeObserver notification.
+    const { width, height } = map.current.getBoundingClientRect();
+    if (width && height) setSize({ width, height });
+    if (typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(([entry]) => {
       if (entry) setSize({ width: entry.contentRect.width, height: entry.contentRect.height });
     });
@@ -235,8 +249,40 @@ export function Atlas({
     Math.max(0.02, Math.min((height - (small ? 205 : 260)) / centre.h, width / centre.w)) * zoom;
   const x = width * 0.51 - centre.x * scale + offset[0],
     y = (height - (small ? 97 : 115)) * 0.5 - centre.y * scale + offset[1];
+  // Invert the local viewport for the initial camera and region presets only.
+  const apple = useAppleMap(
+    list,
+    {
+      center: {
+        latitude: origin.lat - (height / 2 - y) / scale / units.lat,
+        longitude: origin.lon + (width / 2 - x) / scale / units.lon,
+      },
+      span: {
+        latitudeDelta: height / scale / units.lat,
+        longitudeDelta: width / scale / units.lon,
+      },
+    },
+    width,
+    height,
+  );
+  // Re-selecting the current region also resets the offset and recenters the camera.
+  useLayoutEffect(() => {
+    apple.camera.current?.reset();
+  }, [region, offset]);
+  // Controls follow the window breakpoint, while a sidebar can make the map much narrower.
+  const hasApple = !!apple.points;
+  useLayoutEffect(() => {
+    if (!controls.current || !strip.current?.offsetTop) return;
+    // Labels are centered on their anchors. Reserve half a label plus a focus ring.
+    setPinBounds({
+      minTop: controls.current.offsetTop + controls.current.offsetHeight + 22,
+      maxTop: strip.current.offsetTop - 22,
+    });
+  }, [width, height, hasApple]);
   const pins = list
     .map((item) => {
+      const point = apple.points?.get(item.spot.id);
+      if (point) return { item, ...point, top: 0 };
       const [px, py] = project(item.spot.lon, item.spot.lat);
       return { item, x: x + px * scale, y: y + py * scale, top: 0 };
     })
@@ -248,8 +294,7 @@ export function Atlas({
         p.y < height - 100 &&
         (!only || favorites.includes(p.item.spot.id)),
     );
-  const minTop = small ? 73 : 94,
-    maxTop = height - (small ? 179 : 201);
+  const { minTop, maxTop } = pinBounds ?? { minTop: 94, maxTop: height - 201 };
   // Distribute labels across two columns at low zoom. Leaders retain the actual position.
   const columns = pins.length > Math.floor((maxTop - minTop) / (small ? 36 : 41)) + 1 ? 2 : 1;
   for (let col = 0; col < columns; col++) {
@@ -275,6 +320,7 @@ export function Atlas({
     setOnly(false);
   }
   function scaleBy(mult: number) {
+    if (apple.camera.current) return apple.camera.current.zoom(mult);
     const next = Math.max(0.52, Math.min(5, zoom * mult));
     setOffset(([a, b]) => [(a * next) / zoom, (b * next) / zoom]);
     setZoom(next);
@@ -389,8 +435,13 @@ export function Atlas({
           )}
         </div>
       </section>
-      <div id="map" ref={map}>
-        <div className="layers">
+      <div
+        id="map"
+        ref={map}
+        className={hasApple ? "with-apple" : undefined}
+        data-satellite={apple.satellite}
+      >
+        <div className="layers" ref={controls}>
           {layers.map(([name, Icon]) => (
             <button
               key={name}
@@ -402,6 +453,17 @@ export function Atlas({
               {name}
             </button>
           ))}
+          {apple.points && (
+            <button
+              className="satellite"
+              aria-pressed={apple.satellite}
+              title="Satellite imagery is independent of the forecast hour"
+              onClick={() => apple.camera.current?.toggleSatellite()}
+            >
+              <Satellite size={17} />
+              Satellite
+            </button>
+          )}
         </div>
         <div className="zoom">
           <button aria-label="Zoom in" onClick={() => scaleBy(1.35)}>
@@ -420,6 +482,7 @@ export function Atlas({
           aria-label="Coastal forecast map"
           tabIndex={0}
           onKeyDown={(e) => {
+            if (e.defaultPrevented || apple.host.current?.contains(e.target as Node)) return;
             const move: Record<string, Position> = {
               ArrowRight: [-65, 0],
               ArrowLeft: [65, 0],
@@ -429,22 +492,25 @@ export function Atlas({
             const d = move[e.key];
             if (d) {
               e.preventDefault();
-              setOffset(([a, b]) => [a + d[0], b + d[1]]);
+              if (apple.camera.current) apple.camera.current.pan(...d);
+              else setOffset(([a, b]) => [a + d[0], b + d[1]]);
             }
           }}
           onPointerDown={(e) => {
-            if ((e.target as Element).closest("button")) return;
+            if (apple.points || (e.target as Element).closest("button")) return;
             drag.current = [e.clientX - offset[0], e.clientY - offset[1]];
             e.currentTarget.setPointerCapture(e.pointerId);
           }}
           onPointerMove={(e) => {
-            if (drag.current) setOffset([e.clientX - drag.current[0], e.clientY - drag.current[1]]);
+            if (!apple.points && drag.current)
+              setOffset([e.clientX - drag.current[0], e.clientY - drag.current[1]]);
           }}
           onLostPointerCapture={() => {
             drag.current = null;
           }}
         >
-          <Basemap {...size} x={x} y={y} scale={scale} />
+          <div ref={apple.host} className="apple-map" />
+          {!apple.points && <Basemap {...size} x={x} y={y} scale={scale} />}
           <div className="compass">
             N<Crosshair size={17} />
           </div>
@@ -501,7 +567,7 @@ export function Atlas({
             );
           })}
         </div>
-        <div className="strip">
+        <div className="strip" ref={strip}>
           <div className="under">
             <div className="legend">
               <span>
@@ -561,7 +627,9 @@ export function Atlas({
             </div>
           </div>
         </div>
-        <div className="credit">Surface colors · Illustrative map · CDT / NOAA CUSP</div>
+        {!apple.points && (
+          <div className="credit">Surface colors · Illustrative map · CDT / NOAA CUSP</div>
+        )}
       </div>
     </div>
   );

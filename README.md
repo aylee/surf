@@ -88,8 +88,10 @@ relative to each break. Tide and swell organization add context without
 redefining whether the surface is clean. Regional swell components come
 from NWS at their own cadence. They never add to the modeled height.
 
-The UI uses local fonts and cartography. See [credits](apps/web/public/surf/credits.txt)
-for the coastline, illustrative photos and font licenses.
+The UI uses local fonts and a bundled map by default. Hosts can opt into
+[Apple Maps](docs/self-hosting.md#optional-apple-maps-basemap) for Atlas.
+See [credits](apps/web/public/surf/credits.txt) for the coastline, illustrative
+photos and font licenses.
 
 ## Limits
 

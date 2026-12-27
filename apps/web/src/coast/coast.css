@@ -478,14 +478,29 @@ nav button:not(.active):hover,
   background: #a2d5f0;
 }
 #canvas,
+.apple-map,
 .geo,
 .wire {
   position: absolute;
   inset: 0;
 }
+.apple-map {
+  isolation: isolate;
+}
+#map:not(.with-apple) .apple-map {
+  visibility: hidden;
+}
+/* Keep the SDK's wordmark and legal links visible and clickable below the dock. */
+#map.with-apple .strip {
+  bottom: 52px;
+}
 #canvas {
   cursor: grab;
   touch-action: none;
+}
+#canvas:focus-visible {
+  outline: 3px solid #eb8224;
+  outline-offset: -3px;
 }
 #canvas:active {
   cursor: grabbing;
@@ -525,6 +540,7 @@ nav button:not(.active):hover,
   z-index: 4;
 }
 .layers,
+.satellite,
 .zoom,
 .pin,
 .under button,
@@ -551,6 +567,23 @@ nav button:not(.active):hover,
 .layers button.active {
   background: #e4ecff;
   color: #174be0;
+}
+.layers .satellite {
+  position: absolute;
+  left: calc(100% + 8px);
+  top: 0;
+  height: 100%;
+  border-radius: inherit;
+}
+.satellite[aria-pressed="true"] {
+  background: var(--blue);
+  color: white;
+}
+#map[data-satellite="true"] .wire path,
+#map[data-satellite="true"] .compass {
+  color: white;
+  stroke: white;
+  filter: drop-shadow(0 1px 1px #10233b);
 }
 .zoom {
   right: 24px;
@@ -1755,6 +1788,11 @@ tr.on td {
     padding-top: 15px;
   }
 }
+@media (max-width: 389px) {
+  .with-apple .layers button:not(.satellite) svg {
+    display: none;
+  }
+}
 
 .atlas .heroFacts > span:last-child {
   color: #f6f9ff;
@@ -2143,6 +2181,9 @@ body[data-page="charts"] nav button:not(.active):hover {
   }
 }
 @media (max-width: 359px) {
+  .satellite svg {
+    display: none;
+  }
   .pin {
     max-width: 133px;
   }
