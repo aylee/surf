@@ -186,6 +186,23 @@ def test_normalized_json_aliases_are_supported() -> None:
         )
 
 
+@pytest.mark.parametrize("source", ["cdip:mop-forecast", "cdip-mop:SF043"])
+@pytest.mark.parametrize("alias", ["model_cycle_at", "cycle"])
+def test_rolling_cdip_series_start_cannot_establish_forecast_lead(source: str, alias: str) -> None:
+    row = {
+        "source_id": source,
+        alias: "2024-12-29T00:00:00Z",
+        "forecast_at": "2025-01-01T00:00:00Z",
+        "nearshore_height_m": 1.5,
+    }
+    with pytest.raises(ValidationError, match="explicit issued_at"):
+        WaveForecast.model_validate(row)
+    with pytest.raises(ValidationError, match="retrospective"):
+        WaveForecast.model_validate({**row, "issued_at": "2025-01-01T02:00:00Z"})
+    issued = WaveForecast.model_validate({**row, "issued_at": "2024-12-31T18:00:00Z"})
+    assert issued.lead_hours == 6
+
+
 def test_forecast_rejects_known_availability_after_replay_issue() -> None:
     payload = {
         "source_id": "model",

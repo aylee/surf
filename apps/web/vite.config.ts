@@ -3,6 +3,7 @@ import tailwindcss from "@tailwindcss/vite";
 import { defineConfig } from "vite";
 import { readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { atlasHeaders } from "./src/coast/apple-headers.ts";
 import maps from "./src/coast/mapkit-config.json" with { type: "json" };
 import { resolveWebBuildIdentity } from "../../scripts/lib/build-identity.mjs";
 import { extractCssReferencePaths } from "../../scripts/lib/static-assets-smoke.mjs";
@@ -20,15 +21,26 @@ export default defineConfig({
     {
       name: "surf-mapkit-headers",
       writeBundle({ dir }) {
-        if (!dir || !maps.token.trim() || !maps.domain.trim()) return;
-        // Only opt-in builds need Apple resources and WebAssembly. Leave public/ untouched.
+        if (!dir) return;
         const path = resolve(dir, "_headers");
-        const cdn = "https://*.apple-mapkit.com";
-        const headers = readFileSync(path, "utf8")
-          .replace("script-src 'self'", "script-src 'self' https://cdn.apple-mapkit.com 'wasm-unsafe-eval'")
-          .replace("img-src 'self' data:", `img-src 'self' data: blob: ${cdn}`)
-          .replace("connect-src 'self'", `connect-src 'self' blob: ${cdn}; worker-src blob: ${cdn}; frame-src ${cdn}`);
-        writeFileSync(path, headers);
+        const source = readFileSync(path, "utf8");
+        const headers = atlasHeaders(source, maps);
+        if (headers !== source) writeFileSync(path, headers);
+      }
+    },
+    {
+      name: "surf-verify-public-bundle",
+      apply: "build",
+      generateBundle(_, bundle) {
+        for (const file of Object.values(bundle)) {
+          if (file.type !== "chunk") continue;
+          if (
+            file.moduleIds.some((id) => /\/coast\/(?:Photos\.tsx|cowells-photos\.json)$/.test(id)) ||
+            /\/api\/preview-|X-Surf-Photo|Past photos/.test(file.code)
+          ) {
+            this.error("Local preview code cannot be published");
+          }
+        }
       }
     },
     {

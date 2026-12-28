@@ -8,10 +8,26 @@ Coastal polygons adapted from the California Department of Technology / NOAA CUS
 https://services3.arcgis.com/uknczv4rpevve42E/ArcGIS/rest/services/California_Cartographic_Coastal_Polygons/FeatureServer
 Roads, parks and labels are illustrative. This map is unsuitable for navigation.
 
-Coast photography on Unsplash
+The fourteen break illustrations were made for Surf with OpenAI ImageGen.
+They interpret local landscapes.
+
+Camera photographs at Cowell's Beach come from USGS CoastCam, public domain.
+https://www.usgs.gov/media/webcams/santa-cruz-cowells-beach
+https://www.usgs.gov/media/webcams/santa-cruz-cowells-beach-time-averaged
+
+Terrain data from NOAA NCEI Coastal Relief / CUDEM
+https://doi.org/10.25921/ds9v-ky35
+Relief is exaggerated. Moving wave crests illustrate direction and spacing.
+Wave history at model points uses CDIP MOP hindcasts for 2000–2024.
+https://cdip.ucsd.edu/documents/index/product_docs/mops/mop_intro.html
+
+Legacy coast photography on Unsplash
 Akshay Nanavati https://unsplash.com/photos/00BRRTlJKkE
 Ashley Joseph https://unsplash.com/photos/QeCxzz6xuCI
 Max Mustermann https://unsplash.com/photos/BsixosyAIc0
 
 DM Sans and Barlow Condensed use the SIL Open Font License.
 See sans.txt and barlow.txt in this directory.
+
+Inter and Newsreader use the SIL Open Font License.
+See forecast-fonts.txt in this directory.

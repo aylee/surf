@@ -259,6 +259,15 @@ export function normalizeIngestMessage(value: unknown, fallbackRegion: string): 
   };
 }
 
+// A cold local preview has no earlier publications to fill today's chart.
+// Keep the real fetch time for freshness, generation identity and the end date.
+export function providerWindowStart(
+  now: Date, timezone: string, environment: string, kind: IngestKind
+): Date {
+  if (environment !== "local" || kind !== "manual-ingest") return now;
+  return new Date(stableHourlyForecastTimes(now, 24, timezone)[0]!);
+}
+
 export async function runNorcalIngest(
   env: Env,
   options: {
@@ -296,6 +305,7 @@ export async function runNorcalIngest(
   });
   const allowedSpotIds = new Set(spots.map(({ id }) => id));
   const providerHorizon = sourceProviderHorizon(now, spots);
+  const windowStart = providerWindowStart(now, spots[0]!.timezone, env.ENVIRONMENT, options.kind);
   const ndbcRealtimeStations = [
     ...new Set(
       spots.flatMap((spot) =>
@@ -332,7 +342,7 @@ export async function runNorcalIngest(
   const [coops, nws, nwsWave, cdipMop, ndbc] = await Promise.all([
     fetchCoopsTidePredictionsForSpots(spots, {
       fetcher: sourceFetcher(0),
-      now,
+      now: windowStart,
       horizonHours: providerHorizon.hours,
       horizonEndAt: providerHorizon.endAt
     }),
@@ -348,6 +358,7 @@ export async function runNorcalIngest(
     fetchCdipMopForecastsForSpots(spots, {
       fetcher: sourceFetcher(3, CDIP_RAW_CAPTURE_LIMIT_BYTES),
       now,
+      windowStart,
       horizonHours: providerHorizon.hours,
       horizonEndAt: providerHorizon.endAt
     }),

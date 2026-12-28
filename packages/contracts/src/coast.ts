@@ -15,6 +15,13 @@ export const CoastDateSchema = z.iso.date().refine(
   "Date must be a Pacific calendar date between 2000 and 2099"
 );
 const instant = z.iso.datetime({ offset: true });
+// The public day projection carries only the clocks used to age cached inputs.
+// Older pages lack these fields and retain their shipped status.
+const clock = z.object({
+  updatedAt: instant,
+  expectedCadenceMinutes: z.number().positive(),
+  graceMinutes: z.number().nonnegative().optional()
+});
 const sourceStatus = z.enum(["fresh", "stale", "missing", "unknown"]);
 
 export const CoastWindowSchema = z.lazy(() =>
@@ -35,6 +42,11 @@ export const CoastWindowSchema = z.lazy(() =>
     weatherSummary: z.string().nullable(),
     waveState: ScoredForecastWindowSchema.shape.waveState.unwrap(),
     regionalSwell: RegionalSwellSchema.nullable(),
+    sourceClocks: z.object({
+      wave: clock.optional(),
+      wind: clock.optional(),
+      tide: clock.optional()
+    }).optional(),
     sourceStatus: z.object({ wave: sourceStatus, wind: sourceStatus, tide: sourceStatus })
   })
 );
@@ -49,8 +61,12 @@ export const CoastSpotSchema = z.object({
   hazards: z.array(z.lazy(() => ForecastHazardSchema)).max(50),
   alertCheck: z.lazy(() => AlertCheckSchema).nullable(),
   sunPhases: z.lazy(() => SunPhasesSchema).nullable(),
-  tideEvents: z.array(z.lazy(() => TideEventSchema))
-});
+  tideEvents: z.array(z.lazy(() => TideEventSchema)),
+  localTideEvents: z.array(z.lazy(() => TideEventSchema)).max(8).optional()
+}).refine((day) => {
+  const hours = [...day.windows.map((w) => w.forecastAt), ...day.missingForecastAts];
+  return new Set(hours.map((at) => Date.parse(at))).size === hours.length;
+}, "Each hour must have one reading or one gap");
 
 export const CoastResponseSchema = z.object({
   date: CoastDateSchema,
@@ -58,7 +74,8 @@ export const CoastResponseSchema = z.object({
   interval: z.literal("1h"),
   startAt: instant,
   endAt: instant,
-  spots: z.array(CoastSpotSchema)
+  spots: z.array(CoastSpotSchema).refine((spots) =>
+    new Set(spots.map((spot) => spot.spotId)).size === spots.length, "Duplicate coast spot")
 });
 
 export type CoastWindow = z.infer<typeof CoastWindowSchema>;

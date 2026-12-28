@@ -61,7 +61,7 @@ version = initialized.result.protocolVersion;
 assert.equal((await post({ method: "notifications/initialized" })).status, 202);
 const discovery = await rpc("tools/list");
 assert.deepEqual(discovery.result.tools.map(({ name }) => name).sort(), [
-  "compare_spots", "get_spot_forecast", "list_spots"
+  "compare_spots", "find_windows", "get_spot_forecast", "list_spots", "similar_mornings"
 ]);
 assert.ok((await tool("list_spots", {})).spots.length > 1);
 const catalog = await fetch(new URL("/api/spots", baseUrl), { signal: AbortSignal.timeout(15_000) });
@@ -87,18 +87,82 @@ for (let attempt = 0; attempt < 3; attempt++) {
   assert.equal(plan.length, 2, "Seed or ingest at least two spots before running this smoke test");
   const [first, second] = plan;
   const secondHours = new Set(second.windows.map(({ forecastAt }) => forecastAt));
-  const selected = first.windows.find(({ forecastAt }) =>
+  const common = first.windows.filter(({ forecastAt }) =>
     secondHours.has(forecastAt) && Date.parse(forecastAt) + 3 * 60 * 60 * 1000 <= Date.parse(coast.endAt)
   );
+  // Prefer an actual nearshore reading over a missing midnight sample.
+  const fresh = common.filter(w => w.sourceStatus.wave === "fresh" &&
+    ["direct_nearshore", "cove_proxy"].includes(w.waveState?.semantics));
+  const selected = fresh.find(w => Date.parse(w.forecastAt) >= Date.now()) ?? fresh.at(-1) ?? common[0];
   assert.ok(selected, "The two spots need a common hour followed by two more hours on the same Pacific day");
   const at = selected.forecastAt;
+  const hour = 3600000;
+  const earliest = Math.floor(Date.now() / hour) * hour;
   const compared = await tool("compare_spots", { spotIds: plan.map(({ spotId }) => spotId), at, hours: 3 });
   const inspected = await tool("get_spot_forecast", { spotId: first.spotId, at, hours: 3 });
-  if (plan.some(({ generationId }, index) => generationId !== compared.spots[index].generationId) ||
-      first.generationId !== inspected.spots[0].generationId) {
+  const brief = await tool("get_spot_forecast", { spotId: first.spotId, at, hours: 3, format: "brief" });
+  const matches = await tool("find_windows", { date: coast.date, spotIds: plan.map(({ spotId }) => spotId) });
+  const history = (await rpc("tools/call", {
+    name: "similar_mornings", arguments: { spotId: first.spotId, at }
+  })).result;
+  const pairing = history.structuredContent;
+  for (const reply of [compared, inspected, brief, ...(history.isError ? [] : [pairing])]) {
+    const boundary = Date.parse(reply.replayBefore);
+    assert.ok(boundary >= earliest && boundary <= Date.now() && boundary % hour === 0, "Missing or incorrect replay boundary");
+  }
+  if (history.isError) {
+    // A fallback sea or a stale/unidentified point has no defensible pairing.
+    assert.equal(pairing.code, "no_point_match");
+  } else {
+    if (pairing.generatedAt !== first.generatedAt) continue;
+    assert.equal(pairing.at, at);
+    assert.equal(pairing.spotId, first.spotId);
+    const point = NORCAL_SPOTS.find((s) => s.id === first.spotId).sourceMap.cdipMop.modelPoint;
+    assert.equal(pairing.point.id, point.id);
+    assert.equal(pairing.point.depthM, point.waterDepthM);
+    const own = pairing.points.find((item) => item.id === point.id);
+    assert.equal(own.count, pairing.archive.matchingDates);
+    for (const item of pairing.points) {
+      assert.ok(item.count <= own.count);
+      assert.equal(item.stats != null, item.count >= pairing.archive.tolerances.minimumDates);
+    }
+  }
+  if (plan.some(({ generationId }, index) =>
+      generationId !== compared.spots[index].generationId || generationId !== matches.spots[index].generationId) ||
+      first.generationId !== inspected.spots[0].generationId || first.generationId !== brief.spots[0].generationId) {
     continue; // Retry when ingest publishes between the browser and tool reads.
   }
+  const state = selected.waveState;
+  if (history.isError && selected.sourceStatus.wave === "fresh" &&
+      (state?.semantics === "direct_nearshore" || state?.semantics === "cove_proxy") &&
+      state.modeledNearshoreHeightFt > 0 && state.periodSec > 0 && state.periodSec <= 40 &&
+      Number.isFinite(state.directionDeg)) {
+    // A publication can change between requests. A fresh, complete CDIP
+    // point must never repeatedly return the fallback refusal.
+    if (attempt < 2) continue;
+    assert.fail("similar_mornings refused a fresh, identified CDIP forecast");
+  }
   assert.equal(compared.units.windSpeed, "kt");
+  assert.equal(brief.spots[0].samples.length, 3);
+  assert.equal(brief.spots[0].observations, undefined);
+  for (const [i, { forecastAt, sample }] of brief.spots[0].samples.entries()) {
+    const full = inspected.spots[0].samples[i];
+    assert.equal(forecastAt, full.forecastAt);
+    assert.equal(sample?.waveHeightFt, full.sample?.waveHeightFt);
+    assert.equal(sample?.relativeWind, full.sample?.relativeWind);
+    assert.equal(sample?.sourceFreshness, undefined);
+  }
+  assert.equal(matches.date, coast.date);
+  assert.equal(matches.spots.length, plan.length);
+  for (const [i, spot] of matches.spots.entries()) {
+    assert.equal(spot.spotId, plan[i].spotId);
+    for (const match of spot.windows) {
+      assert.ok(match.startAt >= coast.startAt && match.endAt <= coast.endAt);
+      assert.ok(Date.parse(match.startAt) >= Date.parse(matches.asOf));
+      assert.ok(match.hours >= matches.criteria.minimumHours);
+      assert.ok(match.windSpeedKt.max < matches.criteria.windBelowKt);
+    }
+  }
   // Separate reads may cross a minute or freshness boundary. Compare fixed
   // measurements and issue identity, independently of those advancing clocks.
   const stableSamples = (spot) => spot.samples.map(({ forecastAt, sample }) => ({
@@ -124,7 +188,21 @@ for (let attempt = 0; attempt < 3; attempt++) {
       }
     }
   }
-  confirmed = { date: coast.date, at, spots: plan.map(({ spotId }) => spotId) };
+  confirmed = {
+    date: coast.date, at, spots: plan.map(({ spotId }) => spotId),
+    published: plan.map((spot) => {
+      const reading = spot.windows.find((w) => w.forecastAt === at);
+      return {
+        spotId: spot.spotId, generatedAt: spot.generatedAt,
+        waveBasis: reading.waveState?.semantics ?? null,
+        waveUpdatedAt: reading.sourceClocks?.wave?.updatedAt ?? null,
+        sourceStatus: reading.sourceStatus
+      };
+    }),
+    freshCdipSpots: coast.spots.filter(s => s.windows.some(w => w.sourceStatus.wave === "fresh" &&
+      ["direct_nearshore", "cove_proxy"].includes(w.waveState?.semantics))).length,
+    history: history.isError ? pairing.code : { point: pairing.point.id, matches: pairing.archive.matchingDates }
+  };
   break;
 }
 assert.ok(confirmed, "Forecast generation changed during all three attempts");
@@ -137,4 +215,4 @@ assert.ok(refusal.error || refusal.result?.isError);
 const denied = await post({ id: ++nextId, method: "tools/list" }, "https://unexpected.example");
 assert.equal(denied.status, 403);
 assert.equal(denied.headers.get("Access-Control-Allow-Origin"), null);
-console.log(JSON.stringify({ status: "passed", origin: baseUrl.origin, protocolVersion: version, ...confirmed }));
+console.log(JSON.stringify({ status: "passed", scope: "api_mcp_parity", origin: baseUrl.origin, protocolVersion: version, ...confirmed }));

@@ -1,0 +1,1570 @@
+.forecastlayout {
+  --side: clamp(348px, 32vw, 440px);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) var(--side);
+  grid-template-rows: auto 1fr;
+  margin-top: 16px;
+  column-gap: clamp(30px, 4.3vw, 76px);
+}
+.overview,
+.signals,
+.context {
+  min-width: 0;
+}
+.context {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+}
+.outlook {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  position: relative;
+}
+.outlook button {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: 0;
+  align-items: stretch;
+  text-align: left;
+  gap: 2px;
+  padding: 10px 0 0;
+  color: var(--muted);
+  font-size: 0.86rem;
+  border-top: 2px solid transparent;
+}
+.outlook button span {
+  font-weight: 510;
+}
+.outlook button b {
+  line-height: 1.16;
+  color: var(--ink);
+  font-weight: 570;
+  letter-spacing: -0.016em;
+  font-size: 1.3rem;
+}
+.outlook button small {
+  font-size: 0.7em;
+  font-weight: 460;
+}
+.outlook svg {
+  width: 100%;
+  height: 32px;
+  margin-top: 5px;
+  fill: #c0d4cf;
+}
+.outlook .tick {
+  fill: #83aba6;
+}
+.outlook button[aria-pressed="true"] {
+  background: var(--selection);
+  color: var(--blue);
+  border-color: var(--blue);
+}
+.outlook button[aria-pressed="true"] b {
+  color: inherit;
+}
+.outlook button[aria-pressed="true"] svg {
+  fill: #51948f;
+}
+.outlook button[aria-pressed="true"] .tick {
+  fill: #074445;
+}
+.outlook-label {
+  font-weight: 520;
+  font-size: 1.04rem;
+  letter-spacing: -0.026em;
+  margin-right: -6px;
+}
+.overview .when {
+  min-height: 48px;
+  margin-bottom: 5px;
+}
+.advisory {
+  display: flex;
+  height: 44px;
+  align-items: center;
+  margin: 14px 0 16px;
+}
+.day-load {
+  font-size: 0.9rem;
+  color: var(--muted);
+  text-align: center;
+}
+.advisory button {
+  font-size: 0.87rem;
+  color: var(--muted);
+  min-height: 44px;
+}
+.advisory .warn,
+.timecontrols .warn {
+  padding: 0 14px;
+  justify-content: start;
+  border: 0;
+  border-left: 2px solid #b37724;
+  border-radius: 0;
+  background: #f9f1df;
+  color: #714311;
+  font-size: 0.84rem;
+  font-weight: 540;
+  padding-inline: 14px;
+  gap: 9px;
+  min-height: 44px;
+}
+.advisory .warn {
+  width: 100%;
+}
+.advisory .warn:after {
+  content: "›";
+  margin-left: auto;
+  font-size: 1rem;
+}
+.traces {
+  position: relative;
+  --read: 134px;
+  --axis: 26px;
+  --pad: 12px;
+  padding-right: var(--pad);
+  font-variant-numeric: tabular-nums;
+}
+.trace {
+  display: grid;
+  grid-template-columns: var(--read) 1fr;
+  height: 106px;
+}
+.trace:nth-child(n + 4) {
+  height: 90px;
+}
+.trackReading {
+  display: flex;
+  flex-direction: column;
+  align-items: start;
+  justify-content: center;
+  padding-block: 4px;
+  gap: 2px;
+}
+.trackReading > span:first-child,
+.trackReading > small {
+  font-size: 0.93rem;
+  color: var(--muted);
+  font-weight: 620;
+  letter-spacing: -0.02em;
+}
+.trackReading b {
+  line-height: 1.18;
+  font-size: 2.1rem;
+  font-weight: 565;
+  letter-spacing: -0.032em;
+}
+.trackReading b small {
+  font-size: 0.55em;
+  letter-spacing: -0.025em;
+  font-weight: 460;
+}
+.trackReading small:last-child {
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+  text-transform: capitalize;
+}
+.trackReading b small:last-child {
+  display: inline;
+  text-transform: none;
+}
+.trackReading .dir {
+  width: 15px;
+  height: 15px;
+}
+.windfrom {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 5px;
+  vertical-align: bottom;
+  gap: 1px;
+}
+.gustlabel {
+  text-transform: none;
+}
+.gustlabel:before {
+  content: "";
+  display: inline-block;
+  width: 9px;
+  height: 6px;
+  border-top: 2px solid var(--color);
+  background: #008b8922;
+  margin-right: 4px;
+}
+.trackReading .condition {
+  font-size: 0.85rem;
+  padding: 0;
+  background: none;
+  color: var(--ink);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 640;
+}
+.trackReading .condition:before,
+.legendrow i {
+  content: "";
+  display: inline-block;
+  border-radius: 50%;
+  background: var(--c);
+  width: 7px;
+  height: 7px;
+}
+.plot {
+  position: relative;
+  min-width: 0;
+}
+.plot > svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.surfacebar {
+  display: flex;
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  gap: 1px;
+  z-index: 1;
+  pointer-events: none;
+}
+.surfacebar i {
+  display: block;
+  flex: 1;
+  background: var(--c);
+  height: 4px;
+}
+.winddir {
+  position: absolute;
+  transform: translateX(-50%);
+  top: 9%;
+  color: #294e53;
+  z-index: 1;
+  pointer-events: none;
+  line-height: 0;
+}
+.winddir svg {
+  width: 16px;
+  height: 16px;
+  background: var(--paper);
+  border-radius: 50%;
+}
+.timeaxis {
+  position: relative;
+  margin-left: var(--read);
+  height: var(--axis);
+  font-size: 0.82rem;
+  color: var(--muted);
+  font-weight: 550;
+}
+.timeaxis span {
+  position: absolute;
+  top: 5px;
+  transform: translateX(-50%);
+}
+.timeaxis .last {
+  right: 2%;
+  transform: translateX(50%);
+}
+.scrubber {
+  position: absolute;
+  left: var(--read);
+  right: var(--pad);
+  top: 0;
+  bottom: var(--axis);
+  cursor: ew-resize;
+  touch-action: pan-y;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.scrubber span {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: var(--cursor);
+  transform: translateX(-50%);
+  background: var(--ink);
+  width: 1.5px;
+  box-shadow: none;
+}
+.scrubber span:before {
+  content: "";
+  position: absolute;
+  top: -1px;
+  border-inline: 6px solid transparent;
+  border-top: 8px solid var(--ink);
+  left: -4px;
+  border-inline-width: 5px;
+  border-top-width: 6px;
+}
+.dot {
+  position: absolute;
+  left: var(--cursor);
+  transform: translate(-50%, -50%);
+  border: 3px solid #fff;
+  border-radius: 50%;
+  background: var(--ink);
+  pointer-events: none;
+  z-index: 2;
+  width: 11px;
+  height: 11px;
+  border-width: 2px;
+  box-shadow: 0 0 0 1px #23393835;
+}
+.legendrow,
+.legendrow span,
+.heading,
+.bearings,
+.mapcredit {
+  display: flex;
+  align-items: center;
+}
+.legendrow {
+  font-size: 0.84rem;
+  color: var(--muted);
+  gap: 18px;
+  margin: 2px 0 0;
+}
+.legendrow span {
+  gap: 5px;
+}
+.legendrow button {
+  color: var(--blue);
+  min-height: 44px;
+  margin-left: auto;
+  gap: 3px;
+}
+.legendrow button[aria-expanded="true"] svg {
+  transform: rotate(180deg);
+}
+.provenance {
+  justify-content: start;
+  color: var(--muted);
+  min-height: 46px;
+  font-size: 0.88rem;
+  font-weight: 550;
+  width: 100%;
+  border-block: 1px solid var(--edge);
+  text-align: left;
+}
+.provenance svg:last-child {
+  margin-left: auto;
+}
+.signals h2,
+.context h2 {
+  letter-spacing: -0.035em;
+  font-size: 1.15rem;
+  font-weight: 600;
+}
+.heading {
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 48px;
+  margin-top: 14px;
+}
+.heading > span,
+.events span,
+.sunrow span,
+.components span,
+.buoys span,
+.fact span,
+.mapcredit {
+  display: block;
+  font-size: 0.88rem;
+  font-weight: 540;
+  color: var(--muted);
+}
+.splitfacts,
+.components,
+.sunrow {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  align-items: center;
+  padding: 12px 0 20px;
+  border-bottom: 1px solid var(--edge);
+}
+.splitfacts,
+.sunrow {
+  padding-top: 22px;
+}
+.splitfacts h2 {
+  font-weight: 600;
+  font-size: 0.93rem;
+  color: var(--muted);
+  letter-spacing: 0;
+  margin-bottom: 4px;
+}
+.fact,
+.sunrow > div,
+.components > div {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  letter-spacing: -0.025em;
+}
+.fact {
+  font-weight: 720;
+  font-size: 1.2rem;
+}
+.components b,
+.events b,
+.sunrow b {
+  font-size: 1.075rem;
+  letter-spacing: -0.03em;
+}
+.components .direction {
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: #e3f0ed;
+  color: var(--blue);
+  width: 42px;
+  height: 42px;
+}
+.components > div + div .direction {
+  background: #ffeeee;
+  color: #994878;
+}
+.turnhead {
+  display: flex;
+  gap: 2px 10px;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  padding-top: 15px;
+}
+.turnhead h2 {
+  font-size: 1rem;
+  letter-spacing: -0.026em;
+}
+.turnhead span {
+  font-size: 0.79rem;
+  font-weight: 580;
+  color: var(--muted);
+}
+.events button[data-next="true"] b {
+  color: var(--blue);
+}
+.events {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 0 12px;
+}
+.events button {
+  flex-direction: column;
+  align-items: start;
+  min-height: 44px;
+  gap: 3px;
+}
+.sunrow {
+  border-top: 1px solid var(--edge);
+  margin-bottom: 16px;
+}
+.sunrow svg {
+  color: #b36800;
+}
+.textlink,
+.heading button,
+.mapactions a,
+.guide a {
+  display: inline-flex;
+  gap: 5px;
+  align-items: center;
+  min-height: 44px;
+  color: var(--blue);
+  font-size: 0.94rem;
+  letter-spacing: -0.02em;
+  font-weight: 560;
+}
+.coastview .heading {
+  margin: 0 0 7px;
+}
+.coast-picture {
+  position: relative;
+  background: var(--ink);
+  isolation: isolate;
+  aspect-ratio: 1.36;
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+  border-radius: 5px;
+}
+.coast-picture canvas,
+.coast-picture .sat {
+  position: absolute;
+  width: 100%;
+  height: 100%;
+  inset: 0;
+  object-fit: cover;
+}
+.coast-picture .sat {
+  visibility: hidden;
+}
+.coast-picture[data-apple="true"] .sat {
+  visibility: visible;
+}
+.compass-rose {
+  position: absolute;
+  height: 83%;
+  top: 8.5%;
+  pointer-events: none;
+}
+.compass-rose text {
+  fill: white;
+  paint-order: stroke;
+  stroke: #0c272ab5;
+  stroke-width: 2;
+  font-family: Inter, sans-serif;
+  font-size: 12px;
+  font-weight: 540;
+}
+.bearings {
+  padding: 12px 0 6px;
+  gap: 16px;
+  font-size: 0.88rem;
+  font-weight: 490;
+}
+.bearings > span:before {
+  content: "";
+  display: inline-block;
+  vertical-align: middle;
+  border-radius: 50%;
+  margin-right: 6px;
+  height: 7px;
+  width: 7px;
+  background: #299891;
+}
+.bearings > span + span:before {
+  background: #da9031;
+}
+.bearings small,
+.mapcredit button {
+  margin-left: auto;
+}
+.mapcredit {
+  display: flex;
+  justify-content: space-between;
+  min-height: 30px;
+  font-size: 0.79rem;
+}
+.mapcredit button {
+  color: var(--blue);
+  min-height: 44px;
+}
+.localnote,
+.modelnote,
+.buoys {
+  border-top: 1px solid var(--edge);
+  padding: 0 0 20px;
+}
+.localnote {
+  margin-top: 12px;
+}
+.context p {
+  line-height: 1.55;
+  color: var(--muted);
+  font-size: 0.94rem;
+}
+.context .datum:last-child {
+  border: 0;
+}
+.context .datum span {
+  font-size: 0.87rem;
+}
+.mapactions {
+  gap: 22px;
+}
+.field-story > img {
+  width: 100%;
+  border-radius: 5px;
+  display: block;
+  margin: 0 0 18px;
+}
+.guide a {
+  display: flex;
+}
+.sharepanel > img {
+  width: min(100%, 41dvh);
+  display: block;
+  margin: 0 auto 18px;
+  border-radius: 5px;
+  background: var(--ink);
+  aspect-ratio: 4/5;
+}
+.sharepanel .copy {
+  margin: 10px 0;
+}
+.sharepanel .copy:first-of-type,
+.sharepanel .exports + .copy {
+  text-align: center;
+}
+.sharepanel .exports {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+}
+.sharepanel .exports > * {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 0 14px;
+  background: var(--blue);
+  color: white;
+  border-radius: 5px;
+  min-height: 46px;
+  font-size: 0.94rem;
+  font-weight: 690;
+}
+.sharepanel .exports button + a {
+  color: var(--blue);
+  background: var(--selection);
+}
+.sharepanel summary {
+  color: var(--blue);
+  font-weight: 565;
+  padding: 12px 0;
+}
+@media (max-width: 370px) {
+  .sharepanel .exports > * {
+    padding: 0 8px;
+    font-size: 0.87rem;
+  }
+}
+.sharepanel .copy button {
+  color: var(--blue);
+  min-height: 44px;
+  text-decoration: none;
+}
+.copy [role="status"] {
+  padding-left: 12px;
+  font-size: 0.9rem;
+}
+.sharepanel code {
+  display: block;
+  padding: 12px 16px;
+  border-radius: 8px;
+  user-select: all;
+}
+@media (max-width: 1080px) {
+  .forecastlayout {
+    --side: 33%;
+  }
+  .traces {
+    --read: 112px;
+  }
+  .trace {
+    height: 96px;
+  }
+  .context .heading {
+    flex-wrap: wrap;
+    gap: 2px;
+  }
+}
+@media (max-width: 900px) {
+  .forecastlayout {
+    display: block;
+  }
+  .context {
+    margin-top: 16px;
+    border-top: 1px solid var(--edge);
+    padding-top: 8px;
+  }
+  .coast-picture {
+    aspect-ratio: 2.1;
+  }
+}
+@media (max-width: 699px) {
+  .outlook button {
+    font-size: 0.755rem;
+    padding: 5px 0 0;
+    align-items: stretch;
+    text-align: center;
+    gap: 1px;
+  }
+  .outlook button b {
+    font-size: 1rem;
+  }
+  .outlook svg {
+    height: 22px;
+    margin-top: 3px;
+  }
+  .advisory .warn,
+  .timecontrols .warn {
+    font-size: 0.78rem;
+    padding: 0 10px;
+  }
+  .traces {
+    --read: 96px;
+    --pad: 10px;
+  }
+  .trace {
+    height: 82px;
+  }
+  .trace:nth-child(n + 4) {
+    height: 76px;
+  }
+  .trackReading b {
+    font-size: 1.62rem;
+  }
+  .trackReading > span:first-child,
+  .trackReading > small,
+  .trackReading .condition {
+    font-size: 0.775rem;
+  }
+  .timeaxis {
+    font-size: 0.75rem;
+  }
+  .timeaxis .minor {
+    display: none;
+  }
+  .winddir svg {
+    width: 14px;
+    height: 14px;
+  }
+  .legendrow {
+    font-size: 0.785rem;
+    gap: 10px;
+  }
+  .legendrow span {
+    gap: 4px;
+  }
+  .legendrow i {
+    height: 8px;
+    width: 8px;
+  }
+  .provenance {
+    font-size: 0.8rem;
+    letter-spacing: -0.02em;
+  }
+  .splitfacts h2 {
+    font-size: 0.85rem;
+  }
+  .fact,
+  .components b,
+  .events b,
+  .sunrow b {
+    font-size: 0.99rem;
+  }
+  .heading > span,
+  .sunrow span,
+  .components span,
+  .fact span {
+    font-size: 0.8rem;
+  }
+  .events span {
+    font-size: 0.72rem;
+  }
+  .fact,
+  .sunrow > div,
+  .components > div {
+    gap: 7px;
+  }
+  .components .direction {
+    width: 32px;
+    height: 32px;
+  }
+  .coast-picture {
+    aspect-ratio: 1.27;
+  }
+}
+@media (max-width: 370px) {
+  .traces {
+    --read: 87px;
+  }
+  .trackReading > span:first-child {
+    font-size: 0.76rem;
+  }
+  .trace {
+    height: 78px;
+  }
+  .trackReading b {
+    font-size: 1.35rem;
+  }
+  .legendrow {
+    gap: 6px;
+    font-size: 0.7rem;
+  }
+  .provenance {
+    font-size: 0.72rem;
+  }
+  .components > div {
+    gap: 4px;
+  }
+  .components .direction {
+    width: 26px;
+    height: 26px;
+  }
+  .fact,
+  .components b,
+  .events b,
+  .sunrow b {
+    font-size: 0.87rem;
+  }
+  .events span {
+    font-size: 0.665rem;
+  }
+  .events {
+    gap: 4px;
+  }
+}
+
+.buoys p {
+  font-size: 0.82rem;
+  color: var(--muted);
+}
+.stationhistory {
+  display: grid;
+  grid-template-columns: 1fr minmax(66px, 1fr) minmax(102px, 1fr);
+  gap: 6px;
+  align-items: center;
+  padding-block: 13px;
+  border-bottom: 1px solid var(--edge);
+  font-size: 0.875rem;
+  letter-spacing: -0.02em;
+}
+.stationhistory > svg {
+  width: 100%;
+  color: #176760;
+}
+.stationhistory .dir {
+  width: 14px;
+  height: 14px;
+  margin: 0 2px;
+}
+.stationhistory span {
+  font-size: 0.75rem;
+}
+.stationhistory > div:last-child {
+  text-align: right;
+}
+
+.coast-picture[hidden] {
+  display: none;
+}
+.perspective,
+.seafloor,
+.wavemode,
+.coast-hour {
+  display: flex;
+  gap: 14px;
+  align-items: center;
+}
+.modelscene {
+  position: relative;
+  isolation: isolate;
+  background: linear-gradient(155deg, #f1f5ee, #d8e6e2);
+  overflow: hidden;
+  border-radius: 6px;
+}
+.modelscene:before {
+  content: "";
+  position: absolute;
+  left: 15%;
+  top: 38%;
+  height: 62%;
+  width: 70%;
+  z-index: -1;
+  background: radial-gradient(ellipse at center, #14405644, transparent 69%);
+}
+.modelscene canvas {
+  width: 100%;
+  display: block;
+  cursor: grab;
+  touch-action: none;
+}
+.modelscene canvas:active {
+  cursor: grabbing;
+}
+.modelscene .north,
+.motion,
+.modelzoom {
+  position: absolute;
+  background: #ffffffd4;
+  border-radius: 5px;
+  backdrop-filter: blur(8px);
+  color: var(--ink);
+  box-shadow: 0 2px 6px #1c304012;
+}
+.modelscene .north,
+.modelscene .motion,
+.modelscene .modelzoom button {
+  width: 44px;
+  height: 44px;
+  padding: 0;
+}
+.modelscene .north {
+  top: 10px;
+  left: 10px;
+  flex-direction: column;
+  font-size: 0.7rem;
+  line-height: 0.9;
+  gap: 2px;
+  text-decoration: none;
+}
+.modelzoom {
+  display: flex;
+  right: 10px;
+  top: 10px;
+}
+.motion {
+  left: 10px;
+  bottom: 10px;
+}
+.meshread {
+  position: absolute;
+  right: 16px;
+  bottom: 18px;
+  font-size: 0.77rem;
+  font-weight: 650;
+  color: #2d4747;
+  pointer-events: none;
+}
+.modelscene + .mapcredit {
+  font-size: 0.76rem;
+  margin-bottom: 4px;
+}
+.seafloor {
+  gap: 4px;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--soft);
+}
+.seafloor button {
+  flex: 1;
+  border-radius: 8px;
+  min-height: 42px;
+  text-decoration: none;
+  font-size: 0.92rem;
+}
+.seafloor button[aria-pressed="true"] {
+  background: white;
+  color: var(--blue);
+  box-shadow: 0 1px 3px #112e481c;
+}
+.wavemode,
+.coast-hour {
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.9rem;
+  letter-spacing: -0.01em;
+  min-height: 44px;
+}
+.wavemode {
+  margin-top: 8px;
+}
+.wavemode select {
+  color: var(--blue);
+  border: none;
+  background: var(--soft);
+  padding: 6px;
+  border-radius: 8px;
+  font-weight: 650;
+  max-width: 51%;
+  min-height: 42px;
+}
+.coast-hour {
+  font-weight: 720;
+  white-space: nowrap;
+  gap: 16px;
+}
+.coast-hour input {
+  flex: 1;
+  accent-color: var(--blue);
+  min-width: 0;
+  height: 36px;
+}
+.context .surveynote,
+.guide .surveynote {
+  margin: 8px 0 15px;
+  font-size: 0.81rem;
+  color: var(--muted);
+}
+.guide a {
+  display: flex;
+}
+.guide .surveynote a {
+  display: inline;
+  font-size: inherit;
+}
+.guide .coastview .heading h2 {
+  font:
+    560 1.12rem/1.1 Inter,
+    sans-serif;
+  margin: 0;
+}
+.guide button {
+  text-decoration: none;
+}
+.guide .coastview .heading {
+  gap: 4px;
+  flex-wrap: wrap;
+}
+@media (max-width: 399px) {
+  .wavemode,
+  .coast-hour {
+    font-size: 0.8rem;
+  }
+  .perspective {
+    gap: 7px;
+  }
+  .perspective button {
+    font-size: 0.84rem;
+  }
+  .guide .coastview .heading h2 {
+    font-size: 1rem;
+  }
+}
+
+.landpin {
+  pointer-events: none;
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  transform: translate(-50%, -100%);
+  color: var(--ink);
+  filter: drop-shadow(0 1px 2px #05233266);
+  font-size: 0.733rem;
+  font-weight: 620;
+  line-height: 1;
+  --pin: #00605e;
+}
+.landpin.sample,
+.pinselect button + button {
+  --pin: #a5420b;
+}
+.landpin span {
+  color: #fff;
+  border: 1.5px solid white;
+  background: var(--pin);
+  border-radius: 6px;
+  padding: 4px 6px;
+}
+.landpin:after {
+  content: "";
+  width: 2px;
+  height: 15px;
+  background: white;
+}
+.landpin:before {
+  content: "";
+  position: absolute;
+  bottom: -5px;
+  width: 9px;
+  height: 9px;
+  background: var(--pin);
+  border-radius: 50%;
+  border: 2px solid white;
+}
+.pinselect {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  font-size: 0.82rem;
+  --pin: #00605e;
+}
+.pinselect button {
+  min-height: 44px;
+  color: var(--muted);
+}
+.pinselect button[aria-pressed="true"] {
+  color: var(--ink);
+}
+.pinselect button:before {
+  content: "";
+  width: 12px;
+  height: 12px;
+  border: 2px solid var(--pin);
+  border-radius: 50%;
+}
+.pinselect button[aria-pressed="true"]:before {
+  background: var(--pin);
+}
+.pinselect + .mapcredit {
+  font-size: 0.78rem;
+  min-height: 16px;
+  margin-bottom: 8px;
+}
+.guide .pointinfo,
+.context .pointinfo {
+  font-size: 0.836rem;
+  color: #375351;
+  margin: 0 0 12px;
+  line-height: 1.4;
+}
+
+.outlookRetry {
+  color: var(--blue);
+  min-height: 44px;
+  font-size: 0.86rem;
+}
+
+@media (min-width: 744px) and (max-width: 900px) {
+  .forecastlayout {
+    display: grid;
+    --side: 36%;
+  }
+  .whenDate {
+    font-size: 0.82rem;
+  }
+  .jumps {
+    gap: 4px;
+    font-size: 0.9rem;
+  }
+  .traces {
+    --read: 98px;
+    --pad: 8px;
+  }
+  .context {
+    border: none;
+    margin-top: 0;
+    padding-top: 0;
+  }
+  .context .heading {
+    flex-wrap: wrap;
+    gap: 3px;
+  }
+  .context .heading button {
+    font-size: 0.83rem;
+  }
+  .context .heading svg {
+    width: 15px;
+  }
+  .context .perspective svg:last-child {
+    display: none;
+  }
+  .context .heading .perspective {
+    gap: 8px;
+  }
+  .coast-picture {
+    aspect-ratio: 1;
+  }
+  .context p,
+  .bearings,
+  .fact,
+  .components b,
+  .events b,
+  .sunrow b {
+    font-size: 0.925rem;
+  }
+  .events span,
+  .sunrow span,
+  .heading > span,
+  .mapcredit,
+  .stationhistory,
+  .context .datum,
+  .context .datum span {
+    font-size: 0.75rem;
+  }
+  .stationhistory {
+    grid-template-columns: auto minmax(42px, 1fr) auto;
+  }
+  .bearings {
+    gap: 7px;
+  }
+  .components > div,
+  .sunrow > div,
+  .fact {
+    gap: 7px;
+  }
+  .timeaxis .minor {
+    display: none;
+  }
+  .legendrow {
+    gap: 10px;
+  }
+  .splitfacts h2 {
+    font-size: 0.875rem;
+  }
+  .provenance {
+    font-size: 0.825rem;
+  }
+  .wavemode,
+  .coast-hour {
+    font-size: 0.78rem;
+  }
+  .pinselect {
+    gap: 6px;
+    font-size: 0.72rem;
+  }
+  .wavemode select {
+    max-width: 44%;
+  }
+  .guide .coastview .heading h2 {
+    font-size: 1.15rem;
+  }
+}
+
+.traces {
+  --pad: 40px;
+}
+.timeaxis {
+  margin-bottom: 7px;
+}
+.timeaxis .near {
+  visibility: hidden;
+}
+.hour-tag {
+  position: absolute;
+  top: 2px;
+  padding: 3px 6px;
+  background: var(--ink);
+  color: white;
+  transform: translateX(-50%);
+  border-radius: 3px;
+  font-weight: 560;
+}
+.scale {
+  position: absolute;
+  white-space: nowrap;
+  left: calc(100% + 7px);
+  height: 100%;
+  color: var(--muted);
+  font-size: 0.74rem;
+}
+.scale span:first-child small {
+  font-size: 0.88em;
+  font-weight: 450;
+}
+.scale span {
+  line-height: 1;
+  position: absolute;
+  transform: translateY(-50%);
+}
+@media (max-width: 699px) {
+  .timeaxis {
+    margin-bottom: 2px;
+  }
+  .signals .turnhead {
+    padding-top: 3px;
+  }
+  .signals .turnhead h2 {
+    font-size: clamp(0.875rem, 4.1vw, 1.05rem);
+  }
+  .turnhead span {
+    font-size: 0.75rem;
+  }
+  .traces {
+    --pad: 22px;
+  }
+  .scale {
+    left: calc(100% + 5px);
+    font-size: 0.66rem;
+  }
+  .timeaxis .last {
+    right: 3%;
+  }
+}
+
+.guide-switch {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  border-bottom: 1px solid var(--edge);
+  margin: -12px 0 21px;
+}
+.guide-switch button span {
+  display: none;
+}
+.guide-switch button {
+  color: var(--muted);
+  font-size: clamp(0.79rem, 3.5vw, 0.92rem);
+  min-height: 44px;
+}
+.guide-switch button[aria-pressed="true"] {
+  color: var(--blue);
+  box-shadow: inset 0 -2px var(--blue);
+}
+.field-story .eyebrow {
+  color: var(--blue);
+  margin: 3px 0 6px;
+}
+.field-story h2 {
+  font-size: clamp(2.2rem, 3vw, 3rem);
+  line-height: 1.08;
+}
+.field-story h3,
+.field-notes h3,
+.field-sources h3 {
+  border-top: 1px solid var(--edge);
+  padding-top: 18px;
+  margin-top: 20px;
+}
+.field-story a,
+.field-sources a {
+  font-size: 0.9rem;
+  font-weight: 530;
+}
+.field-story > p:first-of-type {
+  font-size: 1.03rem;
+}
+.field-story > p {
+  margin: 0.45em 0;
+}
+.field-view > p,
+.field-notes p,
+.field-sources p {
+  font-size: 0.9rem;
+}
+.field-book[data-reading="false"] .field-notes,
+.field-book[data-reading="false"] .field-sources {
+  display: none;
+}
+@media (max-width: 939px) {
+  .field-book[data-reading="false"] .field-story {
+    display: none;
+  }
+  .field-view .coastview {
+    margin-top: 14px;
+  }
+}
+@media (min-width: 940px) {
+  dialog:has(.field-book) {
+    width: min(1110px, 95vw);
+    height: min(94dvh, 1000px);
+    margin: auto;
+    border-radius: 9px;
+  }
+  dialog:has(.field-book) .modalhead {
+    padding: 0 3%;
+  }
+  dialog:has(.field-book) article {
+    padding: 22px 3% 34px;
+  }
+  .field-book {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 0 5%;
+    grid-template-rows: auto min-content min-content 1fr;
+    align-items: start;
+  }
+  .field-story {
+    grid-column: 1;
+    grid-row: 1/3;
+  }
+  .field-book .guide-switch {
+    grid-column: 2;
+    grid-row: 1;
+  }
+  .field-view {
+    grid-column: 2;
+    grid-row: 2/5;
+  }
+  .field-book:not(:has(.guide-switch)) .field-view {
+    grid-row: 1/5;
+  }
+  .field-notes {
+    grid-column: 1;
+    grid-row: 3;
+  }
+  .field-sources {
+    grid-column: 1;
+    grid-row: 4;
+  }
+  .field-book .field-story > img {
+    margin-bottom: 24px;
+  }
+  .field-book .field-story > p:first-of-type {
+    font: 460 1.33rem/1.4 var(--display);
+    letter-spacing: -0.01em;
+    color: var(--ink);
+  }
+}
+.localnote > .textlink {
+  margin: 7px 0 -9px;
+}
+
+.outlook button span,
+.outlook button b {
+  padding-left: 16px;
+}
+.outlook button:hover {
+  background: var(--soft);
+}
+.outlook button[aria-pressed="true"]:hover {
+  background: var(--selection);
+}
+.trackReading > span:first-child,
+.trackReading > small,
+.trackReading .condition {
+  font-size: 0.845rem;
+  font-weight: 510;
+}
+.timeaxis,
+.legendrow {
+  font-size: 0.8rem;
+  font-weight: 460;
+}
+.context .heading button,
+.turnhead span,
+.mapcredit,
+.legendrow button,
+.textlink {
+  font-size: 0.84rem;
+  font-weight: 520;
+}
+@media (max-width: 1050px) {
+  .trackReading b {
+    font-size: 1.8rem;
+  }
+  .outlook button span,
+  .outlook button b {
+    padding-left: 10px;
+  }
+}
+@media (max-width: 920px) {
+  .forecastlayout {
+    column-gap: 24px;
+    margin-top: 16px;
+  }
+}
+@media (max-width: 699px) {
+  .outlook button span,
+  .outlook button b {
+    padding-left: 0;
+  }
+  .timeaxis,
+  .legendrow {
+    font-size: 0.74rem;
+  }
+  .legendrow button {
+    font-size: 0.76rem;
+  }
+  .heading .perspective {
+    gap: 12px;
+  }
+}
+@media (max-width: 699px) and (max-height: 740px) {
+  .outlook svg {
+    height: 17px;
+  }
+  .trackReading b {
+    font-size: 1.4rem;
+  }
+}
+@media (max-width: 370px) {
+  .trackReading {
+    gap: 1px;
+  }
+  .trackReading > span:first-child,
+  .trackReading > small,
+  .trackReading .condition {
+    font-size: 0.72rem;
+  }
+  .legendrow button {
+    font-size: 0.7rem;
+  }
+}
+.trace:nth-child(n + 3) .plot {
+  border-top: 1px solid var(--edge);
+}
+.winddir:has(svg) {
+  background: var(--paper);
+  border-radius: 50%;
+  box-shadow: 0 0 0 2px var(--paper);
+}
+.wind-gap {
+  container-type: inline-size;
+  position: absolute;
+  left: 0;
+  top: 55%;
+  transform: translateY(-50%);
+  text-align: center;
+  color: var(--muted);
+  font-size: 0.76rem;
+  font-weight: 480;
+}
+.wind-gap > span {
+  display: inline-block;
+  background: var(--paper);
+  padding: 2px 4px;
+  position: relative;
+  z-index: 1;
+  pointer-events: none;
+}
+@container (max-width:98px) {
+  .wind-gap > span span {
+    display: none;
+  }
+}
+@container (max-width:58px) {
+  .wind-gap > span {
+    visibility: hidden;
+  }
+}
+@media (max-width: 920px) {
+  .scale small {
+    display: none;
+  }
+  .traces {
+    --pad: 22px;
+  }
+  .overview .when {
+    gap: 11px;
+  }
+  .legendrow {
+    gap: clamp(6px, 2.2vw, 11px);
+  }
+}
+@media (max-width: 699px) {
+  .forecastlayout {
+    margin-top: 4px;
+  }
+  .overview .advisory {
+    margin: 12px 0;
+  }
+  .overview .when {
+    gap: 11px;
+    min-height: 44px;
+    margin-bottom: 4px;
+  }
+  .outlook-label {
+    font-size: 0.86rem;
+  }
+  .legendrow span {
+    gap: 4px;
+  }
+  .whenDate {
+    white-space: nowrap;
+  }
+  .wind-gap {
+    font-size: 0.69rem;
+  }
+}
+@media (max-width: 380px) {
+  .overview .when {
+    gap: 8px;
+  }
+  .overview .jumps {
+    gap: 5px;
+  }
+  .overview .whenDate .ptsep,
+  .overview .whenDate .pt {
+    display: none;
+  }
+  .overview .jumps svg {
+    display: none;
+  }
+  .legendrow {
+    gap: 6px;
+  }
+  .legendrow span {
+    gap: 3px;
+  }
+  .legendrow button svg {
+    display: none;
+  }
+}
+@media (max-height: 740px) and (max-width: 699px) {
+  .overview .advisory {
+    margin: 8px 0;
+  }
+}

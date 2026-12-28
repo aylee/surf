@@ -233,6 +233,13 @@ const evidence = {
     checkedAt,
     notes: "San Francisco tide station; public prediction endpoint returned hilo tide predictions."
   },
+  coops9414275: {
+    id: "coops-9414275",
+    label: "CO-OPS 9414275 Ocean Beach, outer coast",
+    url: "https://api.tidesandcurrents.noaa.gov/mdapi/prod/webapi/stations/9414275.json",
+    checkedAt: "2026-12-28",
+    notes: "NOAA lists San Francisco as the reference. Only high and low predictions are available."
+  },
   coops9414131: {
     id: "coops-9414131",
     label: "CO-OPS 9414131 Pillar Point Harbor",
@@ -444,7 +451,7 @@ const coopsTideStations = {
     lon: -122.46589,
     predictionVerified: true,
     evidence: [evidence.coops9414290],
-    notes: "Primary tide-prediction station for Ocean Beach; live hilo predictions verified."
+    notes: "San Francisco reference for the hourly curve and its high and low predictions."
   },
   pillarPoint: {
     capability: "tide",
@@ -484,9 +491,25 @@ const coopsTideStations = {
       notes: "The closer Santa Cruz subordinate station publishes official extrema but not the hourly MLLW series required by the current curve adapter."
     },
     evidence: [evidence.coops9413450, evidence.coops9413745],
-    notes: "Shared Santa Cruz runtime tide reference. Uses official hourly and high/low MLLW predictions from the Monterey reference station; the local subordinate relationship remains explicit."
+    notes: "Monterey supplies the hourly curve. Santa Cruz supplies separate high and low predictions."
   }
 } satisfies Record<string, CoopsTideSourceMapping>;
+
+const oceanBeachTide = {
+  ...coopsTideStations.sanFrancisco,
+  localSubordinateStation: {
+    stationId: "9414275",
+    name: "Ocean Beach, outer coast",
+    lat: 37.775,
+    lon: -122.513,
+    referenceStationId: "9414290",
+    supportedPredictionInterval: "hilo_only",
+    evidence: [evidence.coops9414275],
+    notes: "High and low predictions for the outer coast, without a continuous series."
+  },
+  evidence: [evidence.coops9414290, evidence.coops9414275],
+  notes: "San Francisco supplies the hourly curve. Ocean Beach supplies separate high and low predictions."
+} satisfies CoopsTideSourceMapping;
 
 function nwsWaveGrid(
   input: Omit<
@@ -546,7 +569,7 @@ const norcalSpots: NorcalSpotProfile[] = [
         },
         "SF043 is the verified public 10 m MOP point at Ocean Beach North. Its Hs is modeled nearshore significant wave height, not breaking-wave face height."
       ),
-      coopsTide: coopsTideStations.sanFrancisco,
+      coopsTide: oceanBeachTide,
       nwsWaveGrid: nwsWaveGrid({
         gridX: 81,
         gridY: 106,
@@ -594,7 +617,7 @@ const norcalSpots: NorcalSpotProfile[] = [
         },
         "SF029 is the verified public 10.01 m MOP point at Ocean Beach Central. Its Hs is modeled nearshore significant wave height, not breaking-wave face height."
       ),
-      coopsTide: coopsTideStations.sanFrancisco,
+      coopsTide: oceanBeachTide,
       nwsWaveGrid: nwsWaveGrid({
         gridX: 81,
         gridY: 105,
@@ -642,7 +665,7 @@ const norcalSpots: NorcalSpotProfile[] = [
         },
         "SF015 is the verified public 10.01 m MOP point at Ocean Beach South. Its Hs is modeled nearshore significant wave height, not breaking-wave face height."
       ),
-      coopsTide: coopsTideStations.sanFrancisco,
+      coopsTide: oceanBeachTide,
       nwsWaveGrid: nwsWaveGrid({
         gridX: 80,
         gridY: 104,

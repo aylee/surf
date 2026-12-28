@@ -12,9 +12,12 @@ describe("surfSizeRange", () => {
     [1.96, "1–2 ft"],
     [2, "1–2 ft"],
     [2.1, "2–3 ft"],
+    [5.015945, "5–6 ft"],
+    [5, "4–5 ft"],
+    [5.95, "5–6 ft"],
     [9.9, "9–10 ft"],
     [10, "10 ft+"],
-    [10.6, "11 ft+"]
+    [10.6, "10 ft+"]
   ];
 
   it.each(cases)("maps %s to %s", (value, expected) => {

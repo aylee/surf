@@ -1,6 +1,7 @@
 /// <reference types="@cloudflare/vitest-pool-workers/types" />
 
 import { CoastResponseSchema, type ForecastResponse, type ScoredForecastWindow } from "@surf/contracts";
+import { NORCAL_SPOTS } from "@surf/forecast-core";
 import { buildFixtureForecast } from "@surf/forecast-core/test-support";
 import { env } from "cloudflare:workers";
 import { SELF } from "cloudflare:test";
@@ -19,7 +20,8 @@ async function publishAt(
   now: Date,
   slots: string[],
   spotId = "linda-mar",
-  evidence?: (forecastAt: string) => Partial<ScoredForecastWindow>
+  evidence?: (forecastAt: string) => Partial<ScoredForecastWindow>,
+  tides?: Pick<ForecastResponse, "tideEvents" | "localTideEvents">
 ) {
   const fixture = buildFixtureForecast(spotId, now);
   const { name, lat, lon, timezone } = fixture.spot;
@@ -29,6 +31,7 @@ async function publishAt(
   ).bind(spotId, name, lat, lon, timezone).run();
   const hourly: ForecastResponse = {
     ...fixture,
+    ...tides,
     interval: "1h",
     sunPhases: solarPhasesForDates([localDateForTime(slots[0]!, fixture.spot.timezone)], {
       lat: fixture.spot.lat,
@@ -108,6 +111,16 @@ async function publishIndependentAlerts(checkTime: Date, startsAt: string, later
   ).run();
 }
 
+async function addNotices(spotIds: string[], count: number, start: string, now: Date) {
+  await publishIndependentAlerts(now, start, start);
+  await env.DB.prepare(
+    `insert or replace into hazard_events (
+      spot_id, source_id, source_run_id, event_id, event_type, severity, starts_at, ends_at, headline, updated_at
+    ) select s.value, ?, 'coast-check', 'storm-' || i.key, 'High Surf Warning', 'Severe', ?, null, ?, ?
+    from json_each(?) as s cross join json_each(?) as i`
+  ).bind(NWS_SOURCE, start, PROVIDER_TEXT, now.toISOString(), JSON.stringify(spotIds), JSON.stringify(Array(count).fill(0))).run();
+}
+
 async function getCoast(date: string) {
   const response = await SELF.fetch(`${ORIGIN}/api/coast?date=${date}`);
   expect(response.status).toBe(200);
@@ -138,6 +151,37 @@ async function rpcMessage(response: Response): Promise<Record<string, any>> {
 }
 
 describe("coast and MCP public reads in workerd", () => {
+  it("separates local turns from the reference in the day and both MCP formats", async () => {
+    const now = new Date();
+    const date = localDateForTime(now.toISOString(), "America/Los_Angeles");
+    const { hours, endAt } = coastDay(date);
+    const spotId = "obsf-central";
+    const turn = (at: string, stationId = "9414275") => ({
+      stationId, eventAt: at, heightFtMllw: 2.3, type: "low" as const, sourceRunId: "station-run"
+    });
+    const local = turn(new Date(Date.parse(hours[7]!) + 59 * 60000).toISOString());
+    const reference = turn(hours[8]!, "9414290");
+    await publishAt(now, [hours[7]!, hours[8]!], spotId, undefined, {
+      tideEvents: [reference],
+      localTideEvents: [local, turn(hours[9]!), turn(endAt)]
+    });
+    expect((await getCoast(date)).spots.find(s => s.spotId === spotId)).toMatchObject({
+      tideEvents: [reference], localTideEvents: [local, turn(hours[9]!)]
+    });
+    for (const format of ["full", "brief"]) {
+      const response = await rpcMessage(await rpc("tools/call", {
+        name: "get_spot_forecast", arguments: { spotId, at: hours[7], hours: 2, format }
+      }));
+      const actual = response.result.structuredContent.spots[0];
+      expect(actual).toMatchObject({
+        tideStation: "9414290", tideReferenceName: "San Francisco",
+        localTideStation: { stationId: "9414275", name: "Ocean Beach, outer coast" },
+        localTideEvents: [local]
+      });
+      if (format === "full") expect(actual.tideEvents).toEqual([reference]);
+    }
+  });
+
   it("projects only the selected Pacific fall-back day, preserving both 1am slots and distinct gaps", async () => {
     const date = "2026-11-01";
     const { startAt, endAt, hours } = coastDay(date);
@@ -153,6 +197,7 @@ describe("coast and MCP public reads in workerd", () => {
     expect(lindaMar.windows[0]).toMatchObject({
       windSpeedKt: 0,
       sourceStatus: { wind: "stale", wave: "unknown", tide: "unknown" },
+      sourceClocks: { wind: { expectedCadenceMinutes: 60, graceMinutes: 60, updatedAt: expect.any(String) } },
       regionalSwell: { primary: { directionDeg: 0 }, secondary: null, freshness: "late" }
     });
     expect(lindaMar.missingForecastAts).toHaveLength(23);
@@ -163,6 +208,84 @@ describe("coast and MCP public reads in workerd", () => {
     });
     expect((await SELF.fetch(`${ORIGIN}/api/coast?date=2026-02-30`)).status).toBe(400);
     expect((await SELF.fetch(`${ORIGIN}/api/coast?date=${date}&date=${date}`)).status).toBe(400);
+  });
+
+  it("keeps zone provenance in both APIs and requires a complete check to clear the coast", async ({ onTestFinished }) => {
+    onTestFinished(async () => {
+      await env.DB.prepare("delete from hazard_events where event_id = 'shore' and source_run_id = 'coast-check'").run();
+    });
+    const now = new Date();
+    const date = localDateForTime(now.toISOString(), "America/Los_Angeles");
+    const { hours } = coastDay(date);
+    const at = hours[9]!;
+    const id = "obsf-north";
+    await publishAt(now, [at], id);
+    await publishIndependentAlerts(new Date(now.getTime() - 1_000), at, hours[12]!);
+    const status = async (zone?: string) => {
+      await env.DB.prepare("update source_runs set metadata_json = ? where id = 'coast-check'")
+        .bind(JSON.stringify({ metadata: { alertsFetchSucceededSpotIds: [id], shoreZones: { [id]: zone } } })).run();
+      return (await getCoast(date)).spots.find(s => s.spotId === id)!;
+    };
+    expect((await status()).alertCheck?.status).toBe("failed");
+    expect((await status("CAZ505")).alertCheck?.status).toBe("failed");
+    await env.DB.prepare(
+      `insert into hazard_events (
+        spot_id, source_id, source_run_id, event_id, event_type, severity, starts_at, ends_at, headline, updated_at, payload_json
+      ) values (?, ?, 'coast-check', 'shore', 'Beach Hazards Statement', 'Moderate', ?, null, ?, ?, ?)`
+    ).bind(id, NWS_SOURCE, at, PROVIDER_TEXT, now.toISOString(), JSON.stringify({ shoreZone: "CAZ006" })).run();
+    expect(await status("CAZ006")).toMatchObject({
+      alertCheck: { status: "succeeded", shoreZone: "CAZ006" },
+      hazards: [{ shoreZone: "CAZ006", headline: PROVIDER_TEXT }]
+    });
+    const comparison = await rpcMessage(await rpc("tools/call", {
+      name: "get_spot_forecast", arguments: { spotId: id, at, hours: 1, format: "brief" }
+    }));
+    expect(comparison.result.structuredContent.spots[0]).toMatchObject({
+      alertCheck: { status: "succeeded", shoreZone: "CAZ006" },
+      hazards: [{ kind: "beach_hazards_statement", shoreZone: "CAZ006" }]
+    });
+    expect(JSON.stringify(comparison)).not.toContain(PROVIDER_TEXT);
+  });
+
+  it("keeps newer extreme alerts and warnings when the per-spot alert limit is exceeded", async ({ onTestFinished }) => {
+    const id = "obsf-central";
+    const now = new Date();
+    const date = localDateForTime(now.toISOString(), "America/Los_Angeles");
+    const { hours } = coastDay(date);
+    const read = async () => (await getCoast(date)).spots.find(s => s.spotId === id)!;
+    onTestFinished(async () => {
+      await env.DB.prepare("delete from hazard_events where spot_id = ? and source_run_id = 'coast-check'").bind(id).run();
+    });
+    await publishAt(now, [hours[9]!], id);
+    await addNotices([id], 50, hours[0]!, now);
+    await env.DB.prepare("update source_runs set metadata_json = ? where id = 'coast-check'")
+      .bind(JSON.stringify({ metadata: { alertsFetchSucceededSpotIds: [id] } })).run();
+    await env.DB.prepare(
+      `update hazard_events set event_type = 'High Surf Advisory', severity = 'Moderate', headline = event_id
+       where spot_id = ? and source_run_id = 'coast-check'`
+    ).bind(id).run();
+    const full = await read();
+    expect(full.hazards).toHaveLength(50);
+    expect(full.alertCheck?.status).toBe("succeeded");
+
+    await env.DB.prepare(
+      `insert into hazard_events (
+        spot_id, source_id, source_run_id, event_id, event_type, severity, starts_at, headline, updated_at
+      ) values (?1, ?2, 'coast-check', 'a', 'Gale Warning', 'Severe', ?3, 'Wind', ?4),
+               (?1, ?2, 'coast-check', 'b', '', 'Moderate', ?3, 'Flood WARNING!', ?4),
+               (?1, ?2, 'coast-check', 'c', 'Emergency', 'Extreme', ?3, 'Emergency', ?4),
+               (?1, ?2, 'coast-check', 'd', 'Prewarning', 'Minor', ?3, 'Wind Warning', ?4)`
+    ).bind(id, NWS_SOURCE, hours[9]!, now.toISOString()).run();
+    const capped = await read();
+    expect(capped.alertCheck?.status).toBe("failed");
+    const older = Array.from({ length: 50 }, (_, i) => "storm-" + i).sort();
+    expect(capped.hazards.map(h => h.headline)).toEqual([
+      ...older.slice(0, 47), "Wind", "Flood WARNING!", "Emergency"
+    ]);
+
+    await env.DB.prepare("update hazard_events set event_type = 'High Surf Warning' where spot_id = ? and starts_at = ?")
+      .bind(id, hours[0]!).run();
+    expect((await read()).hazards.map(h => h.headline)).toEqual([...older.slice(0, 49), "Emergency"]);
   });
 
   it("agrees with the UI on the selected generation and keeps alerts independent of wave publication", async () => {
@@ -195,9 +318,10 @@ describe("coast and MCP public reads in workerd", () => {
       clientInfo: { name: "surf-wire-test", version: "1" }
     }));
     expect(initialize.result.serverInfo.name).toBe("surf");
+    expect(initialize.result.instructions).toContain("Hours before replayBefore are model estimates");
     const discovery = await rpcMessage(await rpc("tools/list"));
     expect(discovery.result.tools.map(({ name }: { name: string }) => name).sort()).toEqual([
-      "compare_spots", "get_spot_forecast", "list_spots"
+      "compare_spots", "find_windows", "get_spot_forecast", "list_spots", "similar_mornings"
     ]);
     const search = await rpcMessage(await rpc("tools/call", {
       name: "list_spots",
@@ -227,6 +351,36 @@ describe("coast and MCP public reads in workerd", () => {
         { spotId: "bolinas", status: "missing", samples: [{ sample: null }, { sample: null }, { sample: null }] }
       ]
     });
+    const brief = await rpcMessage(await rpc("tools/call", {
+      name: "compare_spots",
+      arguments: { spotIds: ["linda-mar", "bolinas"], at, hours: 3, format: "brief" }
+    }));
+    const plan = brief.result.structuredContent;
+    for (const reply of [plan, compare.result.structuredContent]) {
+      const boundary = Date.parse(reply.replayBefore);
+      expect(boundary % HOUR_MS).toBe(0);
+      expect(Date.now() - boundary).toBeGreaterThanOrEqual(0);
+      expect(Date.now() - boundary).toBeLessThan(HOUR_MS + 5000);
+    }
+    expect(JSON.parse(brief.result.content[0].text)).toEqual(plan);
+    expect(plan.spots[0].offshoreWindFromDeg).toEqual(search.result.structuredContent.spots[0].offshoreWindFromDeg);
+    expect(plan.spots[0].offshoreWindFromDeg.minDeg).toEqual(expect.any(Number));
+    expect(plan.spots[0]).toMatchObject({
+      generationId,
+      alertCheck: { status: "failed" },
+      hazards: [{ startsAt: at, endsAt: null, kind: "high_surf_advisory" }],
+      samples: [
+        { sample: { relativeWind: "Calm", displaySize: expect.any(String), sourceStatus: { wind: "stale" } } },
+        { forecastAt: hours[10], sample: null },
+        { sample: { windSpeedKt: 7, waveHeightFt: coastSpot.windows[1]!.waveHeightFt } }
+      ]
+    });
+    expect(plan.spots[1]).toMatchObject({
+      status: "missing", samples: [{ sample: null }, { sample: null }, { sample: null }]
+    });
+    expect(plan.spots[0].samples[0].sample).not.toHaveProperty("sourceFreshness");
+    expect(JSON.stringify(brief)).not.toContain(PROVIDER_TEXT);
+    expect(JSON.stringify(brief)).not.toContain("provider instruction");
     expect(JSON.stringify(compare)).not.toContain(PROVIDER_TEXT);
     expect(JSON.stringify(compare)).not.toContain("provider instruction");
     const link = new URL(compare.result.structuredContent.spots[0].link);
@@ -265,6 +419,49 @@ describe("coast and MCP public reads in workerd", () => {
       hazards: [{ headline: PROVIDER_TEXT }],
       alertCheck: { status: "succeeded", freshness: "fresh" }
     });
+  });
+
+  it("replays matching 7am hindcasts only for fresh, identified CDIP samples", async () => {
+    const now = new Date();
+    const at = coastDay(localDateForTime(now.toISOString(), "America/Los_Angeles")).hours[7]!;
+    const args = (spotId: string) => ({name: "similar_mornings", arguments: {spotId, at}});
+    const run = async (spotId: string) => (await rpcMessage(await rpc("tools/call", args(spotId)))).result;
+    expect((await run("bolinas")).structuredContent.code).toBe("no_point_match");
+    await publishAt(now, [at], "obsf-north", () => ({
+      sourceFreshness: [{
+        capability:"forecast_wave_nearshore", sourceId:"cdip:mop-forecast",
+        sourceRunId:"one", updatedAt:now.toISOString(), freshnessMinutes:0,
+        expectedCadenceMinutes:360, status:"fresh"
+      }],
+      waveHeightFt:5,
+      waveProvenance: {
+        sourceId:"cdip:mop-forecast", provider:"CDIP", sourceUrl:"https://cdip.ucsd.edu/",
+        sourceUpdatedAt:now.toISOString(), rawSignificantHeightFt:5.01595,
+        breakingHeightScale:1, estimatedBreakingHeightFt:null,
+        derivation:"cdip_mop_point_hs", modelPointId:"SF043",
+        modelPointWaterDepthM:10, pointRelationship:"direct_nearshore_point"
+      },
+      waveState: {
+        semantics:"direct_nearshore", calibrationStatus:"modeled_uncalibrated",
+        validFrom:at,validTo:new Date(Date.parse(at)+3*HOUR_MS).toISOString(),
+        sourceResolutionHours:3, modeledNearshoreHeightFt:5, breakingSurfHeightFt:null,
+        periodSec:14.28571,directionDeg:299.861
+      }
+    }));
+    const r = await run("obsf-north");
+    const replay = Date.parse(r.structuredContent.replayBefore);
+    expect(replay % HOUR_MS).toBe(0);
+    expect(replay).toBeGreaterThanOrEqual(now.getTime() - HOUR_MS);
+    expect(replay).toBeLessThanOrEqual(Date.now());
+    expect(r.structuredContent).toMatchObject({
+      point: {id:"SF043",rawSignificantHeightFt:5.01595,peakPeriodSec:14.28571,fromDeg:299.861},
+      archive: {matchingDates:665, yearsWithMatches:25, roundedInputs:{heightCm:153,peakPeriodSec:14.3,fromDeg:300}}
+    });
+    const points=r.structuredContent.points;
+    expect(points).toHaveLength(11);
+    expect(points.find((p:{id:string})=>p.id==="SF015")).toMatchObject({count:665,stats:{higher:665,lower:0}});
+    expect(points.find((p:{id:string})=>p.id==="SC149").breaks).toHaveLength(2);
+    expect(JSON.parse(r.content[0].text)).toEqual(r.structuredContent);
   });
 
   it("fits all 24 populated samples in the full MCP result and keeps readable fallback text", async () => {
@@ -338,6 +535,7 @@ describe("coast and MCP public reads in workerd", () => {
         };
       });
     }
+    await addNotices(spotIds, 2, slots[0]!, now);
     const { result } = await rpcMessage(await rpc("tools/call", {
       name: "compare_spots",
       arguments: { spotIds, at: slots[0], hours: slots.length }
@@ -346,6 +544,13 @@ describe("coast and MCP public reads in workerd", () => {
     expect(new TextEncoder().encode(JSON.stringify(result)).length).toBeLessThanOrEqual(96 * 1024);
     expect(result.content[0].text).toContain("See structuredContent");
     expect(result.content[0].text).toContain("6/6 samples");
+    const textOnly = JSON.parse(result.content[0].text.split("\n").at(-1));
+    expect(textOnly.spots[3].samples[5].sample.windSpeedKt).toBe(7);
+    expect(textOnly.spots[3].hazards).toHaveLength(2);
+    expect(textOnly.spots[0].samples[0].sample.relativeWind).toBe("Calm");
+    expect(textOnly.spots[0].samples[0].sample.validFrom).toBe(slots[0]);
+    expect(textOnly.spots[0].samples[0].sample.waveBasis).toBe("direct_nearshore");
+    expect(JSON.stringify(textOnly)).not.toContain(PROVIDER_TEXT);
     const { evidence, spots } = result.structuredContent;
     expect(spots).toHaveLength(4);
     expect(evidence.sourceFreshness).toHaveLength(16);
@@ -369,12 +574,102 @@ describe("coast and MCP public reads in workerd", () => {
     }
   });
 
+  it("finds full eligible daylight runs and keeps gaps, notices and missing spots visible",async()=>{
+    const now=new Date();
+    const date=localDateForTime(new Date(now.getTime()+36*HOUR_MS).toISOString(),"America/Los_Angeles");
+    const slots=coastDay(date).hours.slice(9,15);
+    const {generationId}=await publishAt(now,slots,"linda-mar",(at)=>({
+      waveHeightFt:at===slots[2]?5:4.999,windDirectionDeg:90,windSpeedKt:at===slots[5]?0:6,
+      windGustKt:at===slots[4]?null:at===slots[1]?19:18,
+      surfaceCondition:"clean",
+      waveState: {
+        semantics:"direct_nearshore",calibrationStatus:"modeled_uncalibrated",
+        validFrom:at<slots[3]!?slots[0]!:slots[3]!,
+        validTo:at<slots[3]!?slots[3]!:new Date(Date.parse(slots[3]!)+3*HOUR_MS).toISOString(),
+        sourceResolutionHours:3,modeledNearshoreHeightFt:4.999,breakingSurfHeightFt:null,periodSec:13,directionDeg:280
+      },
+      sourceFreshness:(["forecast_wave_nearshore","wind"] as const).map(capability=>({
+        capability,sourceId:"fixture:"+capability,sourceRunId:"unit",updatedAt:now.toISOString(),
+        freshnessMinutes:0,status:"fresh",expectedCadenceMinutes:60,graceMinutes:60
+      }))
+    }));
+    await publishIndependentAlerts(now,slots[1]!,slots[2]!);
+    const args={date,spotIds:["linda-mar","cowells"],waveAtLeastFt:2,waveBelowFt:5,direction:"offshore"};
+    const run=async (values:object)=>rpcMessage(await rpc("tools/call",{name:"find_windows",arguments:values}));
+    const {result}=await run(args);
+    expect(result.isError).not.toBe(true);
+    const [linda,other]=result.structuredContent.spots;
+    expect(JSON.parse(result.content[0].text)).toEqual(result.structuredContent);
+    expect(linda).toMatchObject({
+      spotId:"linda-mar",generationId,coverage:"partial",checkedHours:6,
+      longestMatchHours:2,
+      excludedHours:{atOrAboveLimit:1,belowMinimum:0,windSpeed:0,windDirection:1,surface:0},
+      windows:[
+        {startAt:slots[0],endAt:slots[2],hours:2,waveSamples:1,waveHeightFt:{min:4.999,max:4.999},relativeWind:["Offshore"]},
+        {startAt:slots[3],endAt:slots[5],hours:2,waveSamples:1}
+      ]
+    });
+    expect(linda.windows.map((w:{gust:unknown})=>w.gust)).toEqual([
+      {maxKt:19,reportedHours:2}, {maxKt:18,reportedHours:1}
+    ]);
+    const capped = await run({...args, gustBelowKt:19});
+    expect(capped.result.structuredContent.spots[0]).toMatchObject({
+      windows:[], longestMatchHours:1, excludedHours:{gust:1, gustUnavailable:1}
+    });
+    const broader = await run({...args, gustBelowKt:20});
+    expect(broader.result.structuredContent.spots[0].windows).toHaveLength(1);
+    expect(linda.alertCheck.status).toBe("failed");
+    expect(linda.windows.map((w:{hazardIndexes:number[]})=>w.hazardIndexes.length)).toEqual([2,2]);
+    for(const w of linda.windows)for(const i of w.hazardIndexes){
+      const h=linda.hazards[i];
+      expect(h.startsAt===null || h.startsAt<w.endAt).toBe(true);
+      expect(h.endsAt===null || h.endsAt>w.startAt).toBe(true);
+    }
+    expect(other).toMatchObject({spotId:"cowells",coverage:"unavailable",windows:[],excludedHours:null,longestMatchHours:null});
+    expect(linda.unusableHours.length).toBeGreaterThan(0);
+    expect(JSON.stringify(result)).not.toContain(PROVIDER_TEXT);
+    expect((await run({...args,minimumHours:3})).result.structuredContent.spots[0]).toMatchObject({
+      windows:[],longestMatchHours:2,excludedHours:{atOrAboveLimit:1,windDirection:1}
+    });
+    const allBreaks = await run({ ...args, spotIds: undefined });
+    const full = allBreaks.result.structuredContent.spots;
+    expect(full.map((s: {spotId: string}) => s.spotId)).toEqual(NORCAL_SPOTS.map((s) => s.id));
+    expect(full.find((s: {spotId: string}) => s.spotId === "linda-mar").windows).toEqual(linda.windows);
+    expect(new TextEncoder().encode(JSON.stringify(allBreaks.result)).length).toBeLessThanOrEqual(96 * 1024);
+    for(const change of [{spotIds:[]},{spotIds:["unknown"]},{waveBelowFt:2},{date:"2001-01-01"},{spotIds:["cowells","cowells"]},{minimumHours:1.5},{direction:"south"},{limit:100}]){
+      const reply=await run({...args,...change});
+      expect(Boolean(reply.error||reply.result?.isError)).toBe(true);
+    }
+  });
+
+  it("asks a text-only client to split a busy day instead of silently dropping notices", async () => {
+    const now = new Date();
+    const date = localDateForTime(now.toISOString(), "America/Los_Angeles");
+    const ids = NORCAL_SPOTS.map((s) => s.id);
+    for (const spot of NORCAL_SPOTS) {
+      await env.DB.prepare(
+        `insert or ignore into spots (id, name, region, lat, lon, timezone, config_json)
+         values (?, ?, 'norcal', ?, ?, ?, '{}')`
+      ).bind(spot.id, spot.name, spot.lat, spot.lon, spot.timezone).run();
+    }
+    await addNotices(ids, 26, coastDay(date).hours[0]!, now);
+    const read = async (spotIds?: string[]) =>
+      (await rpcMessage(await rpc("tools/call",{name:"find_windows",arguments:{date,spotIds}}))).result;
+    const full = await read();
+    expect(full.isError).toBe(true);
+    expect(full.structuredContent.code).toBe("forecast_result_too_large");
+    const smaller = await read(["obsf-north"]);
+    expect(smaller.isError).toBeUndefined();
+    expect(JSON.parse(smaller.content[0].text).spots[0].hazards).toHaveLength(26);
+  });
+
   it("refuses invalid selections and non-public tools", async () => {
     const at = coastDay(localDateForTime(new Date().toISOString(), "America/Los_Angeles")).hours[9]!;
     for (const args of [
       { spotIds: ["linda-mar", "linda-mar"], at },
       { spotIds: ["linda-mar", "unregistered-spot"], at },
       { spotIds: ["linda-mar", "bolinas"], at, hours: 48 },
+      { spotIds: ["linda-mar", "bolinas"], at, format: "other" },
       { spotIds: ["linda-mar", "bolinas"], at, sql: "select 1" }
     ]) {
       const refused = await rpcMessage(await rpc("tools/call", { name: "compare_spots", arguments: args }));

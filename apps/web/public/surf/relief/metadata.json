@@ -1,0 +1,1025 @@
+{
+  "dataset": "Surf Northern California coastal relief",
+  "attribution": "Adapted from CIRES, University of Colorado Boulder (2014), CUDEM 1/9 arc-second, NOAA National Centers for Environmental Information. Northern California subset, 2022v1 and 2023v1. Accessed 2026-12-28 UTC.",
+  "license": "CC0 1.0",
+  "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+  "publisherUrl": "https://www.ncei.noaa.gov/access/metadata/landing-page/bin/iso?id=gov.noaa.ngdc.mgg.dem%3A199919",
+  "catalogUrl": "https://catalog.data.gov/dataset/continuously-updated-digital-elevation-model-cudem-1-9-arc-second-resolution-bathymetric-t",
+  "doi": "https://doi.org/10.25921/ds9v-ky35",
+  "bulkIndex": "https://coast.noaa.gov/htdata/raster2/elevation/NCEI_ninth_Topobathy_2014_8483/CA/index.html",
+  "format": {
+    "columns": 257,
+    "rows": 257,
+    "order": "row-major north to south, west to east",
+    "encoding": "raw little-endian signed int16, no header",
+    "metersPerUnit": 0.1,
+    "noData": -32768,
+    "positive": "up",
+    "stepMeters": 20,
+    "centerRow": 128,
+    "centerColumn": 128,
+    "edgeSampleSpanMeters": 5120,
+    "projection": "Local azimuthal equidistant centered at each lat/lon on GRS80. +x east, +y north. Coordinates are exact catalog numbers interpreted as NAD83.",
+    "horizontal": "NAD83 EPSG:4269",
+    "vertical": "NAVD88 height EPSG:5703",
+    "sampling": "Bilinear from 4 native 1/9 arc-second cell centers within assigned quarter-degree COG. Missing if any contributor is missing. Rounded to nearest decimeter, ties to even."
+  },
+  "caveats": [
+    "Static relief for geographic context only. NAVD88 zero differs from tidal chart datums. No tide corrections or navigational use.",
+    "Tile editions and file dates are publication metadata. Individual source survey dates and uncertainty vary. Grid spacing and 0.1 m quantization do not specify accuracy.",
+    "Catalog points describe areas and may be inland. Horizontal realization and epoch are unspecified for the input catalog."
+  ],
+  "tiles": {
+    "ncei19_n38x00_w122x75_2022v1": {
+      "url": "https://noaa-nos-coastal-lidar-pds.s3.amazonaws.com/dem/NCEI_ninth_Topobathy_2014_8483/CA/ncei19_n38x00_w122x75_2022v1.tif",
+      "edition": "2022v1",
+      "geoTiffDateTime": "2022-06-16T16:41:14",
+      "lastModified": "Sat, 06 Jan 2024 00:12:56 GMT",
+      "etag": "b9ae98a92c9e79e2eb3c3a74fa2ed948-24",
+      "retrievedUTC": "2026-12-28T02:10:37.415419+00:00",
+      "geoTiffUpperLeftEdgeLonLat": [
+        -122.75018518159665,
+        38.00018518159665
+      ],
+      "pixelDegreesXY": [
+        3.086419664611819e-05,
+        3.086419664611694e-05
+      ],
+      "horizontalEPSG": 4269,
+      "verticalEPSG": 5703,
+      "noData": -9999,
+      "bytesDownloaded": 33823404
+    },
+    "ncei19_n38x00_w122x50_2022v1": {
+      "url": "https://noaa-nos-coastal-lidar-pds.s3.amazonaws.com/dem/NCEI_ninth_Topobathy_2014_8483/CA/ncei19_n38x00_w122x50_2022v1.tif",
+      "edition": "2022v1",
+      "geoTiffDateTime": "2022-06-24T03:18:43",
+      "lastModified": "Sat, 06 Jan 2024 00:12:56 GMT",
+      "etag": "361ea4b331a274a2147a3fa7f969e4ed-26",
+      "retrievedUTC": "2026-12-28T02:10:37.436811+00:00",
+      "geoTiffUpperLeftEdgeLonLat": [
+        -122.50018518159665,
+        38.00018518159665
+      ],
+      "pixelDegreesXY": [
+        3.086419664611819e-05,
+        3.086419664611694e-05
+      ],
+      "horizontalEPSG": 4269,
+      "verticalEPSG": 5703,
+      "noData": -9999,
+      "bytesDownloaded": 4771453
+    },
+    "ncei19_n37x75_w122x75_2022v1": {
+      "url": "https://noaa-nos-coastal-lidar-pds.s3.amazonaws.com/dem/NCEI_ninth_Topobathy_2014_8483/CA/ncei19_n37x75_w122x75_2022v1.tif",
+      "edition": "2022v1",
+      "geoTiffDateTime": "2022-06-08T05:03:51",
+      "lastModified": "Sat, 06 Jan 2024 00:12:46 GMT",
+      "etag": "c8e42ce493d808aba8780a2b9528b557-19",
+      "retrievedUTC": "2026-12-28T02:10:37.425414+00:00",
+      "geoTiffUpperLeftEdgeLonLat": [
+        -122.75018518518628,
+        37.75018518518628
+      ],
+      "pixelDegreesXY": [
+        3.0864197531134774e-05,
+        3.086419753113603e-05
+      ],
+      "horizontalEPSG": 4269,
+      "verticalEPSG": 5703,
+      "noData": -9999,
+      "bytesDownloaded": 18308478
+    },
+    "ncei19_n37x75_w122x50_2022v1": {
+      "url": "https://noaa-nos-coastal-lidar-pds.s3.amazonaws.com/dem/NCEI_ninth_Topobathy_2014_8483/CA/ncei19_n37x75_w122x50_2022v1.tif",
+      "edition": "2022v1",
+      "geoTiffDateTime": "2022-06-07T23:19:47",
+      "lastModified": "Sat, 06 Jan 2024 00:12:45 GMT",
+      "etag": "81477d9dace4a921d7258fae5decf24a-25",
+      "retrievedUTC": "2026-12-28T02:10:37.445486+00:00",
+      "geoTiffUpperLeftEdgeLonLat": [
+        -122.50018518518628,
+        37.75018518518628
+      ],
+      "pixelDegreesXY": [
+        3.0864197531134774e-05,
+        3.086419753113603e-05
+      ],
+      "horizontalEPSG": 4269,
+      "verticalEPSG": 5703,
+      "noData": -9999,
+      "bytesDownloaded": 10720217
+    },
+    "ncei19_n37x00_w122x25_2023v1": {
+      "url": "https://noaa-nos-coastal-lidar-pds.s3.amazonaws.com/dem/NCEI_ninth_Topobathy_2014_8483/CA/ncei19_n37x00_w122x25_2023v1.tif",
+      "edition": "2023v1",
+      "geoTiffDateTime": "2023-09-18T04:24:57",
+      "lastModified": "Wed, 10 Jan 2024 13:25:12 GMT",
+      "etag": "32c91263054b9e6025a12be81ec8e8de-22",
+      "retrievedUTC": "2026-12-28T02:10:37.900575+00:00",
+      "geoTiffUpperLeftEdgeLonLat": [
+        -122.25018518518333,
+        37.000185185183334
+      ],
+      "pixelDegreesXY": [
+        3.0864197222222225e-05,
+        3.0864197222222225e-05
+      ],
+      "horizontalEPSG": 4269,
+      "verticalEPSG": 5703,
+      "noData": -9999,
+      "bytesDownloaded": 12292735
+    },
+    "ncei19_n37x00_w122x00_2023v1": {
+      "url": "https://noaa-nos-coastal-lidar-pds.s3.amazonaws.com/dem/NCEI_ninth_Topobathy_2014_8483/CA/ncei19_n37x00_w122x00_2023v1.tif",
+      "edition": "2023v1",
+      "geoTiffDateTime": null,
+      "lastModified": "Wed, 10 Jan 2024 13:25:11 GMT",
+      "etag": "354e26e26b56625def91fe54c674154b-25",
+      "retrievedUTC": "2026-12-28T02:10:37.989744+00:00",
+      "geoTiffUpperLeftEdgeLonLat": [
+        -122.00018518518333,
+        37.000185185183334
+      ],
+      "pixelDegreesXY": [
+        3.0864197222222225e-05,
+        3.0864197222222225e-05
+      ],
+      "horizontalEPSG": 4269,
+      "verticalEPSG": 5703,
+      "noData": -9999,
+      "bytesDownloaded": 14521035
+    },
+    "ncei19_n37x50_w122x50_2022v1": {
+      "url": "https://noaa-nos-coastal-lidar-pds.s3.amazonaws.com/dem/NCEI_ninth_Topobathy_2014_8483/CA/ncei19_n37x50_w122x50_2022v1.tif",
+      "edition": "2022v1",
+      "geoTiffDateTime": "2022-05-29T16:01:40",
+      "lastModified": "Sat, 06 Jan 2024 00:12:34 GMT",
+      "etag": "5be2b63064204c334260779262c774f3-24",
+      "retrievedUTC": "2026-12-28T02:10:37.903045+00:00",
+      "geoTiffUpperLeftEdgeLonLat": [
+        -122.50018518518628,
+        37.50018518518628
+      ],
+      "pixelDegreesXY": [
+        3.0864197531134774e-05,
+        3.086419753113603e-05
+      ],
+      "horizontalEPSG": 4269,
+      "verticalEPSG": 5703,
+      "noData": -9999,
+      "bytesDownloaded": 21020815
+    },
+    "ncei19_n37x25_w122x50_2023v1": {
+      "url": "https://noaa-nos-coastal-lidar-pds.s3.amazonaws.com/dem/NCEI_ninth_Topobathy_2014_8483/CA/ncei19_n37x25_w122x50_2023v1.tif",
+      "edition": "2023v1",
+      "geoTiffDateTime": "2023-09-20T12:00:31",
+      "lastModified": "Wed, 10 Jan 2024 13:25:21 GMT",
+      "etag": "508e28a8c38ff64a7c07784906e93baa-21",
+      "retrievedUTC": "2026-12-28T02:10:37.888791+00:00",
+      "geoTiffUpperLeftEdgeLonLat": [
+        -122.50018518518333,
+        37.250185185183334
+      ],
+      "pixelDegreesXY": [
+        3.0864197222222225e-05,
+        3.0864197222222225e-05
+      ],
+      "horizontalEPSG": 4269,
+      "verticalEPSG": 5703,
+      "noData": -9999,
+      "bytesDownloaded": 3095788
+    }
+  },
+  "spots": {
+    "obsf-north": {
+      "id": "obsf-north",
+      "file": "obsf-north.bin",
+      "lat": 37.782,
+      "lon": -122.514,
+      "sha256": "7a76f108c32b5aa7d7e67ebe7e24b741d3a959eb2b06be68dc3fea3e04421059",
+      "sourcePixelApproxMetersXY": [
+        2.7189,
+        3.4257
+      ],
+      "tiles": {
+        "ncei19_n38x00_w122x75_2022v1": {
+          "sourceWindowColRowWidthHeight": [
+            6710,
+            6321,
+            1392,
+            1497
+          ],
+          "sourceWindowNoData": 0,
+          "samples": 48830,
+          "missing": 0
+        },
+        "ncei19_n38x00_w122x50_2022v1": {
+          "sourceWindowColRowWidthHeight": [
+            7,
+            6321,
+            488,
+            1497
+          ],
+          "sourceWindowNoData": 0,
+          "samples": 17219,
+          "missing": 0
+        }
+      },
+      "missing": 0,
+      "belowDatum": 45215,
+      "atDatum": 97,
+      "aboveDatum": 20737,
+      "minM": -57.7,
+      "maxM": 116.6,
+      "centerM": -0.6,
+      "cornersLatLon": {
+        "NW": [
+          37.805061020958284,
+          -122.54306961766935
+        ],
+        "NE": [
+          37.805061020958284,
+          -122.48493038233066
+        ],
+        "SW": [
+          37.75893172136031,
+          -122.5430515569632
+        ],
+        "SE": [
+          37.75893172136031,
+          -122.4849484430368
+        ]
+      }
+    },
+    "obsf-central": {
+      "id": "obsf-central",
+      "file": "obsf-central.bin",
+      "lat": 37.759,
+      "lon": -122.51,
+      "sha256": "637de96858aa448a36bdb0a425cdbaf9547a77b2e111067e5129103d2002b241",
+      "sourcePixelApproxMetersXY": [
+        2.7197,
+        3.4257
+      ],
+      "tiles": {
+        "ncei19_n38x00_w122x75_2022v1": {
+          "sourceWindowColRowWidthHeight": [
+            6839,
+            7066,
+            1268,
+            1036
+          ],
+          "sourceWindowNoData": 0,
+          "samples": 30794,
+          "missing": 0
+        },
+        "ncei19_n38x00_w122x50_2022v1": {
+          "sourceWindowColRowWidthHeight": [
+            12,
+            7066,
+            613,
+            1036
+          ],
+          "sourceWindowNoData": 0,
+          "samples": 14952,
+          "missing": 0
+        },
+        "ncei19_n37x75_w122x75_2022v1": {
+          "sourceWindowColRowWidthHeight": [
+            6840,
+            5,
+            1267,
+            458
+          ],
+          "sourceWindowNoData": 0,
+          "samples": 13667,
+          "missing": 0
+        },
+        "ncei19_n37x75_w122x50_2022v1": {
+          "sourceWindowColRowWidthHeight": [
+            12,
+            5,
+            612,
+            458
+          ],
+          "sourceWindowNoData": 0,
+          "samples": 6636,
+          "missing": 0
+        }
+      },
+      "missing": 0,
+      "belowDatum": 30246,
+      "atDatum": 137,
+      "aboveDatum": 35666,
+      "minM": -26.6,
+      "maxM": 134.7,
+      "centerM": 10.2,
+      "cornersLatLon": {
+        "NW": [
+          37.78206111417492,
+          -122.53906060749615
+        ],
+        "NE": [
+          37.78206111417492,
+          -122.48093939250387
+        ],
+        "SW": [
+          37.73593163406449,
+          -122.53904256732329
+        ],
+        "SE": [
+          37.73593163406449,
+          -122.48095743267673
+        ]
+      }
+    },
+    "obsf-south": {
+      "id": "obsf-south",
+      "file": "obsf-south.bin",
+      "lat": 37.735,
+      "lon": -122.506,
+      "sha256": "976e1a5f6d8e1c6fe83b1b6cf9fcead367eaa655a2d0413157e7bb3180a266e4",
+      "sourcePixelApproxMetersXY": [
+        2.7206,
+        3.4257
+      ],
+      "tiles": {
+        "ncei19_n38x00_w122x75_2022v1": {
+          "sourceWindowColRowWidthHeight": [
+            6969,
+            7844,
+            1135,
+            259
+          ],
+          "sourceWindowNoData": 0,
+          "samples": 6975,
+          "missing": 0
+        },
+        "ncei19_n38x00_w122x50_2022v1": {
+          "sourceWindowColRowWidthHeight": [
+            9,
+            7844,
+            745,
+            259
+          ],
+          "sourceWindowNoData": 0,
+          "samples": 4590,
+          "missing": 0
+        },
+        "ncei19_n37x75_w122x75_2022v1": {
+          "sourceWindowColRowWidthHeight": [
+            6969,
+            6,
+            1135,
+            1234
+          ],
+          "sourceWindowNoData": 0,
+          "samples": 32860,
+          "missing": 0
+        },
+        "ncei19_n37x75_w122x50_2022v1": {
+          "sourceWindowColRowWidthHeight": [
+            9,
+            6,
+            745,
+            1234
+          ],
+          "sourceWindowNoData": 0,
+          "samples": 21624,
+          "missing": 0
+        }
+      },
+      "missing": 0,
+      "belowDatum": 29823,
+      "atDatum": 93,
+      "aboveDatum": 36133,
+      "minM": -15.6,
+      "maxM": 138.1,
+      "centerM": 8.2,
+      "cornersLatLon": {
+        "NW": [
+          37.758061211422735,
+          -122.53505121653544
+        ],
+        "NE": [
+          37.758061211422735,
+          -122.47694878346456
+        ],
+        "SW": [
+          37.71193154299116,
+          -122.53503319776208
+        ],
+        "SE": [
+          37.71193154299116,
+          -122.47696680223792
+        ]
+      }
+    },
+    "linda-mar": {
+      "id": "linda-mar",
+      "file": "linda-mar.bin",
+      "lat": 37.594,
+      "lon": -122.506,
+      "sha256": "ce8dccc17c007ffa32309216c25477d79f2d436a4d43842aa63ea3678aea7106",
+      "sourcePixelApproxMetersXY": [
+        2.7258,
+        3.4256
+      ],
+      "tiles": {
+        "ncei19_n37x75_w122x75_2022v1": {
+          "sourceWindowColRowWidthHeight": [
+            6971,
+            4312,
+            1132,
+            1497
+          ],
+          "sourceWindowNoData": 0,
+          "samples": 39835,
+          "missing": 0
+        },
+        "ncei19_n37x75_w122x50_2022v1": {
+          "sourceWindowColRowWidthHeight": [
+            9,
+            4312,
+            743,
+            1497
+          ],
+          "sourceWindowNoData": 0,
+          "samples": 26214,
+          "missing": 0
+        }
+      },
+      "missing": 0,
+      "belowDatum": 27875,
+      "atDatum": 46,
+      "aboveDatum": 38128,
+      "minM": -27.1,
+      "maxM": 324.2,
+      "centerM": 5.3,
+      "cornersLatLon": {
+        "NW": [
+          37.61706178230211,
+          -122.53499626992672
+        ],
+        "NE": [
+          37.61706178230211,
+          -122.47700373007326
+        ],
+        "SW": [
+          37.57093100830862,
+          -122.53497837633107
+        ],
+        "SE": [
+          37.57093100830862,
+          -122.47702162366893
+        ]
+      }
+    },
+    "stinson": {
+      "id": "stinson",
+      "file": "stinson.bin",
+      "lat": 37.899,
+      "lon": -122.644,
+      "sha256": "6f788ed6dcbb2716829511340ce773ffd099f00ea92d9d84d3c900ab15e56d78",
+      "sourcePixelApproxMetersXY": [
+        2.7146,
+        3.4258
+      ],
+      "tiles": {
+        "ncei19_n38x00_w122x75_2022v1": {
+          "sourceWindowColRowWidthHeight": [
+            2496,
+            2530,
+            1889,
+            1497
+          ],
+          "sourceWindowNoData": 0,
+          "samples": 66049,
+          "missing": 0
+        }
+      },
+      "missing": 0,
+      "belowDatum": 26522,
+      "atDatum": 243,
+      "aboveDatum": 39284,
+      "minM": -18.1,
+      "maxM": 680.2,
+      "centerM": 3.8,
+      "cornersLatLon": {
+        "NW": [
+          37.92206054645579,
+          -122.67311561163174
+        ],
+        "NE": [
+          37.92206054645579,
+          -122.6148843883683
+        ],
+        "SW": [
+          37.87593216568846,
+          -122.6730974460868
+        ],
+        "SE": [
+          37.87593216568846,
+          -122.61490255391324
+        ]
+      }
+    },
+    "bolinas": {
+      "id": "bolinas",
+      "file": "bolinas.bin",
+      "lat": 37.909,
+      "lon": -122.687,
+      "sha256": "0929a76bdf9dff8939a3761074437c7b8ab0fdf470032cc33a24e60c3838a8fc",
+      "sourcePixelApproxMetersXY": [
+        2.7142,
+        3.4258
+      ],
+      "tiles": {
+        "ncei19_n38x00_w122x75_2022v1": {
+          "sourceWindowColRowWidthHeight": [
+            1103,
+            2206,
+            1889,
+            1497
+          ],
+          "sourceWindowNoData": 0,
+          "samples": 66049,
+          "missing": 0
+        }
+      },
+      "missing": 0,
+      "belowDatum": 22346,
+      "atDatum": 630,
+      "aboveDatum": 43073,
+      "minM": -15.2,
+      "maxM": 383.3,
+      "centerM": 4.0,
+      "cornersLatLon": {
+        "NW": [
+          37.93206050587587,
+          -122.71611955514706
+        ],
+        "NE": [
+          37.93206050587587,
+          -122.65788044485294
+        ],
+        "SW": [
+          37.88593220368507,
+          -122.71610138061143
+        ],
+        "SE": [
+          37.88593220368507,
+          -122.65789861938856
+        ]
+      }
+    },
+    "rodeo-beach": {
+      "id": "rodeo-beach",
+      "file": "rodeo-beach.bin",
+      "lat": 37.8305,
+      "lon": -122.5376,
+      "sha256": "5d515c5402b1a32d0cd4dda4ea1eb15d3f3c130d22db27e2d5c41257dd3892a3",
+      "sourcePixelApproxMetersXY": [
+        2.7171,
+        3.4257
+      ],
+      "tiles": {
+        "ncei19_n38x00_w122x75_2022v1": {
+          "sourceWindowColRowWidthHeight": [
+            5944,
+            4750,
+            1887,
+            1496
+          ],
+          "sourceWindowNoData": 0,
+          "samples": 66049,
+          "missing": 0
+        }
+      },
+      "missing": 0,
+      "belowDatum": 35141,
+      "atDatum": 40,
+      "aboveDatum": 30868,
+      "minM": -59.6,
+      "maxM": 313.9,
+      "centerM": 2.2,
+      "cornersLatLon": {
+        "NW": [
+          37.853560824326216,
+          -122.56668865113048
+        ],
+        "NE": [
+          37.853560824326216,
+          -122.50851134886955
+        ],
+        "SW": [
+          37.80743190549547,
+          -122.56667054704415
+        ],
+        "SE": [
+          37.80743190549547,
+          -122.50852945295587
+        ]
+      }
+    },
+    "steamer-lane": {
+      "id": "steamer-lane",
+      "file": "steamer-lane.bin",
+      "lat": 36.9511,
+      "lon": -122.0264,
+      "sha256": "25b21277d3b8bdcd95a9d1430a676aaecca21b788b24992fbcf3819887690268",
+      "sourcePixelApproxMetersXY": [
+        2.749,
+        3.4252
+      ],
+      "tiles": {
+        "ncei19_n37x00_w122x25_2023v1": {
+          "sourceWindowColRowWidthHeight": [
+            6318,
+            842,
+            1785,
+            1497
+          ],
+          "sourceWindowNoData": 0,
+          "samples": 63222,
+          "missing": 0
+        },
+        "ncei19_n37x00_w122x00_2023v1": {
+          "sourceWindowColRowWidthHeight": [
+            8,
+            842,
+            75,
+            1497
+          ],
+          "sourceWindowNoData": 0,
+          "samples": 2827,
+          "missing": 0
+        }
+      },
+      "missing": 0,
+      "belowDatum": 40861,
+      "atDatum": 82,
+      "aboveDatum": 25106,
+      "minM": -34.6,
+      "maxM": 82.3,
+      "centerM": 0.1,
+      "cornersLatLon": {
+        "NW": [
+          36.97416437517884,
+          -122.05515054849118
+        ],
+        "NE": [
+          36.97416437517884,
+          -121.99764945150883
+        ],
+        "SW": [
+          36.92802857881208,
+          -122.05513321410844
+        ],
+        "SE": [
+          36.92802857881208,
+          -121.99766678589158
+        ]
+      }
+    },
+    "pleasure-point": {
+      "id": "pleasure-point",
+      "file": "pleasure-point.bin",
+      "lat": 36.9545,
+      "lon": -121.9725,
+      "sha256": "d24a21b3b2305126b7bd8a9ca146f8d51e1de0f30100ea9d0131856c220fb88d",
+      "sourcePixelApproxMetersXY": [
+        2.7489,
+        3.4252
+      ],
+      "tiles": {
+        "ncei19_n37x00_w122x25_2023v1": {
+          "sourceWindowColRowWidthHeight": [
+            8064,
+            732,
+            39,
+            1497
+          ],
+          "sourceWindowNoData": 0,
+          "samples": 1542,
+          "missing": 0
+        },
+        "ncei19_n37x00_w122x00_2023v1": {
+          "sourceWindowColRowWidthHeight": [
+            8,
+            732,
+            1822,
+            1497
+          ],
+          "sourceWindowNoData": 0,
+          "samples": 64507,
+          "missing": 0
+        }
+      },
+      "missing": 0,
+      "belowDatum": 43849,
+      "atDatum": 60,
+      "aboveDatum": 22140,
+      "minM": -25.1,
+      "maxM": 33.4,
+      "centerM": 0.3,
+      "cornersLatLon": {
+        "NW": [
+          36.97756436151115,
+          -122.00125182751924
+        ],
+        "NE": [
+          36.97756436151115,
+          -121.94374817248078
+        ],
+        "SW": [
+          36.93142859162281,
+          -122.00123449022786
+        ],
+        "SE": [
+          36.93142859162281,
+          -121.94376550977215
+        ]
+      }
+    },
+    "cowells": {
+      "id": "cowells",
+      "file": "cowells.bin",
+      "lat": 36.9624,
+      "lon": -122.0238,
+      "sha256": "0b2f611eb747866f02e425e807db9970d265886e14ec43cf3f32bfd7c4dc983b",
+      "sourcePixelApproxMetersXY": [
+        2.7486,
+        3.4252
+      ],
+      "tiles": {
+        "ncei19_n37x00_w122x25_2023v1": {
+          "sourceWindowColRowWidthHeight": [
+            6402,
+            476,
+            1705,
+            1497
+          ],
+          "sourceWindowNoData": 0,
+          "samples": 60171,
+          "missing": 0
+        },
+        "ncei19_n37x00_w122x00_2023v1": {
+          "sourceWindowColRowWidthHeight": [
+            5,
+            476,
+            163,
+            1497
+          ],
+          "sourceWindowNoData": 0,
+          "samples": 5878,
+          "missing": 0
+        }
+      },
+      "missing": 0,
+      "belowDatum": 25495,
+      "atDatum": 62,
+      "aboveDatum": 40492,
+      "minM": -20.8,
+      "maxM": 141.3,
+      "centerM": 4.9,
+      "cornersLatLon": {
+        "NW": [
+          36.985464329751956,
+          -122.05255480021015
+        ],
+        "NE": [
+          36.985464329751956,
+          -121.99504519978987
+        ],
+        "SW": [
+          36.939328621390466,
+          -122.05253745615853
+        ],
+        "SE": [
+          36.939328621390466,
+          -121.99506254384148
+        ]
+      }
+    },
+    "jacks": {
+      "id": "jacks",
+      "file": "jacks.bin",
+      "lat": 36.9616,
+      "lon": -121.9662,
+      "sha256": "b5de06eb349ac51718a9deeda4937c3a75c97d77648b2c5243185ff6f292fd30",
+      "sourcePixelApproxMetersXY": [
+        2.7487,
+        3.4252
+      ],
+      "tiles": {
+        "ncei19_n37x00_w122x00_2023v1": {
+          "sourceWindowColRowWidthHeight": [
+            168,
+            502,
+            1866,
+            1497
+          ],
+          "sourceWindowNoData": 0,
+          "samples": 66049,
+          "missing": 0
+        }
+      },
+      "missing": 0,
+      "belowDatum": 36146,
+      "atDatum": 49,
+      "aboveDatum": 29854,
+      "minM": -22.8,
+      "maxM": 41.6,
+      "centerM": 14.4,
+      "cornersLatLon": {
+        "NW": [
+          36.984664332968194,
+          -121.99495449912523
+        ],
+        "NE": [
+          36.984664332968194,
+          -121.93744550087479
+        ],
+        "SW": [
+          36.938528618375905,
+          -121.99493715575832
+        ],
+        "SE": [
+          36.938528618375905,
+          -121.9374628442417
+        ]
+      }
+    },
+    "montara": {
+      "id": "montara",
+      "file": "montara.bin",
+      "lat": 37.5442,
+      "lon": -122.5168,
+      "sha256": "e770d48047058fdc8242772f85e5732e93b703f67bc2896182f70c5ed2c41619",
+      "sourcePixelApproxMetersXY": [
+        2.7276,
+        3.4256
+      ],
+      "tiles": {
+        "ncei19_n37x75_w122x75_2022v1": {
+          "sourceWindowColRowWidthHeight": [
+            6622,
+            5926,
+            1483,
+            1496
+          ],
+          "sourceWindowNoData": 0,
+          "samples": 52171,
+          "missing": 0
+        },
+        "ncei19_n37x75_w122x50_2022v1": {
+          "sourceWindowColRowWidthHeight": [
+            10,
+            5926,
+            392,
+            1496
+          ],
+          "sourceWindowNoData": 0,
+          "samples": 13878,
+          "missing": 0
+        }
+      },
+      "missing": 0,
+      "belowDatum": 32972,
+      "atDatum": 15,
+      "aboveDatum": 33062,
+      "minM": -37.3,
+      "maxM": 486.3,
+      "centerM": 1.2,
+      "cornersLatLon": {
+        "NW": [
+          37.56726198374588,
+          -122.5457769549156
+        ],
+        "NE": [
+          37.56726198374588,
+          -122.48782304508443
+        ],
+        "SW": [
+          37.52113081961753,
+          -122.54575910531057
+        ],
+        "SE": [
+          37.52113081961753,
+          -122.48784089468944
+        ]
+      }
+    },
+    "poplar-beach": {
+      "id": "poplar-beach",
+      "file": "poplar-beach.bin",
+      "lat": 37.4596,
+      "lon": -122.4457,
+      "sha256": "4dbbf3e3ad5165acf997f5d292bcf0c337e59918ed57ecd5884dd9316a8374b9",
+      "sourcePixelApproxMetersXY": [
+        2.7307,
+        3.4255
+      ],
+      "tiles": {
+        "ncei19_n37x50_w122x50_2022v1": {
+          "sourceWindowColRowWidthHeight": [
+            827,
+            567,
+            1877,
+            1496
+          ],
+          "sourceWindowNoData": 0,
+          "samples": 66049,
+          "missing": 0
+        }
+      },
+      "missing": 0,
+      "belowDatum": 31840,
+      "atDatum": 27,
+      "aboveDatum": 34182,
+      "minM": -28.9,
+      "maxM": 157.6,
+      "centerM": -0.4,
+      "cornersLatLon": {
+        "NW": [
+          37.48266232573268,
+          -122.47464425182612
+        ],
+        "NE": [
+          37.48266232573268,
+          -122.4167557481739
+        ],
+        "SW": [
+          37.43653049925717,
+          -122.47462647668951
+        ],
+        "SE": [
+          37.43653049925717,
+          -122.41677352331051
+        ]
+      }
+    },
+    "pescadero": {
+      "id": "pescadero",
+      "file": "pescadero.bin",
+      "lat": 37.2657,
+      "lon": -122.413,
+      "sha256": "3350d125aff0bec4aa68322a0c85a587e52477b8824731d78a0081c9eb373e7e",
+      "sourcePixelApproxMetersXY": [
+        2.7377,
+        3.4254
+      ],
+      "tiles": {
+        "ncei19_n37x50_w122x50_2022v1": {
+          "sourceWindowColRowWidthHeight": [
+            1888,
+            6849,
+            1873,
+            1257
+          ],
+          "sourceWindowNoData": 0,
+          "samples": 55512,
+          "missing": 0
+        },
+        "ncei19_n37x25_w122x50_2023v1": {
+          "sourceWindowColRowWidthHeight": [
+            1889,
+            10,
+            1872,
+            236
+          ],
+          "sourceWindowNoData": 0,
+          "samples": 10537,
+          "missing": 0
+        }
+      },
+      "missing": 0,
+      "belowDatum": 32204,
+      "atDatum": 124,
+      "aboveDatum": 33721,
+      "minM": -34.1,
+      "maxM": 184.9,
+      "centerM": 3.2,
+      "cornersLatLon": {
+        "NW": [
+          37.28876310847189,
+          -122.44186981304257
+        ],
+        "NE": [
+          37.28876310847189,
+          -122.38413018695742
+        ],
+        "SW": [
+          37.242629765906926,
+          -122.44185220734829
+        ],
+        "SE": [
+          37.242629765906926,
+          -122.38414779265172
+        ]
+      }
+    }
+  }
+}

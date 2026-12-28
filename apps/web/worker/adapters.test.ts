@@ -11,12 +11,14 @@ import type { SourceFetch } from "./adapters/types";
 const now = new Date("2026-07-08T12:00:00Z");
 
 describe("CO-OPS tide adapter", () => {
-  it("builds a tide predictions URL for hourly MLLW JSON", () => {
+  it("requests six-minute MLLW predictions around each hour", () => {
     const url = buildCoopsTidePredictionsUrl("9414290", now, new Date("2026-07-09T12:00:00Z"));
     expect(url).toContain("station=9414290");
     expect(url).toContain("product=predictions");
     expect(url).toContain("datum=MLLW");
-    expect(url).toContain("interval=h");
+    expect(url).toContain("interval=6");
+    expect(new URL(url).searchParams.get("begin_date")).toBe("20260708 11:54");
+    expect(new URL(url).searchParams.get("end_date")).toBe("20260709 12:06");
     expect(url).toContain("format=json");
     expect(buildCoopsTideEventsUrl("9414290", now, new Date("2026-07-09T12:00:00Z")))
       .toContain("interval=hilo");
@@ -26,6 +28,10 @@ describe("CO-OPS tide adapter", () => {
     const fetcher: SourceFetch = async (input) => {
       const url = String(input);
       expect(url).toContain("api.tidesandcurrents.noaa.gov");
+      if (url.includes("station=9414275")) {
+        expect(url).toContain("interval=hilo");
+        return Response.json({ predictions: [{ t: "2026-07-08 18:09", v: "0.2", type: "L" }] });
+      }
       if (url.includes("interval=hilo")) {
         return Response.json({
           predictions: [
@@ -36,7 +42,9 @@ describe("CO-OPS tide adapter", () => {
       }
       return Response.json({
         predictions: [
+          { t: "2026-07-08 11:54", v: "1.1" },
           { t: "2026-07-08 12:00", v: "1.2" },
+          { t: "2026-07-08 12:06", v: "1.3" },
           { t: "2026-07-08 13:00", v: "1.8" },
           { t: "2026-07-08 14:00", v: "1.7" }
         ]
@@ -59,6 +67,13 @@ describe("CO-OPS tide adapter", () => {
       tideTrend: "rising"
     });
     expect(outcome.events).toEqual([
+      {
+        spotId: "obsf-central",
+        stationId: "9414275",
+        eventAt: "2026-07-08T18:09:00.000Z",
+        tideFtMllw: 0.2,
+        eventType: "low"
+      },
       {
         spotId: "obsf-central",
         stationId: "9414290",

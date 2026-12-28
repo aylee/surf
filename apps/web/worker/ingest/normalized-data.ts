@@ -1,3 +1,4 @@
+import { ktToMs } from "../wind-units";
 import {
   getOperationalObservedWaveSources,
   NORCAL_SPOTS,
@@ -7,7 +8,7 @@ import type { CdipMopForecastRow } from "../adapters/cdip-mop";
 import { CDIP_MOP_SOURCE_ID } from "../adapters/cdip-mop";
 import type { TideEventRow, TidePredictionRow } from "../adapters/coops";
 import type { NdbcObservationRow } from "../adapters/ndbc";
-import type { NwsContextRow } from "../adapters/nws";
+import { nwsEventId, type NwsContextRow } from "../adapters/nws";
 import type { NwsGridWaveForecastRow } from "../adapters/nws-grid-wave";
 import { NWS_GRID_WAVE_SOURCE_ID } from "../adapters/nws-grid-wave";
 import { errorMessage } from "../adapters/types";
@@ -27,10 +28,6 @@ function isDaylightForecastAt(spotId: string, forecastAt: string): boolean {
   }).formatToParts(new Date(forecastAt));
   const hour = Number(parts.find((part) => part.type === "hour")?.value);
   return Number.isInteger(hour) && hour >= 6 && hour < 18;
-}
-
-function ktToMs(value: number | null): number | null {
-  return value === null ? null : Math.round(value * 0.514444 * 1000) / 1000;
 }
 
 export async function persistTideForecasts(
@@ -467,7 +464,7 @@ export async function persistNwsRows(
 
     // A partial feed can add valid notices. Only complete sets authorize withdrawals.
     for (const hazard of context.hazards) {
-      const eventId = `${hazard.spotId}:${hazard.providerId ?? `${hazard.event}:${hazard.effectiveAt ?? "unknown"}:${hazard.expiresAt ?? "unknown"}`}`;
+      const eventId = nwsEventId(hazard);
       hazardValues.push({
         spotId: hazard.spotId,
         sourceRunId,

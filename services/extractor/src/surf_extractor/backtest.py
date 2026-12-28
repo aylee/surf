@@ -88,6 +88,13 @@ class WaveForecast(BaseModel):
         if not isinstance(value, dict):
             return value
         row = dict(value)
+        # The legacy CDIP storage key is the start of a rolling series, which
+        # can precede publication by days. It cannot prove a forecast lead.
+        source_id = row.get("source_id")
+        if isinstance(source_id, str) and source_id.strip().lower().startswith(
+            ("cdip:mop", "cdip-mop")
+        ) and row.get("issued_at") is None:
+            raise ValueError("CDIP MOP requires explicit issued_at for the archived forecast")
         aliases = {
             "issued_at": ("model_cycle_at", "cycle"),
             "valid_at": ("forecast_at", "forecast_time"),

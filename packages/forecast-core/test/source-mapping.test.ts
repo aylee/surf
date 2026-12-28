@@ -159,6 +159,20 @@ describe("NorCal reference source mapping", () => {
     }
   });
 
+  it("selects local high and low stations without moving the hourly curves", () => {
+    const byStation = NORCAL_SPOTS.flatMap(({ id, sourceMap: { coopsTide: tide } }) => {
+      const local = tide.localSubordinateStation;
+      if (!local) return [];
+      expect(local.referenceStationId).toBe(tide.stationId);
+      expect(local.supportedPredictionInterval).toBe("hilo_only");
+      return [[id, local.stationId]];
+    });
+    expect(Object.fromEntries(byStation)).toEqual({
+      "obsf-north": "9414275", "obsf-central": "9414275", "obsf-south": "9414275",
+      "steamer-lane": "9413745", "pleasure-point": "9413745", cowells: "9413745", jacks: "9413745"
+    });
+  });
+
   it("pins Marin and Santa Cruz spot identity, geometry, hazard office, marine zone, tide, and aliases", () => {
     const expandedSpotIds = new Set<string>(expectedSpotIds.slice(6, 11));
     expect(

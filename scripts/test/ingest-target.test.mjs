@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import { resolveIngestTarget } from "../lib/ingest-target.mjs";
 
@@ -36,4 +37,19 @@ test("remote ingest requires and normalizes an explicit HTTPS origin", () => {
       }),
     /https:\/\//
   );
+});
+
+test("manual ingest examples leave the token in the private environment", () => {
+  for (const guide of ["self-hosting", "runtime-operations"]) {
+    const source = readFileSync(new URL(`../../docs/${guide}.md`, import.meta.url), "utf8");
+    const fences = /^[ \t]*`{3}(?:bash|sh)[ \t]*\r?\n([\s\S]*?)^[ \t]*`{3}/gm;
+    for (const [, snippet] of source.matchAll(fences)) {
+      if (snippet.includes("pnpm ingest:remote")) {
+        assert.ok(
+          !snippet.includes("SURF_INGEST_TOKEN="),
+          `Keep the ingest token out of shell examples in ${guide}.md`
+        );
+      }
+    }
+  }
 });

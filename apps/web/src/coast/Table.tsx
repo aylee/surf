@@ -1,225 +1,264 @@
-import { useEffect, useRef } from "react";
-import type { SwellComponent } from "@surf/contracts";
+import { windBearing } from "./point";
+import { useLayoutEffect, useRef } from "react";
+import type { CoastWindow, SwellComponent } from "@surf/contracts";
 import { Flag, Moon, Sun } from "lucide-react";
-import { localHourForTimestamp } from "../features/workbench/workbench-time";
 import { cardinalDirection } from "../forecast-view";
-import { clock, short, source, zone, number, notices, type Break, type Selection } from "./model";
+import {
+  clock,
+  source,
+  hourOf,
+  number,
+  notices,
+  tideReference,
+  type Break,
+  type Selection,
+} from "./model";
 import { Arrow, Size } from "./Controls";
+import { floored, replayNote, waveSpan } from "./timetable";
 
-function Component({ swell }: { swell?: SwellComponent | null }) {
-  if (!swell) return <td aria-label="Swell unavailable">—</td>;
+function Swell({ part }: { part?: SwellComponent | null }) {
+  return part ? (
+    <span className="swell">
+      {number(part.heightFt, 1)} ft @ {number(part.periodSec, 1)} s
+      <small>
+        <Arrow from={part.directionDeg} /> {cardinalDirection(part.directionDeg)}
+      </small>
+    </span>
+  ) : (
+    <span aria-label="Swell unavailable">—</span>
+  );
+}
+function Basis({ row }: { row?: CoastWindow }) {
+  const late = Object.entries(row?.sourceStatus ?? {}).flatMap(([k, v]) =>
+    v === "stale" ? [k] : [],
+  );
+  if (row?.regionalSwell?.freshness === "late") late.push("swell");
+  const span = waveSpan(row?.waveState);
   return (
-    <td>
-      <div className="swell">
-        <span>
-          {number(swell.heightFt, 1)}
-          <small> ft</small>
-        </span>
-        <span>
-          {number(swell.periodSec, 1)}
-          <small> s</small>
-        </span>
-        <Arrow from={swell.directionDeg} />
-        <small>{cardinalDirection(swell.directionDeg)}</small>
-      </div>
-    </td>
+    <>
+      <span>
+        {source(row)}
+        {span && <small className="wavespan"> {span}</small>}
+      </span>
+      {late.length > 0 && <small className="late">Late {late.join(", ")}</small>}
+    </>
   );
 }
 type Props = {
-  list: Break[];
+  hourNoticeCount?: number;
   current: Break;
   slots: number[];
   choice: Selection;
+  now: Date;
   select: (change: Partial<Selection>) => void;
   alerts: (b: Break, t: number) => void;
 };
-export function Table({ list, current, slots, choice, select, alerts }: Props) {
-  const { compare, at, stride } = choice;
-  const rows = compare
-    ? list.map((item) => ({ item, t: at }))
-    : slots
-        .filter((t) => t === at || localHourForTimestamp(t, zone) % stride === 0)
-        .map((t) => ({
-          item: {
-            ...current,
-            window: current.day?.windows.find((w) => Date.parse(w.forecastAt) === t),
-          },
-          t,
-        }));
+export function Table({ hourNoticeCount, current, slots, choice, now, select, alerts }: Props) {
+  const { at, stride } = choice;
+  const { day, window: active, spot } = current;
+  const samples = new Map(day?.windows.map((w) => [Date.parse(w.forecastAt), w]));
   const frame = useRef<HTMLDivElement>(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const box = frame.current,
       row = box?.querySelector("tr.on");
     if (!box || !row) return;
-    const { top, bottom } = row.getBoundingClientRect(),
-      bounds = box.getBoundingClientRect();
-    if (top < bounds.top + 48 || bottom > bounds.bottom)
-      box.scrollTop += top - bounds.top - box.clientHeight / 2;
-  }, [compare, at, stride, current.spot.id]);
+    const reveal = () => {
+      const { top, bottom } = row.getBoundingClientRect(),
+        bounds = box.getBoundingClientRect();
+      const nav = document.querySelector("#nav nav");
+      const limit =
+        nav && getComputedStyle(nav).position === "fixed"
+          ? nav.getBoundingClientRect().top
+          : window.innerHeight;
+      const height = Math.min(limit - 4, bounds.bottom) - bounds.top;
+      const header = box.querySelector("thead")?.getBoundingClientRect().height ?? 40;
+      const rowHeight = bottom - top;
+      if (
+        height > 100 &&
+        rowHeight > 0 &&
+        (top < bounds.top + header || bottom > bounds.top + height)
+      ) {
+        const preceding = Math.floor(Math.max(0, (height - header) / rowHeight - 1) / 2);
+        box.scrollTop += top - bounds.top - header - preceding * rowHeight;
+      }
+    };
+    reveal();
+    window.addEventListener("resize", reveal);
+    return () => window.removeEventListener("resize", reveal);
+  }, [at, stride, spot.id, day?.generationId]);
+  const repeated = slots.length === 25;
   return (
     <>
+      <div className="rowdetail" aria-live="polite">
+        <div>
+          <b>Regional swell</b>
+          <span>{active?.weatherSummary}</span>
+        </div>
+        <div>
+          <Swell part={active?.regionalSwell?.primary} />
+          <Swell part={active?.regionalSwell?.secondary} />
+        </div>
+        <div>
+          <Basis row={active} />
+          {active?.windGustKt != null && <span>Gust {number(active.windGustKt)} kt</span>}
+          {hourNoticeCount != null && (
+            <button className="checkhour" onClick={() => alerts(current, at)}>
+              {hourNoticeCount} {hourNoticeCount === 1 ? "notice" : "notices"} at{" "}
+              {clock(at, repeated)}
+            </button>
+          )}
+        </div>
+      </div>
       <div
         ref={frame}
         className="tablewrap"
-        tabIndex={0}
         role="region"
-        aria-label="Forecast table, scroll for all measurements"
+        aria-label="Hourly surf forecast, Pacific time"
+        tabIndex={0}
       >
         <table>
           <thead>
             <tr>
               {[
-                compare ? "Break" : "Time · PT",
+                "Time",
                 "Surf est.",
                 "Wind",
                 "Tide",
                 "Peak",
-                "Regional swell 1",
-                "Regional swell 2",
+                "Swell 1",
+                "Swell 2",
                 "Weather",
                 "Source",
                 "NWS",
-              ].map((title) => (
-                <th key={title} scope="col">
-                  {title}
+              ].map((label) => (
+                <th scope="col" key={label}>
+                  {label}
+                  {label === "Tide" && (
+                    <span className="reference" title={spot.sourceMap.coopsTide.name}>
+                      {tideReference(spot)}
+                    </span>
+                  )}
                 </th>
               ))}
             </tr>
           </thead>
           <tbody>
-            {rows.map(({ item, t }) => {
-              const { spot, day, window: w } = item;
-              const selected = spot.id === current.spot.id && t === at;
-              const sun = day?.sunPhases;
-              const dark = sun && (t < Date.parse(sun.firstLight) || t >= Date.parse(sun.lastLight));
-              const count = notices([item], t, t + 3600000).length;
-              const act = () => select({ spot: spot.id, at: t });
-              const cond = w?.surfaceCondition ?? "unknown";
-              return (
-                <tr
-                  key={spot.id + t}
-                  className={`${selected ? "on" : ""} ${dark ? "night" : ""}`}
-                  onClick={act}
-                >
-                  <th scope="row">
-                    <button
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        act();
-                      }}
-                      aria-pressed={selected}
-                    >
-                      {compare ? (
-                        <>
-                          <span className="fullName">{spot.name}</span>
-                          <span className="shortName">{short(spot.name)}</span>
-                        </>
-                      ) : (
-                        <>
-                          {sun && (dark ? <Moon size={15} /> : <Sun size={15} />)}
-                          {clock(t, slots.length > 24)}
-                        </>
-                      )}
-                    </button>
-                  </th>
-                  <td>
-                    <div className={"surftd " + cond}>
-                      <Size row={w} />
-                      <small>{w ? cond : "Missing"}</small>
-                    </div>
-                  </td>
-                  <td>
-                    {w?.windSpeedKt != null ? (
-                      <>
-                        {number(w.windSpeedKt)}
-                        <small> kt</small> <Arrow from={w.windDirectionDeg} />{" "}
-                        <small>{cardinalDirection(w.windDirectionDeg)}</small>
-                        {w.windGustKt != null && <small> G{number(w.windGustKt)}</small>}
-                      </>
-                    ) : (
-                      "—"
-                    )}
-                  </td>
-                  <td>
-                    {w?.tideFt != null ? (
-                      <>
-                        {number(w.tideFt, 1)}
-                        <small> ft</small>{" "}
-                        <span title={w.tideTrend ?? undefined}>
-                          {w.tideTrend === "rising"
-                            ? "↗"
-                            : w.tideTrend === "falling"
-                              ? "↘"
-                              : w.tideTrend === "steady"
-                                ? "→"
-                                : ""}
-                        </span>
-                      </>
-                    ) : (
-                      "—"
-                    )}
-                  </td>
-                  <td>
-                    {w?.peakPeriodSec != null ? (
-                      <>
-                        {number(w.peakPeriodSec)}
-                        <small> s</small> <Arrow from={w.primaryDirectionDeg} />{" "}
-                        <small>{cardinalDirection(w.primaryDirectionDeg)}</small>
-                      </>
-                    ) : (
-                      "—"
-                    )}
-                  </td>
-                  <Component swell={w?.regionalSwell?.primary} />
-                  <Component swell={w?.regionalSwell?.secondary} />
-                  <td className="wx">{w?.weatherSummary ?? "—"}</td>
-                  <td className="wx">
-                    {source(w)}
-                    {w &&
-                      Object.entries(w.sourceStatus).map(
-                        ([field, state]) =>
-                          state === "stale" && (
-                            <div key={field} className="late">
-                              Late {field}
-                            </div>
-                          ),
-                      )}
-                    {w?.regionalSwell?.freshness === "late" && <div className="late">Late swell</div>}
-                  </td>
-                  <td>
-                    {count ? (
+            {slots
+              .filter((t) => t === at || hourOf(t) % stride === 0)
+              .map((t) => {
+                const w = samples.get(t);
+                const wind = windBearing({ spot, window: w });
+                const sun = day?.sunPhases;
+                const dark =
+                  sun && (t < Date.parse(sun.firstLight) || t >= Date.parse(sun.lastLight));
+                const count = notices([current], t, t + 3600000).length;
+                const act = () => select({ at: t });
+                const surface = w?.surfaceCondition ?? "unknown";
+                const repeat = repeated && clock(t) === "1am";
+                return (
+                  <tr
+                    key={t}
+                    className={(t === at ? "on " : "") + (dark ? "night" : "")}
+                    onClick={act}
+                  >
+                    <th scope="row">
                       <button
-                        className="warn"
                         onClick={(e) => {
                           e.stopPropagation();
-                          alerts(item, t);
+                          act();
                         }}
-                        aria-label={`${count} alerts at ${spot.name} ${clock(t)}`}
+                        aria-pressed={t === at}
                       >
-                        <Flag size={15} />
-                        {count}
+                        {sun && !repeat && (dark ? <Moon size={14} /> : <Sun size={14} />)}
+                        {clock(t, repeat)}
                       </button>
-                    ) : (
-                      "—"
-                    )}
-                  </td>
-                </tr>
-              );
-            })}
+                    </th>
+                    <td>
+                      <div className={"surftd " + surface}>
+                        <b>
+                          <Size row={w} />
+                        </b>
+                        <small>{w ? surface : "Missing"}</small>
+                      </div>
+                    </td>
+                    <td>
+                      {w?.windSpeedKt != null ? (
+                        <>
+                          {number(w.windSpeedKt)}
+                          <small> kt</small>
+                          <small className="second">
+                            <Arrow from={wind.from} /> {wind.label}
+                            {w.windGustKt != null && <span> G{number(w.windGustKt)}</span>}
+                          </small>
+                        </>
+                      ) : (
+                        "—"
+                      )}
+                    </td>
+                    <td>
+                      {w?.tideFt != null ? (
+                        <>
+                          {number(w.tideFt, 1)}
+                          <small> ft</small>
+                          <small className="second">{w.tideTrend ?? "—"}</small>
+                        </>
+                      ) : (
+                        "—"
+                      )}
+                    </td>
+                    <td>
+                      {w?.peakPeriodSec != null ? (
+                        <>
+                          {number(w.peakPeriodSec)}
+                          <small> s</small>
+                          <small className="second">
+                            <Arrow from={w.primaryDirectionDeg} />{" "}
+                            {cardinalDirection(w.primaryDirectionDeg)}
+                          </small>
+                        </>
+                      ) : (
+                        "—"
+                      )}
+                    </td>
+                    <td>
+                      <Swell part={w?.regionalSwell?.primary} />
+                    </td>
+                    <td>
+                      <Swell part={w?.regionalSwell?.secondary} />
+                    </td>
+                    <td>{w?.weatherSummary ?? "—"}</td>
+                    <td>
+                      <Basis row={w} />
+                    </td>
+                    <td>
+                      {count ? (
+                        <button
+                          className="warn"
+                          aria-label={count + " alerts at " + spot.name + " " + clock(t, repeat)}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            alerts(current, t);
+                          }}
+                        >
+                          <Flag size={14} />
+                          {count}
+                        </button>
+                      ) : (
+                        "—"
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
           </tbody>
         </table>
       </div>
-      <div className="caption">
-        <span>
-          {compare
-            ? "Select a break to inspect it in Table or Charts."
-            : stride === 3
-              ? "Every third hour plus your selection."
-              : "Hourly wind and tide. Wave estimates hold between model updates."}{" "}
-          Arrows point downwind and down-wave. Bearings show origin.
-        </span>
-        <span>Separate NWS regional swells · Tide in ft MLLW</span>
-      </div>
+      <p className="caption">
+        {slots[0]! < floored(now) && replayNote + " "}
+        {stride === 3 ? "Three-hour steps plus the selected hour. " : ""}Hourly tide at{" "}
+        {spot.sourceMap.coopsTide.name} in ft MLLW. Arrows show travel. Source times show how long a
+        wave sample repeats. Regional swells are separate from the local estimate.
+      </p>
     </>
   );
 }

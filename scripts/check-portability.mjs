@@ -4,6 +4,8 @@ import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { addsAgentInstructions } from "./lib/agent-instructions.mjs";
+import { isLocalConfig } from "./lib/private-files.mjs";
 import { readWranglerConfig } from "./lib/cloudflare-commands.mjs";
 import { wranglerStructureFailures } from "./lib/validate-wrangler-config.mjs";
 
@@ -48,26 +50,24 @@ for (const packagePath of packagePaths) {
   }
 }
 
-const trackedFiles = execFileSync("git", ["ls-files"], {
+const trackedFiles = execFileSync("git", ["ls-files", "-z"], {
   cwd: root,
   encoding: "utf8"
 })
-  .split("\n")
+  .split("\0")
   .filter(Boolean);
 const worktreeFiles = execFileSync(
   "git",
-  ["ls-files", "--cached", "--others", "--exclude-standard"],
+  ["ls-files", "-z", "--cached", "--others", "--exclude-standard"],
   { cwd: root, encoding: "utf8" }
 )
-  .split("\n")
+  .split("\0")
   .filter(Boolean);
 
-// Agent instructions load into every session. In a blinded test on 2026-12-24,
-// neither the full docs nor a short domain guide beat this one small file.
 const agentGuide = readFileSync(resolve(root, "AGENTS.md"));
 assert(
-  agentGuide.length <= 1000,
-  `AGENTS.md is ${agentGuide.length} bytes; the limit is 1000. Turn a new rule into a check, or replace a line.`
+  agentGuide.length <= 360,
+  `AGENTS.md is ${agentGuide.length} bytes; the limit is 360. Turn a new rule into a check, or replace a line.`
 );
 assert(
   readFileSync(resolve(root, "CLAUDE.md"), "utf8") === "@AGENTS.md\n",
@@ -75,17 +75,14 @@ assert(
 );
 for (const file of worktreeFiles.filter((candidate) => existsSync(resolve(root, candidate)))) {
   assert(
-    !/(?:^|\/)(?:SKILL\.md|GEMINI\.md|AGENTS\.override\.md|\.cursorrules|copilot-instructions\.md)$|(?:^|\/)\.cursor\/|(?:^|\/)\.claude\/.*\.md$|.\/(?:AGENTS|CLAUDE)\.md$/.test(file),
+    !addsAgentInstructions(file),
     `${file} adds agent instructions outside AGENTS.md. Turn the rule into a check instead.`
   );
 }
 
-assert(
-  !trackedFiles.some(
-    (file) => file.endsWith(".dev.vars") || (/\.dev\.vars/.test(file) && !file.endsWith(".dev.vars.example"))
-  ),
-  "Local .dev.vars files must remain ignored; only .dev.vars.example may be tracked."
-);
+for (const file of trackedFiles) {
+  assert(!isLocalConfig(file), `${file} is local to an instance. Track a placeholder example instead.`);
+}
 const devVarsExample = readFileSync(resolve(root, "apps/web/.dev.vars.example"), "utf8");
 assert(
   devVarsExample.includes("GEMINI_API_KEY=replace_with_your_google_ai_studio_key"),

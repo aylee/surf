@@ -25,6 +25,8 @@ type MapKit = EventTarget & {
       isRotationEnabled: boolean;
       showsZoomControl: boolean;
       showsMapTypeControl: boolean;
+      isScrollEnabled: boolean;
+      isZoomEnabled: boolean;
     },
   ) => AppleMap;
 };
@@ -97,7 +99,14 @@ type Camera = {
   refresh: () => void;
 };
 
-export function useAppleMap(list: Break[], region: Region, width: number, height: number) {
+export function useAppleMap(
+  list: Break[],
+  region: Region,
+  width: number,
+  height: number,
+  inset = false,
+  enabled = true,
+) {
   const host = useRef<HTMLDivElement>(null);
   const camera = useRef<Camera | null>(null);
   const [view, setView] = useState<{ points: Map<string, Point>; satellite: boolean }>();
@@ -118,7 +127,13 @@ export function useAppleMap(list: Break[], region: Region, width: number, height
 
   useEffect(() => {
     const element = host.current;
-    if (unavailable || !element || !config.token.trim() || config.domain !== location.hostname)
+    if (
+      !enabled ||
+      unavailable ||
+      !element ||
+      !config.token.trim() ||
+      config.domain !== location.hostname
+    )
       return;
     const lifetime = new AbortController();
     const { signal } = lifetime;
@@ -173,7 +188,10 @@ export function useAppleMap(list: Break[], region: Region, width: number, height
           isRotationEnabled: false,
           showsZoomControl: false,
           showsMapTypeControl: false,
+          isScrollEnabled: !inset,
+          isZoomEnabled: !inset,
         });
+        if (inset) map.mapType = "satellite";
         map.addEventListener("error", fallback, { signal });
         map.addEventListener("region-change-start", start, { signal });
         map.addEventListener("region-change-end", end, { signal });

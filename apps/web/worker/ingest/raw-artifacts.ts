@@ -25,7 +25,7 @@ function requestUrl(input: RequestInfo | URL): string {
   return input.url;
 }
 
-async function arrayBufferWithLimit(
+export async function arrayBufferWithLimit(
   response: Response,
   maxBytes: number,
   budget: { bytes: number; limitBytes: number }

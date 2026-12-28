@@ -7,7 +7,7 @@
     "setup:local": "pnpm db:migrate:local && pnpm db:seed:local",
     "dev": "pnpm setup:local && pnpm dev:worker",
     "dev:ui": "vite --host 127.0.0.1 --port 5173",
-    "dev:worker": "pnpm build && wrangler dev --local --port 8787",
+    "dev:worker": "pnpm build && node scripts/local-worker.mjs",
     "build": "vite build",
     "check": "pnpm types:worker:check && tsc -p tsconfig.json --noEmit",
     "test": "pnpm test:unit && pnpm test:worker",

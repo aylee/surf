@@ -1,7 +1,12 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { stations } from "./Buoys";
 import { X } from "lucide-react";
-import { ForecastResponseSchema, ageForecastResponse, type ForecastResponse } from "@surf/contracts";
-import { clock, number, stamp, checkDelayed, type Break, type Notice } from "./model";
+import {
+  ForecastResponseSchema,
+  ageForecastResponse,
+  type ForecastResponse,
+} from "@surf/contracts";
+import { clock, number, stamp, checkDelayed, tides, type Break, type Notice } from "./model";
 
 export function Sheet({
   title,
@@ -16,7 +21,11 @@ export function Sheet({
   useEffect(() => {
     const modal = ref.current;
     modal?.showModal();
-    return () => modal?.close();
+    document.dispatchEvent(new Event("surf:dialogchange"));
+    return () => {
+      modal?.close();
+      document.dispatchEvent(new Event("surf:dialogchange"));
+    };
   }, []);
   return (
     <dialog
@@ -43,24 +52,50 @@ export function Alerts({ items, list }: { items: Notice[]; list: Break[] }) {
     <>
       {late.length > 0 && (
         <p className="late">
-          Alert check delayed or unavailable for {late.map((s) => s.spot.name).join(", ")}. Additional
-          alerts may apply.
+          Alert check delayed or unavailable for {late.map((s) => s.spot.name).join(", ")}.
+          Additional alerts may apply.
         </p>
       )}
-      {items.map(({ notice: n, spots }, i) => (
+      {items.map(({ notice: n, spots, zones }, i) => (
         <section className="alert" key={i}>
-          <strong>{n.headline}</strong>
+          <strong>{n.eventType || n.headline}</strong>
           <p>{spots.join(" · ")}</p>
           <small>
             {n.startsAt ? "From " + stamp(n.startsAt) : "Start unknown"} ·{" "}
             {n.endsAt ? "Until " + stamp(n.endsAt) : "End unknown"}
           </small>
+          {zones.map((zone) => (
+            <a
+              key={zone}
+              className="shore-link"
+              href={"https://forecast.weather.gov/MapClick.php?zoneid=" + zone}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              NWS near shore · {zone} ↗
+            </a>
+          ))}
+          {n.eventType && n.eventType !== n.headline && (
+            <details>
+              <summary>NWS headline</summary>
+              <p>{n.headline}</p>
+            </details>
+          )}
         </section>
       ))}
-      <p>Last successful check or attempt</p>
+      <h3>Alert coverage</h3>
       {list.map(({ spot, day }) => (
         <div key={spot.id} className="datum">
-          <span>{spot.name}</span>
+          <span>
+            {spot.name}
+            <small className="zone-note">
+              {!day?.alertCheck || day.alertCheck.status === "unknown"
+                ? "Coverage unknown"
+                : day.alertCheck.shoreZone
+                  ? "Marine point + " + day.alertCheck.shoreZone
+                  : "Forecast point only"}
+            </small>
+          </span>
           <span>
             {stamp(day?.alertCheck?.checkedAt)} · {day?.alertCheck?.status ?? "unknown"}
           </span>
@@ -74,70 +109,90 @@ export function Alerts({ items, list }: { items: Notice[]; list: Break[] }) {
     </>
   );
 }
-export function Evidence({
-  current,
-  at,
-  now,
-  reload,
-}: {
-  current: Break;
-  at: number;
-  now: Date;
-  reload: () => void;
-}) {
-  const { spot, day, window: w } = current;
-  const [detail, setDetail] = useState<ForecastResponse | null>();
+type Matched = { key: string; refresh: number; previous: boolean; detail: ForecastResponse | null };
+export function useDetail(current: Break | undefined, enabled: boolean, refresh: number) {
+  const spotId = current?.spot.id;
+  const generation = current?.day?.generationId;
+  const issued = current?.day?.generatedAt;
+  const key = JSON.stringify([spotId, generation, issued]);
+  const [match, setMatch] = useState<Matched>();
   useEffect(() => {
+    if (!enabled || !spotId || !generation || !issued) return;
+    if (match?.key === key && match.refresh === refresh && match.detail) return;
     const request = new AbortController();
-    setDetail(undefined);
+    const timer = setTimeout(() => request.abort("timeout"), 15000);
     async function read() {
       for (let attempt = 0; attempt < 2; attempt++) {
-        const response = await fetch(`/api/forecast/${encodeURIComponent(spot.id)}?interval=1h`, {
+        const response = await fetch(`/api/forecast/${encodeURIComponent(spotId!)}?interval=1h`, {
           signal: request.signal,
           cache: "no-store",
         });
         if (!response.ok) continue;
         const result = ForecastResponseSchema.parse(await response.json());
-        const generation = response.headers.get("ETag")?.replace(/^W\//, "");
+        const etag = response.headers.get("ETag")?.replace(/^W\//, "");
         if (
-          generation === JSON.stringify(day?.generationId) &&
-          result.spot.id === spot.id &&
-          result.generatedAt === day?.generatedAt
-        ) {
-          if (!request.signal.aborted) setDetail(result);
-          return;
-        }
+          etag === JSON.stringify(generation) &&
+          result.spot.id === spotId &&
+          result.generatedAt === issued
+        )
+          return result;
       }
-      if (!request.signal.aborted) setDetail(null);
+      return null;
     }
-    if (day?.generatedAt)
-      void read().catch(() => {
-        if (!request.signal.aborted) setDetail(null);
+    void read()
+      .catch(() => null)
+      .then((detail) => {
+        if (!request.signal.aborted || request.signal.reason === "timeout")
+          setMatch((last) => {
+            if (!detail && last?.key === key && last.detail)
+              return { ...last, refresh, previous: true };
+            return { key, refresh, detail, previous: false };
+          });
+        clearTimeout(timer);
       });
-    else setDetail(null);
-    return () => request.abort();
-  }, [spot.id, day?.generatedAt, day?.generationId]);
-  const payload =
-    detail && detail.generatedAt === day?.generatedAt && detail.spot.id === spot.id
-      ? ageForecastResponse(detail, now)
-      : null;
+    return () => {
+      clearTimeout(timer);
+      request.abort();
+    };
+  }, [enabled, key, refresh, spotId, generation, issued]);
+  return {
+    detail: !issued || !generation ? null : match?.key === key ? match.detail : undefined,
+    previous: match?.key === key && match.previous,
+    // Only the outlook can carry across a date change. Evidence still needs a matching issue.
+    lastOutlook: !current?.day && match?.detail?.spot.id === spotId ? match?.detail : null,
+  };
+}
+
+export function Evidence({
+  current,
+  at,
+  now,
+  reload,
+  detail,
+}: {
+  current: Break;
+  at: number;
+  now: Date;
+  reload: () => void;
+  detail: ForecastResponse | undefined | null;
+}) {
+  const { spot, day, window: w } = current;
+  const { ref, local, referenceTurns, localTurns } = tides(current);
+  const payload = detail && ageForecastResponse(detail, now);
   const full = payload?.windows.find((item) => Date.parse(item.forecastAt) === at);
   const waves = w?.waveState,
     prov = full?.waveProvenance,
     swell = w?.regionalSwell,
     sun = day?.sunPhases;
-  const rows = (items: [string, ReactNode][]) =>
+  const cdip = prov?.sourceId === "cdip:mop-forecast";
+  const rows = (items: (readonly [string, ReactNode])[]) =>
     items.map(([name, value]) => (
       <div key={name} className="datum">
         <span>{name}</span>
         <strong>{value}</strong>
       </div>
     ));
-  const observations = payload?.observations?.length
-    ? payload.observations
-    : payload?.observation
-      ? [payload.observation]
-      : [];
+  const observations = stations(payload);
   return (
     <>
       <div className="eyebrow">{stamp(new Date(at).toISOString())}</div>
@@ -157,9 +212,18 @@ export function Evidence({
           <h3>Wave model · {waves.semantics.replaceAll("_", " ")}</h3>
           {rows([
             ["Provider", prov?.provider ?? "—"],
-            ["Model updated", stamp(prov?.sourceUpdatedAt)],
-            ["Valid", stamp(waves.validFrom) + " – " + clock(Date.parse(waves.validTo), true)],
-            ["Resolution", waves.sourceResolutionHours + "h"],
+            [cdip ? "File updated" : "Model updated", stamp(prov?.sourceUpdatedAt)],
+            ...(cdip
+              ? ([
+                  ["CDIP publication", stamp(prov?.sourceIssuedAt)],
+                  ["Series start", stamp(prov?.seriesStartAt ?? prov?.modelCycleAt)],
+                ] as const)
+              : []),
+            [
+              cdip ? "Sample shown" : "Valid",
+              stamp(waves.validFrom) + " – " + clock(Date.parse(waves.validTo), true),
+            ],
+            [cdip ? "Sample interval" : "Resolution", waves.sourceResolutionHours + "h"],
             ["Raw significant height", number(prov?.rawSignificantHeightFt, 1) + " ft"],
             [
               waves.semantics === "nws_fallback"
@@ -169,14 +233,29 @@ export function Evidence({
             ],
             ["Calibration", waves.calibrationStatus.replaceAll("_", " ")],
             ["Exposure factor", number(prov?.exposureScale ?? prov?.breakingHeightScale, 2)],
-            ["Model cycle", stamp(prov?.modelCycleAt)],
+            ...(!cdip && prov?.modelCycleAt
+              ? ([["Model cycle", stamp(prov.modelCycleAt)]] as const)
+              : []),
             ["Confidence (heuristic)", w?.confidence + " / 100"],
           ])}
+          {cdip && (
+            <p>
+              {prov.sourceIssuedAt
+                ? "Confidence uses the time from CDIP publication to this hour."
+                : prov.seriesStartAt
+                  ? "CDIP publication time is missing. Confidence uses the time from Surf’s forecast to this hour."
+                  : "This forecast counts lead time from the start of CDIP’s series. That can include days before the file was published."}{" "}
+              The confidence score is a guide, not an observed probability.
+            </p>
+          )}
           <p>
             {waves.semantics === "nws_fallback"
               ? "Surf bands use a scaled grid estimate."
               : "Surf bands use modeled significant height at a nearby point. Breaking face height is unmeasured."}{" "}
-            Values hold for the model interval. Arrows point in the direction of travel.
+            {cdip
+              ? "Surf repeats the sample at the start of each slot until the next slot. The display interval is not a measurement duration."
+              : "Values hold for the model interval."}{" "}
+            Arrows point in the direction of travel.
           </p>
         </>
       )}
@@ -205,34 +284,45 @@ export function Evidence({
       )}
       <h3>Tides & daylight</h3>
       {rows([
-        [
-          "NOAA CO-OPS · MLLW",
-          spot.sourceMap.coopsTide.name + " · " + spot.sourceMap.coopsTide.stationId,
-        ],
-        ...(day?.tideEvents ?? []).map((event): [string, string] => [
+        ["Hourly curve · NOAA MLLW", ref.name + " · " + ref.stationId],
+        ...referenceTurns.map((event): [string, string] => [
           stamp(event.eventAt),
           event.type + " · " + number(event.heightFtMllw, 1) + " ft",
         ]),
+        ...(local
+          ? [
+              ["Local high & low · MLLW", local.name + " · " + local.stationId] as [string, string],
+              ...(localTurns.length
+                ? localTurns.map((event): [string, string] => [
+                    stamp(event.eventAt),
+                    event.type + " · " + number(event.heightFtMllw, 1) + " ft",
+                  ])
+                : [["Local predictions", "Unavailable"] as [string, string]]),
+            ]
+          : []),
         ["Sunrise", stamp(sun?.sunrise)],
         ["Sunset", stamp(sun?.sunset)],
       ])}
       <h3>Observations · latest at publication</h3>
       {observations.length ? (
-        observations.map((o) => (
-          <div key={o.stationId} className="datum">
-            <span>
-              {o.stationId}
-              <br />
-              {stamp(o.observedAt)}
-            </span>
-            <strong>
-              {number(o.waveHeightFt, 1)} ft · {number(o.dominantPeriodSec, 1)} s<br />
-              {number(o.waterTempF)} °F water
-            </strong>
-          </div>
+        observations.map((history) => (
+          <details key={history[0]!.stationId}>
+            <summary>
+              {history[0]!.stationId} · {stamp(history[0]!.observedAt)} · {history.length} readings
+            </summary>
+            {history.map((o) => (
+              <div key={o.observedAt} className="datum">
+                <span>{stamp(o.observedAt)}</span>
+                <strong>
+                  {number(o.waveHeightFt, 1)} ft · {number(o.dominantPeriodSec, 1)} s<br />
+                  {number(o.waterTempF)} °F water
+                </strong>
+              </div>
+            ))}
+          </details>
         ))
       ) : (
-        <p>Buoy observations unavailable.</p>
+        <p>Station observations unavailable.</p>
       )}
       <h3>Source updates</h3>
       {full?.sourceFreshness?.map((s, i) => (
@@ -250,22 +340,31 @@ export function Evidence({
         </div>
       ))}
       <div className="datum">
-        <span>NWS alerts</span>
+        <span>
+          NWS alerts
+          {day?.alertCheck?.shoreZone && (
+            <small className="zone-note">Marine point + {day.alertCheck.shoreZone}</small>
+          )}
+        </span>
         <span>
           {stamp(day?.alertCheck?.checkedAt)} · {checkDelayed(current) ? "delayed" : "checked"}
         </span>
       </div>
       {full?.caveats
-        .filter((c) => !c.startsWith("Active NWS hazard:"))
+        .filter(
+          (c) =>
+            !c.startsWith("Active NWS hazard:") &&
+            !(cdip && c.startsWith("Direct CDIP confidence uses the source model cycle")),
+        )
         .map((c) => (
           <p key={c}>{c}</p>
         ))}
       <p>
-        Personal surf planning only. Check local conditions and official advisories. Photos are
+        Personal surf planning only. Check local conditions and official advisories. Coastal art is
         illustrative.
       </p>
       <p>
-        <a href="/surf/credits.txt">Data, map & photo credits</a> ·{" "}
+        <a href="/surf/credits.txt">Data, map & art credits</a> ·{" "}
         <a href="https://www.weather.gov/mtr/" target="_blank" rel="noopener noreferrer">
           NWS
         </a>

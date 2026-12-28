@@ -147,11 +147,10 @@ and [Logfire OTLP documentation](https://logfire.pydantic.dev/docs/how-to-guides
 
 Production needs the Worker secret `INGEST_TOKEN` and the same value in
 `SURF_INGEST_TOKEN`, from the shell or the ignored root `.env`. Run
-`chmod 600 .env` before you put a credential in it:
+`chmod 600 .env` before you put a credential in it.
 
 ```bash
 export SURF_BASE_URL=https://your-worker.your-subdomain.workers.dev
-export SURF_INGEST_TOKEN=<secret>
 pnpm ingest:remote
 ```
 
@@ -204,7 +203,7 @@ result validation failure cannot remove these rows.
 ## Analysis failure
 
 `/brief` returns `published`, `pending` or `unavailable`. Never replace `pending`
-or `unavailable` with deterministic prose. The Forecast tab stays the fallback.
+or `unavailable` with deterministic prose. The charts run independently of `/brief`.
 
 1. Inspect ledger metadata only, not stored prompts or snapshots:
 

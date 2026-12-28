@@ -158,11 +158,11 @@ file. Never paste it into a script or a GitHub issue.
 
 ### 5. Populate and verify
 
-Use the URL that setup printed:
+Load `SURF_INGEST_TOKEN` from that private environment or the ignored root
+`.env` (mode `0600`). Use the URL that setup printed.
 
 ```bash
 export SURF_BASE_URL=https://your-worker.your-subdomain.workers.dev
-export SURF_INGEST_TOKEN=<matching-secret-in-your-shell>
 pnpm ingest:remote
 pnpm smoke:cloudflare
 ```

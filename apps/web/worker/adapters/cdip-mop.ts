@@ -7,11 +7,7 @@ import { PUBLIC_FEED_USER_AGENT } from "./http";
 export const CDIP_MOP_SOURCE_ID = "cdip:mop-forecast";
 export const CDIP_MOP_DOCUMENTATION_URL =
   "https://cdip.ucsd.edu/documents/index/product_docs/mops/mop_intro.html";
-// MOP forecast files are rewritten with each model run, several times daily.
-// Cadence is declared against the source-file update timestamp (HTTP
-// Last-Modified, retained as
-// `http_last_modified_source_update_not_model_cycle`); the physics
-// `model_cycle_at` remains the lead-hour authority and is not re-judged here.
+// Cadence follows the file update. The series can begin days before publication.
 export const CDIP_MOP_EXPECTED_CADENCE_MINUTES = 360;
 export const CDIP_MOP_GRACE_MINUTES = 180;
 
@@ -44,7 +40,9 @@ export type CdipMopForecastRow = {
   sourceFileUrl: string;
   sourceUpdatedAt: string;
   sourceTimestampSemantics: "http_last_modified_source_update_not_model_cycle";
+  /** Legacy D1 key for the series start, paired with the series-relative leadHour. */
   modelCycleAt: string;
+  sourceIssuedAt?: string | null;
   modelPointId: string;
   modelPointLat: number;
   modelPointLon: number;
@@ -200,7 +198,7 @@ export function parseCdipMopAscii(text: string): ParsedCdipMopAscii {
   return { declaredRowCount, skippedRowCount, missingMeanDirectionCount, samples };
 }
 
-export function parseCdipMopModelCycleAt(text: string): string {
+function parseSeriesStartAt(text: string): string {
   const historyMatches = [
     ...text.matchAll(/String\s+history\s+"((?:[^"\\]|\\.)*)"\s*;/g)
   ];
@@ -208,30 +206,66 @@ export function parseCdipMopModelCycleAt(text: string): string {
     throw new Error(`CDIP DAS expected exactly one NC_GLOBAL history attribute; found ${historyMatches.length}.`);
   }
   const history = historyMatches[0]?.[1] ?? "";
-  const cycleMatches = [
+  const starts = [
     ...history.matchAll(/(?:^|\s)-s\s+(\d{12})(?=\s|$)/g)
   ];
-  if (cycleMatches.length !== 1) {
-    throw new Error(`CDIP DAS expected exactly one runtime -s YYYYMMDDHHMM cycle; found ${cycleMatches.length}.`);
+  if (starts.length !== 1) {
+    throw new Error(`CDIP DAS expected exactly one runtime -s YYYYMMDDHHMM series start; found ${starts.length}.`);
   }
 
-  const value = cycleMatches[0]?.[1] ?? "";
+  const value = starts[0]?.[1] ?? "";
   const year = Number(value.slice(0, 4));
   const month = Number(value.slice(4, 6));
   const day = Number(value.slice(6, 8));
   const hour = Number(value.slice(8, 10));
   const minute = Number(value.slice(10, 12));
-  const cycle = new Date(Date.UTC(year, month - 1, day, hour, minute));
+  const start = new Date(Date.UTC(year, month - 1, day, hour, minute));
   if (
-    cycle.getUTCFullYear() !== year ||
-    cycle.getUTCMonth() !== month - 1 ||
-    cycle.getUTCDate() !== day ||
-    cycle.getUTCHours() !== hour ||
-    cycle.getUTCMinutes() !== minute
+    start.getUTCFullYear() !== year ||
+    start.getUTCMonth() !== month - 1 ||
+    start.getUTCDate() !== day ||
+    start.getUTCHours() !== hour ||
+    start.getUTCMinutes() !== minute
   ) {
-    throw new Error(`CDIP DAS runtime cycle ${value} is not a valid UTC timestamp.`);
+    throw new Error(`CDIP DAS series start ${value} is not a valid UTC timestamp.`);
   }
-  return cycle.toISOString();
+  return start.toISOString();
+}
+
+// Require an exact UTC instant. Date.parse alone accepts rollover dates and local time.
+export function cdipIssueAt(value: unknown, asOfMs: number): string | null {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/.test(value)) return null;
+  const ms = Date.parse(value);
+  if (!Number.isFinite(ms) || !(ms <= asOfMs)) return null;
+  const iso = new Date(ms).toISOString();
+  return iso.slice(0, 19) === value.slice(0, 19) ? iso : null;
+}
+
+class CdipVersionChanged extends Error {}
+
+function parseCdipMetadata(text: string, pointId: string, updatedAt: string, asOfMs: number) {
+  const globals = [...text.matchAll(/\bNC_GLOBAL\s*\{([^{}]*)\}/g)];
+  if (globals.length !== 1) throw new Error("CDIP DAS expected exactly one NC_GLOBAL block.");
+  const attributes = globals[0]![1]!;
+  const seriesStartAt = parseSeriesStartAt(attributes);
+  // The history prose also mentions date_modified. Count declarations only.
+  const attribute = (name: string) => {
+    const declarations = [...attributes.matchAll(new RegExp(`(?:^|;)\\s*(\\w+)\\s+${name}\\s+([^;]*)(?=;)`, "g"))];
+    return declarations.length === 1 && declarations[0]![1] === "String"
+      ? /^"([^"]+)"$/.exec(declarations[0]![2]!.trim())?.[1]
+      : undefined;
+  };
+  if (attribute("MOP_output_site_definitions") !== pointId ||
+      attribute("MOP_initialization_file") !== "WW3_forecast.INPUT") {
+    throw new Error(`CDIP DAS expected the forecast product for ${pointId}.`);
+  }
+  const modified = cdipIssueAt(attribute("date_modified"), asOfMs);
+  // Last-Modified has whole-second precision. Never splice two rolling file versions.
+  if (!modified) throw new Error("CDIP DAS missing a valid date_modified.");
+  if (Math.floor(Date.parse(modified) / 1000) * 1000 !== Date.parse(updatedAt)) {
+    throw new CdipVersionChanged("CDIP DAS date_modified does not match the forecast file Last-Modified.");
+  }
+  return { seriesStartAt, sourceIssuedAt: cdipIssueAt(attribute("date_issued"), Date.parse(modified)) };
 }
 
 async function readTextWithLimit(response: Response, label: string): Promise<string> {
@@ -259,11 +293,11 @@ async function readTextWithLimit(response: Response, label: string): Promise<str
   return parts.join("");
 }
 
-function sourceUpdatedAtFromHeader(response: Response): string | null {
+function sourceUpdatedAtFromHeader(response: Response, asOfMs: number): string | null {
   const value = response.headers.get("last-modified");
   if (!value) return null;
   const parsed = new Date(value);
-  return Number.isNaN(parsed.getTime()) ? null : parsed.toISOString();
+  return parsed.getTime() <= asOfMs && parsed.toUTCString() === value ? parsed.toISOString() : null;
 }
 
 function round(value: number, digits = 5): number {
@@ -276,7 +310,9 @@ async function fetchSpotForecast(
   spot: NorcalSpotProfile,
   now: Date,
   horizonHours: number,
-  horizonEndMs: number
+  horizonEndMs: number,
+  windowStartMs: number,
+  retryRotation = true
 ): Promise<SpotFetchResult> {
   const point = spot.sourceMap.cdipMop.modelPoint;
   if (!point) throw new Error(`CDIP MOP fetch called for unmapped spot ${spot.id}.`);
@@ -302,67 +338,51 @@ async function fetchSpotForecast(
   });
 
   try {
-    const response = await fetcher(requestUrl, {
-      headers: {
-        Accept: "text/plain",
-        "User-Agent": PUBLIC_FEED_USER_AGENT
-      }
-    });
-    if (!response.ok) {
-      return failed([`CDIP MOP ${point.id} bulk forecast returned HTTP ${response.status}`]);
-    }
-
-    const dasResponse = await fetcher(metadataUrl, {
-      headers: {
-        Accept: "text/plain",
-        "User-Agent": PUBLIC_FEED_USER_AGENT
-      }
-    });
+    // Read the rolling metadata first, then the data and its update clock. This
+    // brackets the bulk read without an extra request in each source batch.
+    const headers = { Accept: "text/plain", "User-Agent": PUBLIC_FEED_USER_AGENT };
+    const dasResponse = await fetcher(metadataUrl, { headers });
     if (!dasResponse.ok) {
       return failed([`CDIP MOP ${point.id} DAS metadata returned HTTP ${dasResponse.status}`]);
     }
-    const [asciiText, dasText] = await Promise.all([
-      readTextWithLimit(response, "CDIP ASCII"),
-      readTextWithLimit(dasResponse, "CDIP DAS")
-    ]);
-    const modelCycleAt = parseCdipMopModelCycleAt(dasText);
+    const dasText = await readTextWithLimit(dasResponse, "CDIP DAS");
+    const response = await fetcher(requestUrl, { headers });
+    if (!response.ok) {
+      return failed([`CDIP MOP ${point.id} bulk forecast returned HTTP ${response.status}`]);
+    }
+    const asciiText = await readTextWithLimit(response, "CDIP ASCII");
 
-    let sourceUpdatedAt = sourceUpdatedAtFromHeader(response);
-    if (!sourceUpdatedAt) {
-      const fileResponse = await fetcher(sourceFileUrl, {
+    let fileResponse = response;
+    if (!response.headers.has("last-modified")) {
+      fileResponse = await fetcher(sourceFileUrl, {
         method: "HEAD",
         headers: { "User-Agent": PUBLIC_FEED_USER_AGENT }
       });
       if (!fileResponse.ok) {
-        return failed(
-          [`CDIP MOP ${point.id} source-file metadata returned HTTP ${fileResponse.status}`],
-          [],
-          null,
-          modelCycleAt
-        );
+        return failed([`CDIP MOP ${point.id} source-file metadata returned HTTP ${fileResponse.status}`]);
       }
-      sourceUpdatedAt = sourceUpdatedAtFromHeader(fileResponse);
     }
+    const sourceUpdatedAt = sourceUpdatedAtFromHeader(fileResponse, now.getTime());
     if (!sourceUpdatedAt) {
-      return failed(
-        [],
-        [
-          {
-            code: "cdip_mop_source_update_missing",
-            message: `CDIP MOP ${point.id} omitted a valid Last-Modified source-file timestamp.`
-          }
-        ],
-        null,
-        modelCycleAt
-      );
+      return failed([], [{
+        code: "cdip_mop_source_update_missing",
+        message: `CDIP MOP ${point.id} omitted a valid Last-Modified source-file timestamp.`
+      }]);
     }
 
+    const { seriesStartAt: modelCycleAt, sourceIssuedAt } = parseCdipMetadata(
+      dasText, point.id, sourceUpdatedAt, now.getTime()
+    );
+    const datasets = [...asciiText.matchAll(/^\s*}\s+\/?([^\s;]+\.nc);\s*$/gm)];
+    if (datasets.length !== 1 || datasets[0]![1] !== `cdip/model/MOP_alongshore/${point.id}_forecast.nc`) {
+      throw new Error(`CDIP ASCII expected the forecast product for ${point.id}.`);
+    }
     const parsed = parseCdipMopAscii(asciiText);
-    const startMs = now.getTime() - THREE_HOURS_MS;
+    const startMs = windowStartMs - THREE_HOURS_MS;
     const endMs = horizonEndMs;
-    const modelCycleMs = new Date(modelCycleAt).getTime();
-    if (parsed.samples.some((sample) => sample.epochSeconds * 1000 < modelCycleMs)) {
-      throw new Error(`CDIP MOP ${point.id} contained a forecast time before its runtime cycle.`);
+    const seriesStartMs = Date.parse(modelCycleAt);
+    if (parsed.samples.some((sample) => sample.epochSeconds * 1000 < seriesStartMs)) {
+      throw new Error(`CDIP MOP ${point.id} contained a forecast time before its series start.`);
     }
     let transformFailureCount = 0;
     const rows = parsed.samples.flatMap((sample): CdipMopForecastRow[] => {
@@ -395,6 +415,7 @@ async function fetchSpotForecast(
           sourceUpdatedAt,
           sourceTimestampSemantics: "http_last_modified_source_update_not_model_cycle",
           modelCycleAt,
+          sourceIssuedAt,
           modelPointId: point.id,
           modelPointLat: point.lat,
           modelPointLon: point.lon,
@@ -402,7 +423,7 @@ async function fetchSpotForecast(
           modelPointShoreNormalDeg: point.shoreNormalDeg,
           pointRelationship: point.relationship,
           forecastAt: new Date(forecastMs).toISOString(),
-          leadHour: Math.round((forecastMs - modelCycleMs) / (60 * 60 * 1000)),
+          leadHour: Math.round((forecastMs - seriesStartMs) / (60 * 60 * 1000)),
           significantHeightM: sample.significantHeightM,
           nearshoreHeightM,
           exposureAdjustedPointHeightM,
@@ -422,7 +443,7 @@ async function fetchSpotForecast(
         }
       ];
     });
-    if (rows.length === 0) {
+    if (!rows.some((row) => Date.parse(row.forecastAt) >= now.getTime() - THREE_HOURS_MS)) {
       return failed(
         [`CDIP MOP ${point.id} returned no usable rows for the ${horizonHours}-hour horizon.`],
         [],
@@ -482,6 +503,10 @@ async function fetchSpotForecast(
       errors: []
     };
   } catch (error) {
+    // Discard both halves of a rotating file. Keep the same as-of cutoff.
+    if (retryRotation && error instanceof CdipVersionChanged) {
+      return fetchSpotForecast(fetcher, spot, now, horizonHours, horizonEndMs, windowStartMs, false);
+    }
     return failed([`CDIP MOP ${point.id}: ${errorMessage(error)}`]);
   }
 }
@@ -491,6 +516,7 @@ export async function fetchCdipMopForecastsForSpots(
   options: {
     fetcher?: SourceFetch;
     now?: Date;
+    windowStart?: Date;
     horizonHours?: number;
     horizonEndAt?: string;
   } = {}
@@ -498,6 +524,10 @@ export async function fetchCdipMopForecastsForSpots(
   const fetchedAt = new Date().toISOString();
   const fetcher = options.fetcher ?? globalThis.fetch.bind(globalThis);
   const now = options.now ?? new Date();
+  const windowStartMs = (options.windowStart ?? now).getTime();
+  if (!Number.isFinite(windowStartMs) || windowStartMs > now.getTime()) {
+    throw new Error("CDIP MOP windowStart must be a valid instant at or before now");
+  }
   const horizonHours = options.horizonHours ?? 120;
   const horizonEndMs = options.horizonEndAt === undefined
     ? now.getTime() + horizonHours * 60 * 60 * 1000
@@ -508,7 +538,7 @@ export async function fetchCdipMopForecastsForSpots(
   const configured = spots.filter((spot) => spot.sourceMap.cdipMop.modelPoint !== null);
   const unavailable = spots.filter((spot) => spot.sourceMap.cdipMop.modelPoint === null);
   const results = await Promise.all(
-    configured.map((spot) => fetchSpotForecast(fetcher, spot, now, horizonHours, horizonEndMs))
+    configured.map((spot) => fetchSpotForecast(fetcher, spot, now, horizonHours, horizonEndMs, windowStartMs))
   );
   const caveats: SourceCaveat[] = results.flatMap((result) => result.caveats);
   for (const spot of unavailable) {
