@@ -45,7 +45,7 @@ function requestUrl(input: RequestInfo | URL): string {
   return input.url;
 }
 
-function countingWorstCaseFetcher(requests: ProviderRequest[]): typeof fetch {
+function countingWorstCaseFetcher(requests: ProviderRequest[], rejectSpectra = false): typeof fetch {
   return (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = requestUrl(input);
     const method = (init?.method ?? "GET").toUpperCase();
@@ -66,6 +66,7 @@ function countingWorstCaseFetcher(requests: ProviderRequest[]): typeof fetch {
       return Response.json({ features: [] });
     }
     if (parsed.hostname.endsWith("cdip.ucsd.edu")) {
+      if (rejectSpectra && url.includes("waveEnergyDensity")) return new Response(null, { status: 400 });
       const body =
         method === "HEAD"
           ? null
@@ -130,7 +131,9 @@ function expectedRequestsForBatch(
       const point = spot.sourceMap.cdipMop.modelPoint;
       return point
         ? [
-            { method: "GET", url: point.forecastAsciiUrl },
+            { method: "GET", url: point.forecastAsciiUrl +
+              ",metaWaterDepth,waveFrequency,waveBandwidth,waveFrequencyFlagPrimary,waveFrequencyFlagSecondary" +
+              ",waveFlagPrimary,waveFlagSecondary,waveEnergyDensity,waveModelBinInputCoverage" },
             { method: "GET", url: point.forecastDasUrl },
             { method: "HEAD", url: point.forecastFileUrl }
           ]
@@ -370,7 +373,7 @@ describe("configured source batches", () => {
     }
   );
 
-  it("keeps every configured five-provider attempt below the Free Worker request ceiling", async () => {
+  it.each([false, true])("keeps each five-provider attempt under the request ceiling (spectral fallback %s)", async (fallback) => {
     const totals: number[] = [];
 
     for (const batch of NORCAL_SOURCE_BATCHES) {
@@ -385,7 +388,7 @@ describe("configured source batches", () => {
         )
       ];
       const requests: ProviderRequest[] = [];
-      const fetcher = countingWorstCaseFetcher(requests);
+      const fetcher = countingWorstCaseFetcher(requests, fallback);
       const horizon = sourceProviderHorizon(NOW, spots);
 
       await fetchCoopsTidePredictionsForSpots(spots, {
@@ -410,6 +413,12 @@ describe("configured source batches", () => {
       await fetchNdbcRealtimeObservationsForStations(stationIds, { fetcher, now: NOW });
 
       const expected = expectedRequestsForBatch(spots, new Date(horizon.endAt));
+      if (fallback) {
+        for (const { sourceMap } of spots) {
+          const point = sourceMap.cdipMop.modelPoint;
+          if (point) expected.push({ method: "GET", url: point.forecastAsciiUrl });
+        }
+      }
       expect(requests.map(requestLabel).sort(), batch.batchKey).toEqual(
         expected.map(requestLabel).sort()
       );
@@ -417,6 +426,6 @@ describe("configured source batches", () => {
       totals.push(requests.length);
     }
 
-    expect(totals).toEqual([38, 39, 26, 26]);
+    expect(totals).toEqual(fallback ? [42, 42, 29, 29] : [38, 39, 26, 26]);
   });
 });

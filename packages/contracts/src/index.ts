@@ -152,7 +152,16 @@ export const WindowResolutionSchema = z.object({
 
 export type WindowResolution = z.infer<typeof WindowResolutionSchema>;
 
+export const PointPowerSchema = z.object({
+  modelPointId: z.string().regex(/^[A-Z]{2}\d{3}$/),
+  kwPerM: z.number().positive(),
+  /** Percentage of total wave power in bands centered at periods of at least 12 s. */
+  longPeriodPct: z.number().min(0).max(100)
+});
+export type PointPower = z.infer<typeof PointPowerSchema>;
+
 export const WaveStateSchema = z.object({
+  pointPower: PointPowerSchema.optional().catch(undefined),
   semantics: WaveSemanticsSchema,
   calibrationStatus: CalibrationStatusSchema,
   validFrom: z.string(),

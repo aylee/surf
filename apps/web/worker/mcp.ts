@@ -69,6 +69,7 @@ const readOnly = {
 const units = {
   waveHeight: "ft",
   wavePeriod: "s",
+  pointPower: "Unscaled CDIP model power in kW/m of crest and the percentage from periods of 12 s or longer",
   direction: "degrees true, coming from",
   windSpeed: "kt",
   tideHeight: "ft above MLLW",
@@ -182,6 +183,8 @@ function planningSample(w: Omit<CoastWindow, "forecastAt" | "weatherSummary">) {
   return {
     waveHeightFt: w.waveHeightFt,
     waveBasis: state?.semantics ?? null,
+    powerKwPerM: state?.pointPower?.kwPerM ?? null,
+    power12sPct: state?.pointPower?.longPeriodPct ?? null,
     calibration: state?.calibrationStatus ?? null,
     validFrom: state?.validFrom ?? null,
     validTo: state?.validTo ?? null,
@@ -289,11 +292,10 @@ function createSurfServer(read: ForecastReader, origin: string, now: Date, asset
       });
       const timestamps = day.hours.filter((time) => time >= range.startAt && time < range.endAt);
       const summary = [
-        `Hourly surf forecast for ${date}. See structuredContent for the selected samples and evidence.`,
+        `${date} · See structuredContent for evidence.`,
         ...coast.spots.map(
           (spot) =>
-            `${getSpotProfile(spot.spotId).name}: ${spot.windows.length}/${timestamps.length} samples. ` +
-            selectionUrl(origin, spot.spotId, range.startAt, spot.generatedAt),
+            `${getSpotProfile(spot.spotId).name} · ${spot.windows.length}/${timestamps.length} samples`,
         ),
       ].join("\n");
       const forecast = {

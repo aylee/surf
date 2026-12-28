@@ -28,6 +28,7 @@ export function hoursOf(date: string) {
 }
 export type View = "atlas" | "table" | "graph";
 export type Selection = {
+  swell?: boolean;
   issue?: string;
   unavailable?: boolean;
   spot: string;
@@ -160,6 +161,7 @@ export function readSelection(search: string, now = new Date()): Selection {
       : moveDay(now.getTime(), date);
   const v = q.get("view");
   return {
+    ...(q.get("swell") === "1" && { swell: true }),
     unavailable,
     issue: !unavailable && Number.isFinite(issue) ? new Date(issue).toISOString() : undefined,
     spot: q.get("spot") || "obsf-north",
@@ -184,6 +186,7 @@ export function selectionUrl(s: Selection) {
     at: new Date(s.at).toISOString(),
   });
   if (s.compare) q.set("compare", "1");
+  if (s.swell) q.set("swell", "1");
   if (s.issue) q.set("issue", s.issue);
   return "?" + q;
 }

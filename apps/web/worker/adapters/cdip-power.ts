@@ -1,0 +1,102 @@
+import type { PointPower } from "@surf/contracts";
+import { wavePowerCalculator } from "@surf/forecast-core";
+
+export const POWER_VARIABLES = [
+  "metaWaterDepth", "waveFrequency", "waveBandwidth", "waveFrequencyFlagPrimary",
+  "waveFrequencyFlagSecondary", "waveFlagPrimary", "waveFlagSecondary",
+  "waveEnergyDensity", "waveModelBinInputCoverage"
+];
+
+const BANDS = 28;
+const numeric = (line: string) => line.split(",").map((token) =>
+  /^[+-]?\d+(?:\.\d*)?(?:[eE][+-]?\d+)?$/.test(token.trim()) ? Number(token) : NaN
+);
+
+function requireGrid(ok: boolean): asserts ok {
+  if (!ok) throw new Error("Incompatible CDIP spectrum");
+}
+
+/** Read OPeNDAP grids from the same bounded ASCII body as the bulk data.
+ * Keep the original time indices until after QC so a skipped bulk row cannot shift spectra. */
+export function cdipPower(
+  text: string,
+  das: string,
+  point: { id: string; waterDepthM: number },
+  times: number[],
+  heights: number[]
+): (PointPower | undefined)[] {
+  try {
+    const check = (name: string, expected: Record<string, string>) => {
+      const fields = [...das.matchAll(new RegExp(`\\b${name}\\s*\\{([^{}]*)\\}`, "g"))];
+      requireGrid(fields.length === 1);
+      const attributes = fields[0]![1]!.split(";").map((line) => line.trim());
+      for (const [key, value] of Object.entries(expected)) {
+        const matches = attributes.filter((line) => line.split(/\s+/)[1] === key);
+        requireGrid(matches.length === 1 && matches[0] === (key === "flag_values"
+          ? `Byte ${key} ${value}` : `String ${key} "${value}"`));
+      }
+      requireGrid(!/\b(scale_factor|add_offset)\b/.test(fields[0]![1]!));
+    };
+    check("waveFrequency", { units: "hertz" });
+    check("waveBandwidth", { units: "hertz" });
+    check("metaWaterDepth", { units: "meter" });
+    check("waveEnergyDensity", {
+      units: "meter^2 second", standard_name: "sea_surface_wave_variance_spectral_density"
+    });
+    for (const key of ["waveFlagPrimary", "waveFrequencyFlagPrimary"]) {
+      check(key, { flag_values: "1, 2, 3, 4, 9", flag_meanings: "good not_evaluated questionable bad missing" });
+    }
+    check("waveFlagSecondary", { flag_values: "0, 1, 2", flag_meanings: "unspecified insufficient_input low_energy" });
+    check("waveFrequencyFlagSecondary", { flag_values: "0, 1", flag_meanings: "unspecified out_of_range" });
+    const sections = new Map<string, string[]>();
+    for (const block of text.split(/\r?\n\r?\n/)) {
+      const [header, ...lines] = block.trim().split(/\r?\n/);
+      if (!header) continue;
+      requireGrid(!sections.has(header));
+      sections.set(header, lines);
+    }
+    const n = times.length;
+    const vector = (name: string, size: number) => {
+      const lines = sections.get(`${name}[${size}]`);
+      const values = numeric(lines?.join(" ") ?? "");
+      requireGrid(values.length === size && values.every(Number.isFinite));
+      return values;
+    };
+    const depths = [...text.matchAll(/^metaWaterDepth,\s*([^\s,]+)\s*$/gm)];
+    requireGrid(depths.length === 1 && Number(depths[0]![1]) === point.waterDepthM);
+    const hz = vector("waveFrequency", BANDS);
+    const widths = vector("waveBandwidth", BANDS);
+    requireGrid(vector("waveFrequencyFlagPrimary", BANDS).every((v) => v === 1));
+    requireGrid(vector("waveFrequencyFlagSecondary", BANDS).every((v) => v === 0));
+    const primary = vector("waveFlagPrimary", n);
+    const secondary = vector("waveFlagSecondary", n);
+    const grid = (name: string) => {
+      requireGrid(vector(name + ".waveTime", n).every((t, i) => t === times[i]));
+      requireGrid(vector(name + ".waveFrequency", BANDS).every((f, i) => f === hz[i]));
+      const lines = sections.get(`${name}.${name}[${n}][${BANDS}]`);
+      requireGrid(lines?.length === n);
+      return lines.map((line, i) => {
+        const prefix = `[${i}],`;
+        requireGrid(line.startsWith(prefix));
+        return numeric(line.slice(prefix.length));
+      });
+    };
+    const spectra = grid("waveEnergyDensity");
+    const coverage = grid("waveModelBinInputCoverage");
+    const calculate = wavePowerCalculator(hz, widths, point.waterDepthM);
+    return spectra.map((density, i) => {
+      if (primary[i] !== 1 || secondary[i] !== 0 || coverage[i]!.length !== BANDS ||
+          !coverage[i]!.every((v) => v > 0 && v <= 1)) return;
+      const result = calculate(density, heights[i]!);
+      if (!result) return;
+      return {
+        modelPointId: point.id,
+        kwPerM: Number(result.kwPerM.toPrecision(6)),
+        longPeriodPct: Number(result.longPeriodPct.toFixed(3))
+      };
+    });
+  } catch {
+    // Optional spectral data never invalidate a usable bulk forecast.
+    return [];
+  }
+}

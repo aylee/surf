@@ -2,6 +2,7 @@ import {
   ageAlertCheck,
   ageRegionalSwell,
   ageSourceFreshness,
+  currentWaveState,
   COAST_TIMEZONE,
   CoastSpotSchema,
   CoastWindowSchema,
@@ -16,6 +17,7 @@ import {
 } from "@surf/contracts";
 import { z } from "zod";
 import { shoreZones } from "./adapters/nws";
+import { CDIP_MOP_SOURCE_ID } from "./adapters/cdip-mop";
 import { readCoastAlerts } from "./forecast";
 import { FORECAST_READ_MODEL_SCHEMA_VERSION } from "./forecast-read-model";
 import { forecastDisplayHorizonEnd, stableHourlyForecastTimes } from "./time";
@@ -250,6 +252,8 @@ export async function readCoast(options: {
         return {
           ...window,
           forecastAt,
+          waveState: currentWaveState(window.waveState, forecastAt, waveSource?.sourceId === CDIP_MOP_SOURCE_ID &&
+            waveSource.status === "fresh" && !!window.sourceClocks?.wave),
           regionalSwell: window.regionalSwell ? ageRegionalSwell(window.regionalSwell, now) : null,
           sourceFreshnessMinutes: ages.length > 0 ? Math.max(...ages) : window.sourceFreshnessMinutes
         };

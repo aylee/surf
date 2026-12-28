@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   ForecastResponseSchema,
+  ageForecastResponse,
   sourceFreshnessVerdict,
   type ScoredForecastWindow
 } from "@surf/contracts";
@@ -660,10 +661,30 @@ describe("forecast assembly", () => {
     expect(response.sourceNote).toContain("prefer public CDIP MOP");
     expect(response.sourceNote).toContain("not a model cycle");
 
-    // The breaking diagnostic is recorded only. Moving it must not move a call.
     const cdipRow = rows.wave.at(-1) as { payload_json: string };
+    const original = cdipRow.payload_json;
+    const pointPower = { modelPointId: "SF043", kwPerM: 12.456, longPeriodPct: 79 };
+    const supplied = { ...JSON.parse(original), pointPower, forecastAt: cdipWindow.waveState!.validFrom };
+    cdipRow.payload_json = JSON.stringify(supplied);
+    const enriched = await buildForecastResponse(env(queryDb(rows)), "obsf-north", new Date("2026-07-10T02:53:07Z"));
+    expect(requireWindow(enriched)).toEqual({
+      ...cdipWindow, waveState: { ...cdipWindow.waveState, pointPower }
+    });
+    expect(requireWindow(ageForecastResponse(enriched, new Date("2026-07-10T12:00Z"))).waveState?.pointPower)
+      .toBeUndefined();
+    for (const bad of [
+      { forecastAt: "2026-07-10T06:00:00.000Z" },
+      { pointPower: { ...pointPower, modelPointId: "SC149" } },
+      { pointPower: { ...pointPower, longPeriodPct: 101 } }
+    ]) {
+      cdipRow.payload_json = JSON.stringify({ ...supplied, ...bad });
+      const ignored = await buildForecastResponse(env(queryDb(rows)), "obsf-north", new Date("2026-07-10T02:53:07Z"));
+      expect(requireWindow(ignored)).toEqual(cdipWindow);
+    }
+
+    // The breaking diagnostic is recorded only. Moving it must not move a call.
     cdipRow.payload_json = JSON.stringify({
-      ...JSON.parse(cdipRow.payload_json),
+      ...JSON.parse(original),
       experimentalBreakingHeightM: 9
     });
     const moved = requireWindow(

@@ -620,6 +620,8 @@ export function SurfApp() {
                   </div>
                   {data && (
                     <Forecast
+                      expanded={!!choice.swell}
+                      expand={(swell) => go({ swell })}
                       history={() => show("history")}
                       {...{ current, detail, now, slots, at, setAt, evidence }}
                     />

@@ -1,4 +1,5 @@
-import type { SpotId } from "@surf/contracts";
+import type { PointPower, SpotId } from "@surf/contracts";
+import { cdipPower, POWER_VARIABLES } from "./cdip-power";
 import { estimateBreakingWaveHeight, type NorcalSpotProfile } from "@surf/forecast-core";
 import type { AdapterOutcome, AdapterStatus, SourceCaveat, SourceFetch } from "./types";
 import { combineStatus, errorMessage } from "./types";
@@ -18,6 +19,7 @@ const ARRAY_NAMES = ["waveTime", "waveHs", "waveTp", "waveDp", "waveDm"] as cons
 type CdipArrayName = (typeof ARRAY_NAMES)[number];
 
 export type ParsedCdipMopSample = {
+  pointPower?: PointPower;
   epochSeconds: number;
   significantHeightM: number;
   peakPeriodS: number;
@@ -33,6 +35,7 @@ export type ParsedCdipMopAscii = {
 };
 
 export type CdipMopForecastRow = {
+  pointPower?: PointPower;
   spotId: SpotId;
   sourceId: typeof CDIP_MOP_SOURCE_ID;
   sourceUrl: string;
@@ -139,7 +142,10 @@ function isFill(value: number): boolean {
   return value <= -999;
 }
 
-export function parseCdipMopAscii(text: string): ParsedCdipMopAscii {
+export function parseCdipMopAscii(
+  text: string,
+  spectrum?: { das: string; point: { id: string; waterDepthM: number } }
+): ParsedCdipMopAscii {
   const arrays = Object.fromEntries(
     ARRAY_NAMES.map((name) => [name, parseArraySection(text, name)])
   ) as Record<CdipArrayName, { declaredLength: number; values: number[] }>;
@@ -149,6 +155,9 @@ export function parseCdipMopAscii(text: string): ParsedCdipMopAscii {
   }
 
   const declaredRowCount = arrays.waveTime.declaredLength;
+  const power = spectrum
+    ? cdipPower(text, spectrum.das, spectrum.point, arrays.waveTime.values, arrays.waveHs.values)
+    : [];
   const samples: ParsedCdipMopSample[] = [];
   let skippedRowCount = 0;
   let missingMeanDirectionCount = 0;
@@ -183,6 +192,7 @@ export function parseCdipMopAscii(text: string): ParsedCdipMopAscii {
       : rawMeanDirection;
     if (meanDirectionDeg === null) missingMeanDirectionCount += 1;
     samples.push({
+      ...(power[index] && { pointPower: power[index] }),
       epochSeconds,
       significantHeightM,
       peakPeriodS,
@@ -271,6 +281,7 @@ function parseCdipMetadata(text: string, pointId: string, updatedAt: string, asO
 async function readTextWithLimit(response: Response, label: string): Promise<string> {
   const contentLength = Number(response.headers.get("content-length"));
   if (Number.isFinite(contentLength) && contentLength > MAX_RESPONSE_BYTES) {
+    void response.body?.cancel().catch(() => {});
     throw new Error(`${label} response exceeded ${MAX_RESPONSE_BYTES} bytes.`);
   }
   if (!response.body) return "";
@@ -316,7 +327,7 @@ async function fetchSpotForecast(
 ): Promise<SpotFetchResult> {
   const point = spot.sourceMap.cdipMop.modelPoint;
   if (!point) throw new Error(`CDIP MOP fetch called for unmapped spot ${spot.id}.`);
-  const requestUrl = point.forecastAsciiUrl;
+  let requestUrl = point.forecastAsciiUrl + "," + POWER_VARIABLES.join(",");
   const metadataUrl = point.forecastDasUrl;
   const sourceFileUrl = point.forecastFileUrl;
   const failed = (
@@ -346,11 +357,19 @@ async function fetchSpotForecast(
       return failed([`CDIP MOP ${point.id} DAS metadata returned HTTP ${dasResponse.status}`]);
     }
     const dasText = await readTextWithLimit(dasResponse, "CDIP DAS");
-    const response = await fetcher(requestUrl, { headers });
-    if (!response.ok) {
-      return failed([`CDIP MOP ${point.id} bulk forecast returned HTTP ${response.status}`]);
-    }
-    const asciiText = await readTextWithLimit(response, "CDIP ASCII");
+    const readForecast = async () => {
+      const response = await fetcher(requestUrl, { headers });
+      if (!response.ok) {
+        void response.body?.cancel().catch(() => {});
+        throw new Error(`bulk forecast returned HTTP ${response.status}`);
+      }
+      return { response, text: await readTextWithLimit(response, "CDIP ASCII") };
+    };
+    // The same DAS and final file clock bracket either complete read. Never splice two responses.
+    const { response, text } = await readForecast().catch(() => {
+      requestUrl = point.forecastAsciiUrl;
+      return readForecast();
+    });
 
     let fileResponse = response;
     if (!response.headers.has("last-modified")) {
@@ -373,11 +392,11 @@ async function fetchSpotForecast(
     const { seriesStartAt: modelCycleAt, sourceIssuedAt } = parseCdipMetadata(
       dasText, point.id, sourceUpdatedAt, now.getTime()
     );
-    const datasets = [...asciiText.matchAll(/^\s*}\s+\/?([^\s;]+\.nc);\s*$/gm)];
+    const datasets = [...text.matchAll(/^\s*}\s+\/?([^\s;]+\.nc);\s*$/gm)];
     if (datasets.length !== 1 || datasets[0]![1] !== `cdip/model/MOP_alongshore/${point.id}_forecast.nc`) {
       throw new Error(`CDIP ASCII expected the forecast product for ${point.id}.`);
     }
-    const parsed = parseCdipMopAscii(asciiText);
+    const parsed = parseCdipMopAscii(text, requestUrl === point.forecastAsciiUrl ? undefined : { das: dasText, point });
     const startMs = windowStartMs - THREE_HOURS_MS;
     const endMs = horizonEndMs;
     const seriesStartMs = Date.parse(modelCycleAt);
@@ -409,7 +428,8 @@ async function fetchSpotForecast(
         {
           spotId: spot.id,
           sourceId: CDIP_MOP_SOURCE_ID,
-          sourceUrl: requestUrl,
+          // Keep the full constrained query in the run metadata, once per point.
+          sourceUrl: sourceFileUrl,
           metadataUrl,
           sourceFileUrl,
           sourceUpdatedAt,
@@ -417,6 +437,7 @@ async function fetchSpotForecast(
           modelCycleAt,
           sourceIssuedAt,
           modelPointId: point.id,
+          ...(sample.pointPower && { pointPower: sample.pointPower }),
           modelPointLat: point.lat,
           modelPointLon: point.lon,
           modelPointWaterDepthM: point.waterDepthM,
@@ -488,6 +509,13 @@ async function fetchSpotForecast(
       caveats.push({
         code: "cdip_mop_mean_direction_missing",
         message: `CDIP MOP ${point.id} omitted valid waveDm for ${parsed.missingMeanDirectionCount} rows; peak direction remains available.`
+      });
+    }
+    const missingPower = rows.filter((r) => !r.pointPower).length;
+    if (missingPower > 0) {
+      caveats.push({
+        code: "cdip_mop_power_unavailable",
+        message: `CDIP MOP ${point.id} lacks a verified spectrum for ${missingPower} modeled wave samples.`
       });
     }
     return {

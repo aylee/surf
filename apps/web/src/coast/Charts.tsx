@@ -106,6 +106,12 @@ const tracks = [
     unit: "ft",
     read: (w: CoastWindow) => w.regionalSwell?.secondary?.heightFt ?? null,
   },
+  {
+    name: "Wave power",
+    color: "#116760",
+    unit: "kW/m",
+    read: (w: CoastWindow) => w.waveState?.pointPower?.kwPerM ?? null,
+  },
 ];
 
 type Props = {
@@ -120,10 +126,13 @@ export function Charts({ current, at, slots, onSelect, expanded }: Props) {
   const { day, window: selected } = current;
   const windReading = windBearing(current);
   const windInfo = useId();
+  const powerInfo = useId();
   const { ref, referenceTurns } = tides(current);
   const sun = day?.sunPhases;
   const byTime = new Map(day?.windows.map((w) => [Date.parse(w.forecastAt), w]));
   const rows = slots.map((t) => byTime.get(t));
+  const selectedPower = selected?.waveState?.pointPower;
+  const showPower = expanded && rows.some((r) => r?.waveState?.pointPower);
   const firstWind = rows.findIndex((r) => r?.windSpeedKt != null || r?.windGustKt != null);
   const count = slots.length,
     index = slots.indexOf(at),
@@ -159,7 +168,9 @@ export function Charts({ current, at, slots, onSelect, expanded }: Props) {
       aria-label="Synchronized hourly conditions"
       style={{ "--cursor": cursor } as CSSProperties}
     >
-      {tracks.slice(0, expanded ? 5 : 3).map(({ name, read, color, unit }, k) => {
+      {tracks.slice(0, expanded ? tracks.length : 3).map(({ name, read, color, unit }, k) => {
+        const power = unit === "kW/m";
+        if (power && !showPower) return null;
         const value = selected && read(selected);
         const part =
           k === 3 ? selected?.regionalSwell?.primary : selected?.regionalSwell?.secondary;
@@ -181,11 +192,15 @@ export function Charts({ current, at, slots, onSelect, expanded }: Props) {
           for (const row of rows) if (row?.windGustKt != null) vals.push(row.windGustKt);
         }
         const low = Math.floor(Math.min(0, ...vals));
-        const high = Math.ceil(Math.max(k >= 3 ? maxSwell : 1, ...vals));
+        const high = Math.ceil(Math.max(k >= 3 && !power ? maxSwell : 1, ...vals));
         const y = (v: number) => 92 - ((v - low) / (high - low)) * (wind ? 60 : 77);
+        const end = (i: number) => {
+          const until = k === 0 || power ? rows[i]?.waveState?.validTo : rows[i]?.regionalSwell?.validTo;
+          return until ? x(Date.parse(until)) : Infinity;
+        };
         return (
-          <div key={name} className="trace" style={{ "--color": color } as CSSProperties}>
-            <div className="trackReading" id={wind ? windInfo : undefined}>
+          <div key={name} className={power ? "trace power" : "trace"} style={{ "--color": color } as CSSProperties}>
+            <div className="trackReading" id={wind ? windInfo : power ? powerInfo : undefined}>
               <span
                 title={k === 2 ? "Hourly tide at " + ref.name + " in feet above MLLW" : undefined}
               >
@@ -204,7 +219,7 @@ export function Charts({ current, at, slots, onSelect, expanded }: Props) {
                   "—"
                 ) : (
                   <>
-                    {number(value, wind ? 0 : 1)}
+                    {power && value < 0.05 ? "<0.1" : number(value, wind || (power && value >= 100) ? 0 : 1)}
                     <small> {unit}</small>
                   </>
                 )}
@@ -222,6 +237,10 @@ export function Charts({ current, at, slots, onSelect, expanded }: Props) {
                     "No data"
                   ) : k === 2 ? (
                     (selected?.tideTrend ?? "—")
+                  ) : power && selectedPower ? (
+                    <span className="long-power">
+                      {number(selectedPower.longPeriodPct)}% · 12s+
+                    </span>
                   ) : (
                     <>
                       <Arrow from={part?.directionDeg} />
@@ -312,15 +331,19 @@ export function Charts({ current, at, slots, onSelect, expanded }: Props) {
                     );
                   })
                 ) : (
-                  <Steps
-                    {...{ color, data, step, y }}
-                    surf={k === 0}
-                    end={(i) => {
-                      const until =
-                        k === 0 ? rows[i]?.waveState?.validTo : rows[i]?.regionalSwell?.validTo;
-                      return until ? x(Date.parse(until)) : Infinity;
-                    }}
-                  />
+                  <>
+                    <Steps {...{ color, data, step, y, end }} surf={k === 0} />
+                    {power && (
+                      <path
+                        d={stepPaths(rows.map((r, i) => {
+                          const p = r?.waveState?.pointPower;
+                          return [i * step, p ? (p.kwPerM * p.longPeriodPct) / 100 : null];
+                        }), step, y, end).fill}
+                        fill={color}
+                        opacity=".46"
+                      />
+                    )}
+                  </>
                 )}
               </svg>
               {wind && firstWind !== 0 && (
@@ -384,7 +407,7 @@ export function Charts({ current, at, slots, onSelect, expanded }: Props) {
         role="slider"
         aria-label="Forecast hour on charts"
         aria-valuetext={clock(at, true)}
-        aria-describedby={windInfo}
+        aria-describedby={showPower ? windInfo + " " + powerInfo : windInfo}
         aria-valuemin={0}
         aria-valuemax={count - 1}
         aria-valuenow={index}

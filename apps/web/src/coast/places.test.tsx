@@ -436,6 +436,8 @@ it.each([
   };
   render(
     <Forecast
+      expanded
+      expand={noop}
       current={{ ...site(id), window: w }}
       slots={slots}
       at={at}
@@ -446,6 +448,7 @@ it.each([
     />,
   );
   expect(screen.getByText(reason)).toBeTruthy();
+  expect(screen.getByText(/Wave power unavailable/)).toBeTruthy();
 });
 
 it.each([

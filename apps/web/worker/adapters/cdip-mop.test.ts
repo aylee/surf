@@ -53,7 +53,38 @@ function dasFixture(cycle = "202607100000", point = "SF043", modified = "2026-07
   }`;
 }
 
-function successfulFetcher(text = asciiFixture()): SourceFetch {
+const spectralMetadata = `
+  waveFrequency { String units "hertz"; }
+  waveBandwidth { String units "hertz"; }
+  metaWaterDepth { String units "meter"; }
+  waveEnergyDensity { String units "meter^2 second"; String standard_name "sea_surface_wave_variance_spectral_density"; }
+  waveFlagPrimary { Byte flag_values 1, 2, 3, 4, 9; String flag_meanings "good not_evaluated questionable bad missing"; }
+  waveFlagSecondary { Byte flag_values 0, 1, 2; String flag_meanings "unspecified insufficient_input low_energy"; }
+  waveFrequencyFlagPrimary { Byte flag_values 1, 2, 3, 4, 9; String flag_meanings "good not_evaluated questionable bad missing"; }
+  waveFrequencyFlagSecondary { Byte flag_values 0, 1; String flag_meanings "unspecified out_of_range"; }
+`;
+
+function spectralFixture(depth = 10) {
+  const bands = (fn: (i: number) => number) => Array.from({ length: 28 }, (_, i) => fn(i)).join(", ");
+  const hz = bands((i) => (i + 4) / 100);
+  const grid = (name: string, a: string, b: string) =>
+    `${name}.${name}[2][28]\n[0], ${a}\n[1], ${b}\n\n` +
+    `${name}.waveTime[2]\n1783652400, 1783663200\n\n${name}.waveFrequency[28]\n${hz}`;
+  const coverage = bands(() => 0.975);
+  return [
+    asciiFixture({ waveHs: "2, 2" }).trim(),
+    "waveFlagPrimary[2]\n1, 1", "waveFlagSecondary[2]\n0, 0",
+    "waveFrequency[28]\n" + hz,
+    "waveBandwidth[28]\n" + bands(() => 0.01),
+    "waveFrequencyFlagPrimary[28]\n" + bands(() => 1),
+    "waveFrequencyFlagSecondary[28]\n" + bands(() => 0),
+    grid("waveEnergyDensity", bands((i) => i === 1 ? 25 : 0), bands((i) => i === 6 ? 25 : 0)),
+    grid("waveModelBinInputCoverage", coverage, coverage),
+    "metaWaterDepth, " + depth
+  ].join("\n\n");
+}
+
+function successfulFetcher(text = asciiFixture(), metadata = ""): SourceFetch {
   return (async (input: RequestInfo | URL, init?: RequestInit) => {
     if (init?.method === "HEAD") {
       return new Response(null, {
@@ -61,7 +92,7 @@ function successfulFetcher(text = asciiFixture()): SourceFetch {
       });
     }
     const point = String(input).match(/\/([A-Z]{2}\d{3})_forecast\.nc/)![1]!;
-    if (String(input).endsWith(".das")) return new Response(dasFixture(undefined, point));
+    if (String(input).endsWith(".das")) return new Response(dasFixture(undefined, point).replace("NC_GLOBAL", metadata + " NC_GLOBAL"));
     return new Response(text.replace("SF043_forecast.nc", `${point}_forecast.nc`), {
       headers: { "Content-Type": "text/plain" }
     });
@@ -69,6 +100,88 @@ function successfulFetcher(text = asciiFixture()): SourceFetch {
 }
 
 describe("CDIP MOP forecast adapter", () => {
+  const options = { das: spectralMetadata, point: { id: "SF043", waterDepthM: 10 } };
+
+  it("keeps a missing mean direction independent and never shifts a later spectrum over a skipped hour", () => {
+    const text = spectralFixture();
+    const parsed = parseCdipMopAscii(text, options);
+    expect(parsed.samples.map((s) => s.pointPower?.longPeriodPct)).toEqual([100, 0]);
+    expect(parsed.samples[0]?.meanDirectionDeg).toBeNull();
+    const skipped = parseCdipMopAscii(text.replace("294.3", "-999.99"), options);
+    expect(skipped.samples).toEqual([parsed.samples[1]]);
+  });
+
+  it.each([
+    ["waveFlagPrimary[2]\n1", "waveFlagPrimary[2]\n3"],
+    ["waveFlagSecondary[2]\n0", "waveFlagSecondary[2]\n2"],
+    ["[0], 0.975", "[0], 0"],
+    ["[0], 0.975", "[0], 1.01"],
+    ["[0], 0, 25", "[0], -999, 25"],
+    ["[0], 0, 25", "[0], 0, NaN"],
+    ["[0], 0, 25", "[0], 0, "],
+    ["[0], 0, 25", "[0], 0, 24"],
+  ])("keeps valid adjacent readings if %s becomes %s", (from, to) => {
+    const { samples } = parseCdipMopAscii(spectralFixture().replace(from, to), options);
+    expect(samples.map((s) => s.significantHeightM)).toEqual([2, 2]);
+    expect(samples.map((s) => s.pointPower?.longPeriodPct)).toEqual([undefined, 0]);
+  });
+
+  it.each([
+    [".waveTime[2]\n1783652400", ".waveTime[2]\n1783652401"],
+    [".waveFrequency[28]\n0.04", ".waveFrequency[28]\n0.03"],
+    ["waveFrequencyFlagPrimary[28]\n1", "waveFrequencyFlagPrimary[28]\n9"],
+    ["waveFrequencyFlagSecondary[28]\n0", "waveFrequencyFlagSecondary[28]\n1"],
+    ["waveBandwidth[28]\n0.01", "waveBandwidth[28]\n0"],
+    ["[1], 0.975", "[0], 0.975"],
+    ["metaWaterDepth, 10", "metaWaterDepth, 15"],
+    ["waveEnergyDensity[2][28]", "waveEnergyDensity[2][27]"],
+  ])("keeps bulk waves with incompatible grid %s", (from, to) => {
+    const text = spectralFixture().replace(from, to);
+    expect(parseCdipMopAscii(text, options)).toEqual(parseCdipMopAscii(text));
+  });
+
+  it("requires the documented units and QC codes", () => {
+    const text = spectralFixture();
+    for (const bad of ["meter^2 second", "hertz", "good not_evaluated", "unspecified out_of_range"]) {
+      const das = spectralMetadata.replace(bad, "unknown");
+      expect(parseCdipMopAscii(text, { ...options, das })).toEqual(parseCdipMopAscii(text));
+    }
+  });
+
+  it("uses the unscaled point flux at Cowell’s while keeping both height estimates", async () => {
+    const result = await fetchCdipMopForecastsForSpots([getSpotProfile("cowells"), getSpotProfile("steamer-lane")], {
+      now: new Date("2026-07-10T02:00Z"), fetcher: successfulFetcher(spectralFixture(15), spectralMetadata)
+    });
+    expect(result.rows.map((r) => r.nearshoreHeightM)).toEqual([1, 1, 2, 2]);
+    expect(result.rows[0]?.pointPower).toMatchObject({ modelPointId: "SC149", longPeriodPct: 100 });
+    expect(result.rows[2]?.pointPower).toEqual(result.rows[0]?.pointPower);
+    expect(result.metadata.requestUrls[0]).toContain("waveEnergyDensity");
+    expect(result.rows[0]?.sourceUrl).toBe(result.metadata.sourceFileUrls[0]);
+  });
+
+  it.each(["rejected", "oversize", "offline"])("recovers a whole bulk read when spectra are %s", async (why) => {
+    const calls: string[] = [];
+    const fallback = successfulFetcher();
+    const result = await fetchCdipMopForecastsForSpots([getSpotProfile("obsf-north")], {
+      now: new Date("2026-07-10T02:00Z"),
+      fetcher: async (input, init) => {
+        const url = String(input);
+        if (url.includes("waveEnergyDensity")) {
+          calls.push("extended");
+          if (why === "offline") throw new Error("interrupted");
+          return why === "oversize" ? new Response("x".repeat(65537)) : new Response(null, { status: 400 });
+        }
+        calls.push(url.endsWith(".das") ? "DAS" : init?.method ?? "bulk");
+        return fallback(input, init);
+      }
+    });
+    expect(calls).toEqual(["DAS", "extended", "bulk", "HEAD"]);
+    expect(result.status).toBe("success");
+    expect(result.rows.map((r) => r.significantHeightM)).toEqual([1.2, 1.5]);
+    expect(result.rows.every((r) => !r.pointPower)).toBe(true);
+    expect(result.caveats).toContainEqual(expect.objectContaining({ code: "cdip_mop_power_unavailable" }));
+  });
+
   it("locks direct public point mappings, explicit shared proxies, and unmapped Bolinas", () => {
     expect(
       Object.fromEntries(

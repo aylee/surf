@@ -92,6 +92,37 @@ function waveKinematics(periodSec: number, depthM: number): WaveKinematics {
   return { phaseSpeedMs, groupSpeedMs };
 }
 
+/** All-direction point flux in kW per metre of crest. Reuse group speeds for the entire file. */
+export function wavePowerCalculator(hz: number[], widths: number[], depthM: number) {
+  finitePositive("Model depth", depthM);
+  if (!hz.length || hz.length !== widths.length) throw new RangeError("Incomplete wave spectrum");
+  const weights = hz.map((f, i) => {
+    if (!(f > (hz[i - 1] ?? 0))) throw new RangeError("Unordered wave frequencies");
+    const speed = waveKinematics(1 / finitePositive("Frequency", f), depthM).groupSpeedMs;
+    return {
+      width: finitePositive("Bandwidth", widths[i]!),
+      flux: 1025 * GRAVITY_MS2 * speed / 1000,
+      long: f <= 1 / 12
+    };
+  });
+  return (density: number[], significantHeightM: number) => {
+    if (density.length !== weights.length || !Number.isFinite(significantHeightM) || significantHeightM <= 0) return;
+    let variance = 0, kwPerM = 0, long = 0;
+    for (const [i, { width, flux, long: isLong }] of weights.entries()) {
+      const value = density[i]!;
+      if (!Number.isFinite(value) || value < 0) return;
+      const band = value * width;
+      variance += band;
+      kwPerM += band * flux;
+      if (isLong) long += band * flux;
+    }
+    // Reject shifted or incomplete spectra independently of the provider flags.
+    if (!Number.isFinite(kwPerM) || kwPerM <= 0 ||
+        Math.abs(4 * Math.sqrt(variance) - significantHeightM) > 0.0001) return;
+    return { kwPerM, longPeriodPct: (long / kwPerM) * 100 };
+  };
+}
+
 /**
  * Carry a modeled nearshore Hs to first depth-limited breaking.
  *

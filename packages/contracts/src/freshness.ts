@@ -8,7 +8,8 @@ import {
   type RegionalSwell,
   type ScoredForecastWindow,
   type SourceFreshness,
-  type WaveObservationSummary
+  type WaveObservationSummary,
+  type WaveState
 } from "./index.ts";
 
 export const NWS_GRID_WAVE_EXPECTED_CADENCE_MINUTES = 720;
@@ -58,8 +59,19 @@ export function ageAlertCheck(check: AlertCheck, now: Date): AlertCheck {
   };
 }
 
+/** A point estimate belongs only to its native CDIP interval, including replayed hours. */
+export function currentWaveState<T extends WaveState | null | undefined>(
+  state: T, forecastAt: string, fresh: boolean
+): T {
+  if (!state?.pointPower) return state;
+  const at = Date.parse(forecastAt);
+  if (fresh && state.semantics !== "nws_fallback" &&
+      Date.parse(state.validFrom) <= at && at < Date.parse(state.validTo)) return state;
+  return { ...state, pointPower: undefined };
+}
+
 function ageCoastWindow(w: CoastWindow, now: Date): CoastWindow {
-  if (!w.sourceClocks && !w.regionalSwell) return w;
+  if (!w.sourceClocks && !w.regionalSwell && !w.waveState?.pointPower) return w;
   const sourceStatus = { ...w.sourceStatus };
   let sourceFreshnessMinutes = w.sourceFreshnessMinutes;
   for (const key of ["wave", "wind", "tide"] as const) {
@@ -74,6 +86,7 @@ function ageCoastWindow(w: CoastWindow, now: Date): CoastWindow {
   }
   return {
     ...w,
+    waveState: currentWaveState(w.waveState, w.forecastAt, sourceStatus.wave === "fresh" && !!w.sourceClocks?.wave),
     sourceStatus,
     sourceFreshnessMinutes,
     regionalSwell: w.regionalSwell && ageRegionalSwell(w.regionalSwell, now)
@@ -104,6 +117,8 @@ export function ageForecastResponse(forecast: ForecastResponse, now: Date): Fore
     ) ?? [];
     return {
       ...window,
+      waveState: currentWaveState(window.waveState, window.forecastAt,
+        !!sourceFreshness?.some((s) => s.sourceId === "cdip:mop-forecast" && s.status === "fresh")),
       sourceFreshness,
       sourceFreshnessMinutes: ages.length > 0 ? Math.max(...ages) : window.sourceFreshnessMinutes,
       regionalSwell: window.regionalSwell && ageRegionalSwell(window.regionalSwell, now)

@@ -273,6 +273,45 @@ describe("One clock across surfaces", () => {
     expect(screen.queryByRole("button", { name: "Now" })).toBeNull();
   });
 
+  it("links the expanded power chart, keeps the hour and leaves a gap when its sample ends", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(now);
+    const day = fixture();
+    const rows = day.spots[0]!.windows;
+    for (const w of rows.slice(9, 12)) {
+      w.sourceClocks = { wave: { updatedAt: iso(-1), expectedCadenceMinutes: 360 } };
+      w.waveState = {
+        semantics: "direct_nearshore", calibrationStatus: "modeled_uncalibrated",
+        validFrom: iso(-2), validTo: iso(1), sourceResolutionHours: 3,
+        modeledNearshoreHeightFt: 4, breakingSurfHeightFt: null, periodSec: 10, directionDeg: 270,
+        pointPower: { modelPointId: "SF043", kwPerM: 24.18, longPeriodPct: 45.44 },
+      };
+    }
+    vi.stubGlobal("fetch", async (url: string) => Response.json(url.includes("spots") ? catalog : day));
+    history.replaceState(null, "", "/?spot=obsf-north&view=graph&at=" + iso(0));
+    const { container } = render(<SurfApp />);
+    const toggle = await screen.findByRole("button", { name: "Swell lines" });
+    expect(container.querySelectorAll(".trace")).toHaveLength(3);
+    expect(screen.queryByText("Wave power")).toBeNull();
+    fireEvent.click(toggle);
+    await waitFor(() => expect(readSelection(location.search, now).swell).toBe(true));
+    expect(screen.getByText("CDIP SF043")).toBeTruthy();
+    expect(container.querySelector(".power b")?.textContent).toBe("24.2 kW/m");
+    expect(screen.getByText("45% · 12s+")).toBeTruthy();
+    expect(screen.getByText(/Coastal Flood Warning/)).toBeTruthy();
+    expect(container.querySelectorAll(".trace")).toHaveLength(6);
+    const slider = screen.getByRole("slider", { name: "Forecast hour on charts" });
+    fireEvent.keyDown(slider, { key: "ArrowRight" });
+    expect(screen.getByText(/Wave power unavailable/)).toBeTruthy();
+    expect(container.querySelector(".power b")?.textContent).toBe("—");
+    expect(screen.queryByText("45% · 12s+")).toBeNull();
+    fireEvent.click(toggle);
+    await waitFor(() => expect(location.search).not.toContain("swell="));
+    expect(readSelection(location.search, now).at).toBe(at + 3600000);
+    expect(screen.queryByText(/Coastal Flood Warning/)).toBeNull();
+    expect(screen.getByText(/Beach Hazards Statement/)).toBeTruthy();
+  });
+
   it("keeps the day warning and calls out only different hourly notice counts in the table", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(now);
