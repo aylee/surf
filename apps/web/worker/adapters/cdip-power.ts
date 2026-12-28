@@ -72,7 +72,9 @@ export function cdipPower(
     const vector = (name: string, size: number) => {
       const lines = sections.get(`${name}[${size}]`);
       const values = numeric(lines?.join(" ") ?? "");
-      requireGrid(values.length === size && values.every(Number.isFinite));
+      // Reject misalignment globally. Check flags against their accepted
+      // values per sample so one nonnumeric flag only drops its own time.
+      requireGrid(values.length === size);
       return values;
     };
     const depths = [...text.matchAll(/^metaWaterDepth,\s*([^\s,]+)\s*$/gm)];

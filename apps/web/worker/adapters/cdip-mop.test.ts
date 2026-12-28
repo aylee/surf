@@ -118,6 +118,8 @@ describe("CDIP MOP forecast adapter", () => {
 
   it.each([
     ["waveFlagPrimary[2]\n1", "waveFlagPrimary[2]\n3"],
+    ["waveFlagPrimary[2]\n1", "waveFlagPrimary[2]\nNaN"],
+    ["waveFlagSecondary[2]\n0", "waveFlagSecondary[2]\n"],
     ["waveFlagSecondary[2]\n0", "waveFlagSecondary[2]\n2"],
     ["[0], 0.975", "[0], 0"],
     ["[0], 0.975", "[0], 1.01"],

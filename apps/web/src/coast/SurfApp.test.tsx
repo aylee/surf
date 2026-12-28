@@ -287,16 +287,23 @@ describe("One clock across surfaces", () => {
       modeledNearshoreHeightFt: 4, breakingSurfHeightFt: null, periodSec: 10, directionDeg: 270,
       pointPower: { modelPointId: "SC149", kwPerM, longPeriodPct },
     };
-    const { container } = render(
-      <Forecast current={{ spot, window, day }} slots={hoursOf(date)} at={at} now={now}
-        expanded expand={vi.fn()} setAt={vi.fn()} evidence={vi.fn()} history={vi.fn()} />,
+    const forecast = (index: number) => (
+      <Forecast current={{ spot, window: day.windows[index], day }} slots={hoursOf(date)} at={hoursOf(date)[index]!} now={now}
+        expanded expand={vi.fn()} setAt={vi.fn()} evidence={vi.fn()} history={vi.fn()} />
     );
+    const { container, rerender } = render(forecast(10));
     expect(screen.getByText(/modeled outside the cove/)).toBeTruthy();
     expect(container.querySelector(".power b")?.textContent).toBe(reading);
     const path = (opacity: string) => container.querySelector(`.power path[opacity="${opacity}"]`)?.getAttribute("d");
     expect(path("0.1")).toMatch(/ 92V.+V92Z$/);
     if (longPeriodPct === 0) expect(path(".46")).toBe("");
     else expect(path(".46")).toMatch(/ 92V.+V92Z$/);
+    rerender(forecast(11));
+    expect(screen.getByText("CDIP SC149")).toBeTruthy();
+    expect(screen.getByText(/modeled outside the cove/)).toBeTruthy();
+    expect(screen.getByText(/Darker fill/)).toBeTruthy();
+    expect(screen.getByText(/Wave power unavailable/)).toBeTruthy();
+    expect(container.querySelector(".power b")?.textContent).toBe("—");
   });
 
   it("links the expanded power chart, keeps the hour and leaves a gap when its sample ends", async () => {
