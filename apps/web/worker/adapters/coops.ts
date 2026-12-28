@@ -60,7 +60,11 @@ function coopsDate(date: Date): string {
   return `${year}${month}${day} ${hour}:${minute}`;
 }
 
-export function buildCoopsTidePredictionsUrl(stationId: string, start: Date, end: Date): string {
+const HOUR = 3600000;
+const STEP = 6 * 60000;
+const hourStart = (date: Date) => Math.floor(date.getTime() / HOUR) * HOUR;
+
+function tideUrl(stationId: string, start: Date, end: Date, interval: "6" | "hilo"): string {
   const params = new URLSearchParams({
     begin_date: coopsDate(start),
     end_date: coopsDate(end),
@@ -68,7 +72,7 @@ export function buildCoopsTidePredictionsUrl(stationId: string, start: Date, end
     product: "predictions",
     datum: "MLLW",
     time_zone: "gmt",
-    interval: "h",
+    interval,
     units: "english",
     application: "surf",
     format: "json"
@@ -77,36 +81,40 @@ export function buildCoopsTidePredictionsUrl(stationId: string, start: Date, end
   return `${COOPS_DATAGETTER_URL}?${params.toString()}`;
 }
 
+export function buildCoopsTidePredictionsUrl(stationId: string, start: Date, end: Date): string {
+  // Fetch both neighbors of every top-of-hour sample, including the current hour.
+  return tideUrl(stationId, new Date(hourStart(start) - STEP), new Date(hourStart(end) + STEP), "6");
+}
+
 export function buildCoopsTideEventsUrl(stationId: string, start: Date, end: Date): string {
-  const url = new URL(buildCoopsTidePredictionsUrl(stationId, start, end));
-  url.searchParams.set("interval", "hilo");
-  return url.toString();
+  return tideUrl(stationId, start, end, "hilo");
 }
 
 function parseCoopsTime(value: unknown): string | null {
   if (typeof value !== "string" || value.trim().length === 0) return null;
   const normalized = value.trim().replace(" ", "T");
+  if (!/^\d{4}-\d\d-\d\dT\d\d:\d\d(?::\d\d(?:\.\d+)?)?Z?$/.test(normalized)) return null;
   const date = new Date(normalized.endsWith("Z") ? normalized : `${normalized}Z`);
-  if (Number.isNaN(date.getTime())) return null;
+  if (Number.isNaN(date.getTime()) || date.toISOString().slice(0, 16) !== normalized.slice(0, 16)) return null;
   return date.toISOString();
 }
 
 function parseCoopsHeightFt(value: unknown): number | null {
   if (typeof value !== "string" && typeof value !== "number") return null;
+  if (typeof value === "string" && !/^[+-]?(?:\d+\.?\d*|\.\d+)$/.test(value.trim())) return null;
   const parsed = Number(value);
   if (!Number.isFinite(parsed)) return null;
   return parsed;
 }
 
-function trendFor(index: number, heights: number[]): TideTrend {
-  const previous = heights[index - 1];
-  const current = heights[index];
-  const next = heights[index + 1];
-  if (current === undefined) return "unknown";
-  if (previous === undefined && next === undefined) return "unknown";
-  const delta = previous === undefined ? next! - current : current - previous;
-  if (Math.abs(delta) < 0.05) return "steady";
-  return delta > 0 ? "rising" : "falling";
+function trendFor(time: number, values: ReadonlyMap<number, number | null>): TideTrend {
+  const before = values.get(time - STEP);
+  const current = values.get(time);
+  const after = values.get(time + STEP);
+  if (current == null || before == null || after == null) return "unknown";
+  if (before < current && current < after) return "rising";
+  if (before > current && current > after) return "falling";
+  return "steady";
 }
 
 function coopsErrorMessage(payload: CoopsResponse): string | null {
@@ -115,137 +123,81 @@ function coopsErrorMessage(payload: CoopsResponse): string | null {
   return null;
 }
 
-async function fetchStationPredictions(
-  fetcher: SourceFetch,
-  stationId: string,
-  start: Date,
-  end: Date
-): Promise<{
-  rows: Array<Omit<TidePredictionRow, "spotId">>;
-  events: Array<Omit<TideEventRow, "spotId">>;
-  requestUrls: string[];
-  eventStatus: "success" | "partial";
-  caveats: SourceCaveat[];
-  errors: string[];
-}> {
-  const requestUrl = buildCoopsTidePredictionsUrl(stationId, start, end);
-  const eventRequestUrl = buildCoopsTideEventsUrl(stationId, start, end);
-  const [responseResult, eventResponseResult] = await Promise.allSettled([
-    fetcher(requestUrl, { headers: { Accept: "application/json" } }),
-    fetcher(eventRequestUrl, { headers: { Accept: "application/json" } })
-  ]);
-  if (responseResult.status === "rejected") throw responseResult.reason;
-  const response = responseResult.value;
-
-  if (!response.ok) {
-    return {
-      rows: [],
-      events: [],
-      requestUrls: [requestUrl, eventRequestUrl],
-      eventStatus: "partial",
-      caveats: [],
-      errors: [`CO-OPS ${stationId} returned HTTP ${response.status}`]
-    };
-  }
-
+async function readPredictions(fetcher: SourceFetch, url: string): Promise<CoopsPrediction[]> {
+  const response = await fetcher(url, { headers: { Accept: "application/json" } });
+  if (!response.ok) throw new Error("HTTP " + response.status);
   const payload = (await response.json()) as CoopsResponse;
   const apiError = coopsErrorMessage(payload);
-  if (apiError) {
-    return {
-      rows: [],
-      events: [],
-      requestUrls: [requestUrl, eventRequestUrl],
-      eventStatus: "partial",
-      caveats: [],
-      errors: [`CO-OPS ${stationId}: ${apiError}`]
-    };
-  }
+  if (apiError) throw new Error(apiError);
+  if (!Array.isArray(payload.predictions)) throw new Error("Missing predictions array");
+  return payload.predictions;
+}
 
-  if (!Array.isArray(payload.predictions) || payload.predictions.length === 0) {
-    return {
-      rows: [],
-      events: [],
-      requestUrls: [requestUrl, eventRequestUrl],
-      eventStatus: "partial",
-      caveats: [{ code: "coops_empty_predictions", message: `CO-OPS returned no tide predictions for ${stationId}.` }],
-      errors: []
-    };
-  }
-
-  const caveats: SourceCaveat[] = [];
-  const parsedRows = payload.predictions.flatMap((prediction) => {
-    const forecastAt = parseCoopsTime(prediction.t);
-    const tideFtMllw = parseCoopsHeightFt(prediction.v);
-    if (!forecastAt || tideFtMllw === null) {
+function hourlyRows(
+  predictions: CoopsPrediction[],
+  stationId: string,
+  start: Date,
+  end: Date,
+  caveats: SourceCaveat[]
+): Array<Omit<TidePredictionRow, "spotId">> {
+  const values = new Map<number, number | null>();
+  for (const prediction of predictions) {
+    const forecastAt = parseCoopsTime(prediction?.t);
+    const tideFtMllw = parseCoopsHeightFt(prediction?.v);
+    const time = forecastAt ? Date.parse(forecastAt) : NaN;
+    if (!forecastAt || time % STEP !== 0 || tideFtMllw === null) {
       caveats.push({
         code: "coops_invalid_prediction",
         message: `Skipped a malformed CO-OPS tide prediction for ${stationId}.`
       });
-      return [];
+      continue;
     }
-    return [{ stationId, forecastAt, tideFtMllw }];
-  });
-
-  const rowsSorted = parsedRows.sort((a, b) => a.forecastAt.localeCompare(b.forecastAt));
-  const heights = rowsSorted.map((row) => row.tideFtMllw);
-  const rows = rowsSorted.map((row, index) => ({
-    ...row,
-    tideTrend: trendFor(index, heights)
-  }));
-
-  const events: Array<Omit<TideEventRow, "spotId">> = [];
-  let eventStatus: "success" | "partial" = "success";
-  const eventUnavailable = (message: string) => {
-    eventStatus = "partial";
-    caveats.push({ code: "coops_tide_events_unavailable", message });
-  };
-  if (eventResponseResult.status === "rejected") {
-    eventUnavailable(
-      `CO-OPS ${stationId} high/low predictions could not be fetched: ${errorMessage(eventResponseResult.reason)}`
-    );
-  } else if (!eventResponseResult.value.ok) {
-    eventUnavailable(
-      `CO-OPS ${stationId} high/low predictions returned HTTP ${eventResponseResult.value.status}.`
-    );
-  } else {
-    try {
-      const eventPayload = (await eventResponseResult.value.json()) as CoopsResponse;
-      const eventApiError = coopsErrorMessage(eventPayload);
-      if (eventApiError) {
-        eventUnavailable(`CO-OPS ${stationId} high/low predictions: ${eventApiError}`);
-      } else if (!Array.isArray(eventPayload.predictions)) {
-        eventUnavailable(`CO-OPS ${stationId} high/low predictions omitted the predictions array.`);
-      } else {
-        for (const prediction of eventPayload.predictions) {
-          const eventAt = parseCoopsTime(prediction.t);
-          const tideFtMllw = parseCoopsHeightFt(prediction.v);
-          const eventType = prediction.type === "H" ? "high" : prediction.type === "L" ? "low" : null;
-          if (!eventAt || tideFtMllw === null || !eventType) {
-            eventStatus = "partial";
-            caveats.push({
-              code: "coops_invalid_tide_event",
-              message: `Skipped a malformed CO-OPS high/low prediction for ${stationId}.`
-            });
-            continue;
-          }
-          events.push({ stationId, eventAt, tideFtMllw, eventType });
-        }
-      }
-    } catch (error) {
-      eventUnavailable(
-        `CO-OPS ${stationId} high/low predictions returned invalid JSON: ${errorMessage(error)}`
-      );
-    }
+    if (values.has(time) && values.get(time) !== tideFtMllw) {
+      values.set(time, null);
+      caveats.push({ code: "coops_conflicting_height", message: "Conflicting CO-OPS heights at " + forecastAt });
+    } else values.set(time, tideFtMllw);
   }
+  return [...values.entries()].sort(([a], [b]) => a - b).flatMap(([time, tideFtMllw]) => {
+    if (tideFtMllw === null || time % HOUR !== 0 ||
+        time < hourStart(start) || time > hourStart(end)) return [];
+    return [{
+      stationId,
+      forecastAt: new Date(time).toISOString(),
+      tideFtMllw,
+      tideTrend: trendFor(time, values)
+    }];
+  });
+}
 
-  return {
-    rows,
-    events: events.sort((left, right) => left.eventAt.localeCompare(right.eventAt)),
-    requestUrls: [requestUrl, eventRequestUrl],
-    eventStatus,
-    caveats,
-    errors: []
-  };
+function stationEvents(
+  predictions: CoopsPrediction[],
+  stationId: string,
+  caveats: SourceCaveat[]
+): Array<Omit<TideEventRow, "spotId">> {
+  type Event = Omit<TideEventRow, "spotId">;
+  const events = new Map<string, Event | null>();
+  for (const prediction of predictions) {
+    const eventAt = parseCoopsTime(prediction?.t);
+    const tideFtMllw = parseCoopsHeightFt(prediction?.v);
+    const eventType = prediction?.type === "H" ? "high" : prediction?.type === "L" ? "low" : null;
+    if (!eventAt || tideFtMllw === null || !eventType) {
+      caveats.push({
+        code: "coops_invalid_tide_event",
+        message: "Skipped a malformed CO-OPS high/low prediction for " + stationId
+      });
+      continue;
+    }
+    const prior = events.get(eventAt);
+    if (prior === null) continue;
+    if (prior && (prior.eventType !== eventType || prior.tideFtMllw !== tideFtMllw)) {
+      caveats.push({ code: "coops_conflicting_turn", message: "Conflicting turns for " + stationId + " at " + eventAt });
+      events.set(eventAt, null);
+      continue;
+    }
+    events.set(eventAt, { stationId, eventAt, tideFtMllw, eventType });
+  }
+  return [...events.values()].filter((e): e is Event => e !== null)
+    .sort((a, b) => a.eventAt.localeCompare(b.eventAt));
 }
 
 export async function fetchCoopsTidePredictionsForSpots(
@@ -273,7 +225,8 @@ export async function fetchCoopsTidePredictionsForSpots(
     ? new Date(now.getTime() + (options.horizonHours ?? 72) * 60 * 60 * 1000)
     : new Date(explicitEndMs);
   const stationIds = [
-    ...new Set(spots.map((spot) => spot.sourceMap.coopsTide.stationId).filter(Boolean))
+    ...new Set(spots.flatMap(({ sourceMap: { coopsTide: tide } }) => tide.localSubordinateStation
+      ? [tide.stationId, tide.localSubordinateStation.stationId] : [tide.stationId]))
   ].sort();
   const rows: TidePredictionRow[] = [];
   const events: TideEventRow[] = [];
@@ -285,31 +238,49 @@ export async function fetchCoopsTidePredictionsForSpots(
   const statuses: AdapterStatus[] = [];
 
   for (const stationId of stationIds) {
-    try {
-      const stationResult = await fetchStationPredictions(fetcher, stationId, start, end);
-      requestUrls.push(...stationResult.requestUrls);
-      caveats.push(...stationResult.caveats);
-      errors.push(...stationResult.errors);
-      rowCountByStation[stationId] = stationResult.rows.length;
-      eventCountByStation[stationId] = stationResult.events.length;
-      statuses.push(
-        stationResult.errors.length > 0 || stationResult.rows.length === 0
-          ? "failure"
-          : stationResult.eventStatus
-      );
-
-      const stationSpots = spots.filter(
-        (spot) => spot.sourceMap.coopsTide.stationId === stationId
-      );
-      for (const spot of stationSpots) {
-        rows.push(...stationResult.rows.map((row) => ({ ...row, spotId: spot.id })));
-        events.push(...stationResult.events.map((event) => ({ ...event, spotId: spot.id })));
-      }
-    } catch (error) {
+    const reference = spots.filter(({ sourceMap }) => sourceMap.coopsTide.stationId === stationId);
+    const local = spots.filter(({ sourceMap }) => sourceMap.coopsTide.localSubordinateStation?.stationId === stationId);
+    // Subordinates publish high and low predictions only. Keep those turns
+    // independent of the reference curve, even when the two times coincide.
+    const curveUrl = reference.length ? buildCoopsTidePredictionsUrl(stationId, start, end) : null;
+    const turnUrl = buildCoopsTideEventsUrl(stationId, start, end);
+    if (curveUrl) requestUrls.push(curveUrl);
+    requestUrls.push(turnUrl);
+    const [curve, turns] = await Promise.allSettled([
+      curveUrl ? readPredictions(fetcher, curveUrl) : null,
+      readPredictions(fetcher, turnUrl)
+    ]);
+    if (curve.status === "rejected") {
       rowCountByStation[stationId] = 0;
-      eventCountByStation[stationId] = 0;
-      errors.push(`CO-OPS ${stationId}: ${errorMessage(error)}`);
+      errors.push("CO-OPS " + stationId + ": " + errorMessage(curve.reason));
       statuses.push("failure");
+    } else if (curve.value) {
+      const samples = hourlyRows(curve.value, stationId, start, end, caveats);
+      rowCountByStation[stationId] = samples.length;
+      if (!samples.length) {
+        caveats.push({ code: "coops_empty_predictions", message: "No usable predictions for " + stationId });
+      }
+      statuses.push(samples.length ? "success" : "failure");
+      for (const spot of reference) rows.push(...samples.map((row) => ({ ...row, spotId: spot.id })));
+    }
+    if (turns.status === "rejected") {
+      eventCountByStation[stationId] = 0;
+      statuses.push("partial");
+      caveats.push({
+        code: "coops_tide_events_unavailable",
+        message: "CO-OPS " + stationId + " high/low predictions: " + errorMessage(turns.reason)
+      });
+      continue;
+    }
+    const before = caveats.length;
+    const predictions = stationEvents(turns.value, stationId, caveats);
+    eventCountByStation[stationId] = predictions.length;
+    if (!predictions.length && end.getTime() - start.getTime() >= 24 * HOUR) {
+      caveats.push({ code: "coops_tide_events_unavailable", message: "No high/low predictions for " + stationId });
+    }
+    statuses.push(caveats.length === before ? "success" : "partial");
+    for (const spot of [...reference, ...local]) {
+      events.push(...predictions.map((event) => ({ ...event, spotId: spot.id })));
     }
   }
 

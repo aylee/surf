@@ -10,6 +10,20 @@ export function directionInCircularWindow(value: number, min: number, max: numbe
   return min <= max ? value >= min && value <= max : value >= min || value <= max;
 }
 
+export function relativeWind(
+  sector: SpotProfile["offshoreWindFromDeg"],
+  row?: { windSpeedKt: number | null; windDirectionDeg: number | null }
+) {
+  if (row?.windSpeedKt == null) return "Unavailable";
+  if (row.windSpeedKt < 0.5) return "Calm";
+  if (row.windDirectionDeg == null) return "Unknown";
+  const { minDeg, maxDeg } = sector;
+  const from = row.windDirectionDeg % 360;
+  if (directionInCircularWindow(from, minDeg, maxDeg)) return "Offshore";
+  if (directionInCircularWindow((from + 180) % 360, minDeg, maxDeg)) return "Onshore";
+  return "Cross-shore";
+}
+
 export function circularWindowCenterDeg(min: number, max: number): number {
   return min <= max ? (min + max) / 2 : (min + (max + 360 - min) / 2) % 360;
 }

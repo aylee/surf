@@ -1,0 +1,199 @@
+.matches {
+  font-variant-numeric: tabular-nums;
+}
+.matchhero {
+  position: relative;
+  color: white;
+  text-shadow: 0 1px 4px #0a182da6;
+  overflow: hidden;
+  border-radius: 13px;
+  background: var(--ink);
+  isolation: isolate;
+  min-height: 137px;
+  padding: 18px 15px;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+}
+.matchhero img,
+.matchhero:after {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  z-index: -1;
+}
+.matchhero:after {
+  content: "";
+  background: linear-gradient(0deg, #11282af7, #11282aaa 62%, #11282a1a);
+}
+.matchhero span {
+  font-size: 0.83rem;
+  line-height: 1.4;
+  color: white;
+}
+.matchhero h2 {
+  font-size: clamp(1.22rem, 5.7vw, 1.75rem);
+  font-weight: 720;
+  letter-spacing: -0.04em;
+  color: white;
+  margin: 4px 0 5px;
+}
+.matchhero h2 small {
+  color: #e0f3ee;
+  font-size: 0.68em;
+  font-weight: 500;
+  letter-spacing: 0;
+}
+.matches h3 {
+  margin: 21px 0 6px;
+  font-size: 1.22rem;
+  letter-spacing: -0.033em;
+}
+.matches p {
+  font-size: 0.933rem;
+  margin: 0 0 15px;
+  line-height: 1.45;
+}
+.matchcontrols,
+.matchkey,
+.matchdate > div,
+.matchrow > div:first-child {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.matchcontrols,
+.matchdate > div {
+  justify-content: space-between;
+}
+.matchcontrols b {
+  font-size: 0.92rem;
+}
+.matchcontrols .seg button {
+  padding: 0 13px;
+  min-height: 38px;
+}
+.matchkey,
+.matchdate small,
+.matchrow span {
+  font-size: 0.81rem;
+  color: var(--muted);
+}
+.matchkey {
+  margin: 15px 0 11px;
+}
+.matchkey i {
+  position: relative;
+  background: #acd1c5;
+  width: 23px;
+  height: 7px;
+  border-radius: 9px;
+}
+.matchkey i:after {
+  position: absolute;
+  content: "";
+  left: 8px;
+  top: -1px;
+  border-radius: 50%;
+  width: 9px;
+  height: 9px;
+  background: var(--blue);
+}
+.matchrows {
+  padding: 0 1px;
+}
+.matchrow {
+  padding: 10px 0 15px;
+  border-bottom: 1px solid var(--edge);
+  font-size: 0.92rem;
+}
+.matchrow > div:first-child {
+  justify-content: space-between;
+  line-height: 1.2;
+}
+.matchrow strong {
+  white-space: nowrap;
+  margin-left: auto;
+}
+.matchrow[data-base="true"] {
+  color: var(--blue);
+}
+.matchrail {
+  position: relative;
+  background: var(--selection);
+  height: 7px;
+  border-radius: 9px;
+  margin: 12px 5px 0;
+}
+.matchrail i,
+.matchrail b {
+  position: absolute;
+  border-radius: 10px;
+  background: #8cbfb3;
+  height: 100%;
+  top: 0;
+}
+.matchrail b {
+  background: #26534d;
+  height: 13px;
+  width: 13px;
+  top: -3px;
+  border: 2px solid white;
+  margin-left: -6.5px;
+}
+.matchrow[data-base="true"] .matchrail i {
+  background: #5fa595;
+}
+.matchrow[data-base="true"] .matchrail b {
+  background: var(--blue);
+}
+.matchnote {
+  margin: 0 0 12px;
+}
+.matches .textlink {
+  min-height: 44px;
+  font-size: 0.9rem;
+}
+.matches .matchfine,
+.matches details p {
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+.matches summary {
+  font-weight: 650;
+  cursor: pointer;
+  padding: 13px 0;
+}
+.matchdate {
+  text-align: center;
+  margin: 6px 0 10px;
+}
+.matchdate button {
+  min-width: 44px;
+  height: 44px;
+  color: var(--blue);
+}
+.matchdate input {
+  display: block;
+  width: 100%;
+  margin: 0;
+  accent-color: var(--blue);
+  height: 37px;
+}
+@media (max-width: 369px) {
+  .matchcontrols .seg button {
+    padding: 0 9px;
+  }
+  .matchrow > div:first-child {
+    gap: 5px;
+    font-size: 0.82rem;
+  }
+  .matchrow span {
+    font-size: 0.73rem;
+  }
+  .matchhero {
+    padding: 12px;
+  }
+}

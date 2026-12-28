@@ -1,7 +1,7 @@
 import { ChevronDown, Clock3, Flag, Star } from "lucide-react";
 import type { ApiSpot, CoastWindow } from "@surf/contracts";
 import { cardinalDirection, surfHeightRange } from "../forecast-view";
-import { clock, windArrow, zone, type Notice } from "./model";
+import { clock, noticeLabel, windArrow, zone, type Notice } from "./model";
 
 export function Arrow({ from }: { from?: number | null }) {
   if (from == null) return null;
@@ -50,27 +50,17 @@ export function Favorite({
     </button>
   );
 }
-export function BreakPicker({
-  spots,
-  spot,
-  select,
-}: {
-  spots: ApiSpot[];
-  spot: ApiSpot;
-  select: (id: string) => void;
-}) {
+export function BreakPicker({ spot, open }: { spot: ApiSpot; open: () => void }) {
   return (
-    <label className="selectspot">
+    <button
+      className="selectspot"
+      aria-label={"Select break, " + spot.name}
+      aria-haspopup="dialog"
+      onClick={open}
+    >
       <span>{spot.name}</span>
       <ChevronDown size={22} />
-      <select aria-label="Select break" value={spot.id} onChange={(e) => select(e.target.value)}>
-        {spots.map((s) => (
-          <option key={s.id} value={s.id}>
-            {s.name}
-          </option>
-        ))}
-      </select>
-    </label>
+    </button>
   );
 }
 const weekday = new Intl.DateTimeFormat("en-US", { weekday: "short", timeZone: zone });
@@ -126,24 +116,32 @@ export function NoticeButton({
   items,
   delayed,
   open,
+  scope,
 }: {
+  scope?: string;
   items: Notice[];
   delayed: boolean;
   open: () => void;
 }) {
   if (!items.length && !delayed) return null;
-  const warning = items[0]?.notice.headline.match(/^(.*?Warning)\b/i)?.[1];
+  const label = noticeLabel(items);
   return (
     <button className="warn" onClick={open}>
       <Flag size={15} />
       {items.length ? (
         <span>
-          {warning && <>{warning.length < 24 ? warning : "Warning"} · </>}
-          {items.length} NWS {items.length === 1 ? "alert" : "alerts"}
+          {scope && scope + " · "}
+          {label}
+          {!label.includes("NWS") && (
+            <span className="sr">
+              {" "}
+              · {items.length} NWS {items.length === 1 ? "alert" : "alerts"}
+            </span>
+          )}
           {delayed ? " · delayed" : ""}
         </span>
       ) : (
-        "Alert check delayed"
+        (scope ? scope + " · " : "") + "Alert check delayed"
       )}
     </button>
   );

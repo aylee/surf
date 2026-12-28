@@ -1,9 +1,22 @@
 // @vitest-environment jsdom
+import { Sheet } from "./Evidence";
+import { SharePanel } from "./SharePanel";
+import { postcard } from "./postcard";
 import { StrictMode } from "react";
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  renderHook,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { afterEach, describe, it, expect, vi } from "vitest";
 import { NORCAL_SPOTS } from "@surf/forecast-core";
 import {
+  CoastResponseSchema,
   ForecastResponseSchema,
   SpotsResponseSchema,
   type CoastResponse,
@@ -11,17 +24,21 @@ import {
 } from "@surf/contracts";
 import {
   clock,
+  tides,
   coastAt,
   hoursOf,
   moveDay,
   notices,
   readSelection,
+  searchDate,
   selectionUrl,
   windArrow,
 } from "./model";
-import { curve, contiguous } from "./Charts";
+import { curve, contiguous, stepPaths } from "./Charts";
+import { defaultFilters, findWindows } from "./windows";
 import { pinLabel } from "./Atlas";
 import { SurfApp } from "./SurfApp";
+import { useCoast } from "./useCoast";
 
 const catalog = SpotsResponseSchema.parse({ spots: NORCAL_SPOTS.slice(0, 2), sourceNote: "test" });
 const date = "2026-12-23",
@@ -48,7 +65,12 @@ function fixture(): CoastResponse {
       generationId: "same-issue",
       status: "available",
       hazards,
-      alertCheck: { checkedAt: iso(0), freshness: "fresh", freshnessMinutes: 0, status: "succeeded" },
+      alertCheck: {
+        checkedAt: iso(0),
+        freshness: "fresh",
+        freshnessMinutes: 0,
+        status: "succeeded",
+      },
       sunPhases: null,
       tideEvents: [],
       missingForecastAts: [],
@@ -73,10 +95,21 @@ function fixture(): CoastResponse {
     })),
   };
 }
+// jsdom doesn't implement modal dialogs.
+Object.assign(HTMLDialogElement.prototype, {
+  showModal(this: HTMLDialogElement) {
+    this.open = true;
+  },
+  close(this: HTMLDialogElement) {
+    this.open = false;
+  },
+});
+
 afterEach(() => {
   cleanup();
   localStorage.clear();
   vi.doUnmock("./mapkit-config.json");
+  vi.unstubAllEnvs();
   vi.restoreAllMocks();
   vi.useRealTimers();
   vi.unstubAllGlobals();
@@ -99,6 +132,410 @@ describe("One clock across surfaces", () => {
     expect(readSelection("?at=2026-12-23T18:53Z", now).at).toBe(at);
     expect(windArrow(0)).toBe(180);
   });
+  it("never attributes a replacement hour to the linked issue", () => {
+    for (const query of [
+      "at=2026-12-23T24:00Z",
+      "at=2026-12-23T19:60Z",
+      "at=",
+      "date=",
+      "at=oops",
+      "at=2026-12-21T22:00Z",
+      "at=2027-02-01T23:30Z",
+      "date=2026-11-01",
+      "date=nope&at=" + iso(2),
+      "date=&at=" + iso(2),
+      "date=" + date + "&at=" + iso(28),
+      "at=2026-12-23T08:00",
+    ]) {
+      expect(readSelection("?" + query + "&issue=" + iso(-1), now), query).toMatchObject({
+        unavailable: true,
+        at,
+        date,
+        issue: undefined,
+      });
+    }
+    expect(readSelection("?date=2026-12-24&at=" + iso(1), now)).toMatchObject({
+      unavailable: true,
+      at: at + 86400000,
+      date: "2026-12-24",
+    });
+    expect(readSelection("?issue=2026-12-23T18:00", now).issue).toBeUndefined();
+    expect(readSelection("?at=2026-02-30T12:00Z", new Date("2026-03-02T12:00Z")).unavailable).toBe(
+      true,
+    );
+    const second = new Date("2026-11-01T09:54:00Z");
+    for (const q of ["", "?date=2026-11-01", "?at="]) {
+      expect(readSelection(q, second).at).toBe(Date.parse("2026-11-01T09:00:00Z"));
+    }
+    expect(readSelection("?at=" + iso(2) + "&issue=" + iso(-1), now)).toMatchObject({
+      unavailable: false,
+      at: at + 7200000,
+      issue: iso(-1),
+    });
+  });
+  it("restores bad history entries and dismisses only that entry across tabs and reloads", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(now);
+    vi.stubGlobal("scrollTo", vi.fn());
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (path: string) =>
+        Response.json(path.includes("/api/spots") ? catalog : fixture()),
+      ),
+    );
+    const bad = "/?view=table&at=&issue=" + iso(-3);
+    window.history.replaceState(null, "", bad);
+    const view = render(<SurfApp />);
+    const notice = /Requested time unavailable.*Dec 23, 10:00 AM PST/;
+    await screen.findByText(notice);
+    await screen.findByText(/Coastal Flood Warning/);
+    const original = { state: history.state, url: location.search };
+    expect(original.url).not.toContain("issue=");
+    expect(screen.queryByText(/Forecast changed/)).toBeNull();
+    fireEvent.click(within(screen.getByRole("navigation")).getByText("Atlas"));
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    expect(sessionStorage.getItem(original.state.surfNotice)).toBe("1");
+    view.unmount();
+    vi.resetModules();
+    const { SurfApp: Reloaded } = await import("./SurfApp");
+    render(<Reloaded />);
+    const pop = (state: unknown, url: string) =>
+      act(() => {
+        history.replaceState(state, "", url);
+        window.dispatchEvent(new PopStateEvent("popstate", { state }));
+      });
+    pop(original.state, original.url);
+    expect(screen.queryByText(notice)).toBeNull();
+    pop(null, bad);
+    await screen.findByText(notice);
+    fireEvent.change(await screen.findByRole("combobox", { name: "Forecast hour" }), {
+      target: { value: String(at + 3600000) },
+    });
+    expect(screen.queryByText(notice)).toBeNull();
+    expect(readSelection(location.search, now).at).toBe(at + 3600000);
+  });
+  it("draws continuous steps only across touching, valid samples", () => {
+    const paths = stepPaths(
+      [
+        [0, 5],
+        [20, 3],
+        [40, 8],
+        [60, null],
+        [80, 7],
+        [100, 4],
+      ],
+      20,
+      (v) => 100 - v,
+      (i) => [20, 32, 60, 80, 100, 100][i]!,
+    );
+    expect(paths.line).toBe("M0 95H20V97H32M40 92H60M80 93H100");
+    expect(paths.fill).toBe(
+      "M0 100V95H20V100ZM20 100V97H32V100ZM40 100V92H60V100ZM80 100V93H100V100Z",
+    );
+  });
+  it("keeps Close and the underlying forecast available if a deferred panel fails", () => {
+    function Unavailable(): never {
+      throw new Error("Could not load panel");
+    }
+    const close = vi.fn();
+    render(
+      <>
+        <main>Forecast at 10am</main>
+        <Sheet title="Beach cam" close={close}>
+          <Unavailable />
+        </Sheet>
+      </>,
+      { onCaughtError: () => {} },
+    );
+    expect(screen.getByRole("alert").textContent).toContain("couldn’t load");
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    expect(close).toHaveBeenCalledOnce();
+    expect(screen.getByText("Forecast at 10am")).toBeDefined();
+  });
+  it("keeps the daily chart uncluttered and a pinned hour recoverable with the keyboard", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(now);
+    vi.stubGlobal("fetch", async (url: string) =>
+      Response.json(url.includes("spots") ? catalog : fixture()),
+    );
+    history.replaceState(null, "", "/?view=graph");
+    render(<SurfApp />);
+    expect(await screen.findByRole("button", { name: "Field guide" })).toBeDefined();
+    expect(screen.getAllByText("Atlas")).toHaveLength(1);
+    expect(screen.queryByRole("button", { name: "Now" })).toBeNull();
+    const hour = screen.getByRole("combobox", { name: "Forecast hour" });
+    fireEvent.change(hour, { target: { value: String(at + 3600000) } });
+    const reset = screen.getByRole("button", { name: "Now" });
+    reset.focus();
+    fireEvent.click(reset);
+    expect(document.activeElement).toBe(hour);
+    expect(hour).toHaveProperty("value", String(at));
+    expect(screen.queryByRole("button", { name: "Now" })).toBeNull();
+  });
+
+  it("keeps the day warning and calls out only different hourly notice counts in the table", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(now);
+    vi.stubGlobal("fetch", async (url: string) =>
+      Response.json(url.includes("spots") ? catalog : fixture()),
+    );
+    history.replaceState(null, "", "/?view=table");
+    render(<SurfApp />);
+    const banner = await screen.findByText(/Coastal Flood Warning/);
+    expect(banner.textContent).not.toContain("10am");
+    expect(screen.queryByRole("button", { name: /notices at/ })).toBeNull();
+    fireEvent.change(screen.getByRole("combobox", { name: "Forecast hour" }), {
+      target: { value: String(at + 3600000) },
+    });
+    expect(screen.getByText(/Coastal Flood Warning/)).toBeDefined();
+    fireEvent.click(screen.getByRole("button", { name: "6 notices at 11am" }));
+    const alerts = await screen.findByRole("dialog", { name: "NWS alerts" });
+    expect(within(alerts).queryByText(/Coastal Flood Warning/)).toBeNull();
+    expect(within(alerts).getAllByText(/Beach Hazards Statement/).length).toBeGreaterThan(0);
+  });
+
+  it("plots wind toward the same bearing in the chart and the table for a given hour", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(now);
+    const coast = fixture();
+    const directions = [
+      [9, 180, 0],
+      [12, 202.5, 22.5],
+      [15, 292.5, 112.5],
+    ] as const;
+    for (const [hour, from] of directions)
+      Object.assign(coast.spots[0]!.windows[hour]!, { windSpeedKt: 12, windDirectionDeg: from });
+    vi.stubGlobal("fetch", async (url: string) =>
+      Response.json(url.includes("spots") ? catalog : coast),
+    );
+    history.replaceState(null, "", "/?view=graph&interval=3h");
+    render(<SurfApp />);
+    await screen.findByRole("combobox", { name: "Forecast hour" });
+    const arrows = document.querySelectorAll(".winddir");
+    for (const [hour, , toward] of directions)
+      expect(arrows[hour / 3]?.querySelector("svg")?.style.transform).toBe(
+        "rotate(" + toward + "deg)",
+      );
+    fireEvent.click(within(screen.getByRole("navigation")).getByText("Table"));
+    for (const [hour, , toward] of directions) {
+      const cell = screen.getByRole("button", { name: clock(Date.parse(iso(hour - 10))) });
+      expect(
+        cell.closest("tr")?.querySelector<SVGElement>("td:nth-child(3) svg")?.style.transform,
+      ).toBe("rotate(" + toward + "deg)");
+    }
+  });
+
+  it("opens the illustrated share card from the current break without moving the forecast", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(now);
+    vi.stubGlobal("fetch", async (url: string) =>
+      Response.json(url.includes("spots") ? catalog : fixture()),
+    );
+    const query = "?view=graph&at=" + iso(1);
+    const before = selectionUrl(readSelection(query, now));
+    history.replaceState(null, "", "/" + query);
+    render(<SurfApp />);
+    const print = await screen.findByRole("button", { name: /Share an illustrated forecast for/ });
+    await waitFor(() => expect(location.search).toBe(before));
+    fireEvent.click(print);
+    await screen.findByRole("dialog", { name: "Share forecast" });
+    expect(screen.getByRole("button", { name: "Copy forecast link" })).toBeDefined();
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(location.search).toBe(before);
+  });
+  it("shares the latest public hour without comparing against a local issue", async () => {
+    const writeText = vi.fn();
+    vi.stubGlobal("navigator", { clipboard: { writeText } });
+    const spot = catalog.spots[0]!;
+    const choice = readSelection("?at=" + iso(0) + "&issue=" + iso(-2), now);
+    const current = { spot, day: fixture().spots[0], window: undefined };
+    render(<SharePanel current={current} choice={choice} now={now} offline={false} />);
+    fireEvent.click(screen.getByRole("button", { name: "Copy forecast link" }));
+    await screen.findByText("Copied");
+    const link = new URL(writeText.mock.calls[0]![0]);
+    expect(link.origin).toBe("https://surf.alexlee.ai");
+    expect(link.searchParams.get("spot")).toBe(spot.id);
+    expect(link.searchParams.get("at")).toBe(iso(0));
+    expect(link.searchParams.has("issue")).toBe(false);
+  });
+  it("labels elapsed selections as model replays and clears the label on Now", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(now);
+    vi.stubGlobal("fetch", async (url: string) =>
+      Response.json(url.includes("spots") ? catalog : fixture()),
+    );
+    history.replaceState(null, "", "/?view=table&at=" + iso(-1));
+    render(<SurfApp />);
+    await screen.findByText(/Past hours show model estimates/);
+    expect(screen.getByText("Replay")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Now" }));
+    expect(screen.queryByText("Replay")).toBeNull();
+  });
+
+  it("returns an expired or pinned link to live time with Now, even at the same hour", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(now);
+    vi.stubGlobal("fetch", async (url: string) =>
+      Response.json(url.includes("spots") ? catalog : fixture()),
+    );
+    for (const query of ["at=", "at=" + iso(0) + "&issue=" + iso(-7)]) {
+      history.replaceState(null, "", "/?view=table&" + query);
+      const before = render(<SurfApp />);
+      await screen.findByText(query === "at=" ? /Requested time unavailable/ : /Forecast changed/);
+      fireEvent.click(await screen.findByRole("button", { name: "Now" }));
+      await waitFor(() => {
+        expect(history.state?.surfLive).toBe(location.search);
+        expect(history.state?.surfNotice).toBeUndefined();
+        expect(location.search).not.toContain("issue=");
+      });
+      expect(screen.queryByText(/Requested time unavailable|Forecast changed/)).toBeNull();
+      before.unmount();
+      vi.setSystemTime(new Date(iso(1)));
+      const after = render(<SurfApp />);
+      await waitFor(() => expect(new URLSearchParams(location.search).get("at")).toBe(iso(1)));
+      after.unmount();
+      vi.setSystemTime(now);
+    }
+  });
+  it("keeps Now live after reload and Back but leaves the same link in a new tab fixed", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(now);
+    vi.stubGlobal("fetch", async (url: string) =>
+      Response.json(url.includes("spots") ? catalog : fixture()),
+    );
+    vi.stubGlobal("scrollTo", vi.fn());
+    window.history.replaceState(null, "", "/?view=compare");
+    const view = render(<SurfApp />);
+    await waitFor(() => expect(history.state?.surfLive).toBe(location.search));
+    const original = { state: history.state, url: location.search };
+    view.unmount();
+    vi.setSystemTime(new Date(iso(3)));
+    const refreshed = render(<SurfApp />);
+    const hour = () => new URLSearchParams(location.search).get("at");
+    await waitFor(() => expect(hour()).toBe(iso(3)));
+    fireEvent.click(within(screen.getByRole("navigation")).getByText("Table"));
+    vi.setSystemTime(new Date(iso(4)));
+    act(() => {
+      history.replaceState(original.state, "", original.url);
+      window.dispatchEvent(new PopStateEvent("popstate", { state: original.state }));
+    });
+    await waitFor(() => expect(hour()).toBe(iso(4)));
+    vi.setSystemTime(new Date(iso(5)));
+    fireEvent(window, new Event("online"));
+    await waitFor(() => expect(hour()).toBe(iso(5)));
+    refreshed.unmount();
+    history.replaceState(null, "", original.url);
+    render(<SurfApp />);
+    await screen.findByRole("button", { name: "Find windows" });
+    expect(hour()).toBe(iso(0));
+    expect(history.state?.surfLive).toBeUndefined();
+  });
+  it("does not choose between two answers or between an answer and a gap for one instant", () => {
+    const data = fixture();
+    const one = data.spots[0]!;
+    const first = one.windows[0]!;
+    one.windows[1]!.forecastAt = "2026-12-23T00:00:00-08:00";
+    one.windows[1]!.waveHeightFt = 12;
+    expect(CoastResponseSchema.safeParse(data).success).toBe(false);
+    one.windows.splice(1, 1);
+    one.missingForecastAts = [first.forecastAt];
+    expect(CoastResponseSchema.safeParse(data).success).toBe(false);
+    one.missingForecastAts = [];
+    expect(CoastResponseSchema.safeParse(data).success).toBe(true);
+  });
+  it("shows a later warning before it starts and keeps the five-day outlook through a failed refresh", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(now);
+    const day = fixture();
+    const spot = day.spots[0]!;
+    spot.hazards = [{ ...hazards[0]!, startsAt: iso(2), endsAt: iso(4) }];
+    const detail = {
+      spot: catalog.spots[0],
+      generatedAt: spot.generatedAt,
+      windows: Array.from({ length: 5 }, (_, i) => ({
+        ...spot.windows[10],
+        forecastAt: iso(i * 24),
+      })),
+      observation: null,
+    };
+    vi.spyOn(ForecastResponseSchema, "parse").mockReturnValue(detail as never);
+    let online = true;
+    vi.stubGlobal("fetch", async (url: string) => {
+      if (!online) return new Response(null, { status: 502 });
+      if (url.includes("/api/forecast/"))
+        return Response.json({}, { headers: { ETag: '"same-issue"' } });
+      return Response.json(url.includes("spots") ? catalog : day);
+    });
+    history.replaceState(null, "", "/?view=graph");
+    render(<SurfApp />);
+    fireEvent.click(await screen.findByRole("button", { name: /Later.*Coastal Flood Warning/ }));
+    expect(within(screen.getByRole("dialog")).getByText(/10:00 AM PST · Rest of day/)).toBeTruthy();
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Close" }));
+    const size = () => [...document.querySelectorAll(".outlook b")].map((b) => b.textContent);
+    await waitFor(() => expect(size().filter((s) => s?.includes("ft"))).toHaveLength(5));
+    const before = size();
+    online = false;
+    fireEvent.click(screen.getByRole("button", { name: "Refresh forecasts" }));
+    await screen.findByText(/Showing the last available forecast/);
+    expect(size()).toEqual(before);
+    expect(screen.queryByText(/Other days unavailable/)).toBeNull();
+
+    let resolve!: (r: Response) => void;
+    vi.stubGlobal(
+      "fetch",
+      () =>
+        new Promise<Response>((done) => {
+          resolve = done;
+        }),
+    );
+    fireEvent.click(document.querySelectorAll(".outlook button")[1]!);
+    expect(screen.getByText(/Loading forecast…/)).toBeDefined();
+    expect(
+      screen.queryByText(/Alert check delayed|No turns available|No height for this hour/),
+    ).toBeNull();
+    expect(size()).toEqual(before);
+    await act(async () => resolve(new Response(null, { status: 503 })));
+    expect(screen.getByText(/Previous outlook shown/)).toBeDefined();
+    expect(screen.getByText(/Alerts unknown/)).toBeDefined();
+    expect(screen.queryByText(/Loading forecast…/)).toBeNull();
+    expect(size()).toEqual(before);
+    expect(screen.queryByText(/Alert check delayed/)).toBeNull();
+  });
+  it("chooses tomorrow only when today no longer has two full daylight hours", () => {
+    const last = "2026-12-24T01:47:00Z";
+    const atThree = new Date("2026-12-23T23:00:00Z");
+    expect(searchDate(date, last, atThree)).toBe(date);
+    expect(searchDate(date, last, new Date(+atThree + 1))).toBe("2026-12-24");
+    expect(searchDate(date, last, new Date("2026-12-24T04:00:00Z"))).toBe("2026-12-24");
+    expect(searchDate("2026-12-25", last, now)).toBe("2026-12-25");
+    expect(searchDate(date, null, now)).toBe(date);
+  });
+  it("stops counting a cached morning at the first stale minute and preserves the original reading", () => {
+    const data = fixture();
+    const entry = data.spots[0]!;
+    entry.sunPhases = {
+      localDate: date,
+      firstLight: iso(-1),
+      sunrise: iso(0),
+      sunset: iso(3),
+      lastLight: iso(4),
+    };
+    for (const w of entry.windows)
+      w.sourceClocks = {
+        wave: { updatedAt: iso(-9), expectedCadenceMinutes: 360, graceMinutes: 180 },
+        wind: { updatedAt: iso(-1), expectedCadenceMinutes: 60 },
+      };
+    const kept = coastAt(catalog.spots, data, at, new Date(at))[0]!;
+    expect(findWindows(date, [kept], new Date(at), defaultFilters).runs).toHaveLength(1);
+    const minute = new Date(at + 60000);
+    const expired = coastAt(catalog.spots, data, at, minute)[0]!;
+    expect(expired.window?.sourceStatus).toEqual({ wave: "stale", wind: "stale", tide: "fresh" });
+    expect(expired.window?.sourceFreshnessMinutes).toBe(541);
+    expect(findWindows(date, [expired], minute, defaultFilters).runs).toHaveLength(0);
+    expect(kept.window?.sourceStatus.wave).toBe("fresh");
+    expect(entry.windows[0]?.sourceStatus.wave).toBe("fresh");
+  });
   it("keeps separate warning expiries, groups exact repeats and ages alerts", () => {
     const coast = fixture();
     const list = coastAt(catalog.spots, coast, at, new Date(iso(4)));
@@ -107,9 +544,59 @@ describe("One clock across surfaces", () => {
     expect(notices(list, at + 3600000, at + 7200000)).toHaveLength(6);
     expect(list[0]?.day?.alertCheck?.freshness).toBe("late");
   });
+  it("groups matching products once across zones, preserving priority and all shore links", () => {
+    const coast = fixture();
+    const warning = hazards[0]!;
+    const beach = {
+      ...warning,
+      headline: "Beach Hazards Statement",
+      eventType: "Beach Hazards Statement",
+    };
+    coast.spots[0]!.hazards = [
+      { ...warning, headline: "Wind", eventType: "High Wind Watch", severity: "Severe" },
+      { ...beach, shoreZone: "CAZ006" },
+      { ...beach, shoreZone: "CAZ006" },
+      warning,
+    ];
+    coast.spots[1]!.hazards = [beach, { ...beach, shoreZone: "CAZ505" }];
+    const list = coastAt(catalog.spots, coast, at, now);
+    const groups = notices(list, at, at + 3600000);
+    expect(groups.map(({ notice: n }) => n.headline)).toEqual([
+      "Coastal Flood Warning",
+      "Beach Hazards Statement",
+      "Wind",
+    ]);
+    expect(groups[1]?.zones).toEqual(["CAZ006", "CAZ505"]);
+    expect(groups[1]?.spots).toEqual(catalog.spots.map((s) => s.name));
+  });
+  it("prints missing bearings as unknown and keeps refresh failures separate from the alert", () => {
+    const current = coastAt(catalog.spots, fixture(), at, new Date(iso(4)))[0]!;
+    expect(postcard(current, at, true)).toBeUndefined();
+    current.window = {
+      ...current.window!,
+      primaryDirectionDeg: null,
+      waveState: {
+        semantics: "direct_nearshore",
+        calibrationStatus: "modeled_uncalibrated",
+        validFrom: iso(0),
+        validTo: iso(1),
+        sourceResolutionHours: 1,
+        modeledNearshoreHeightFt: 4,
+        breakingSurfHeightFt: null,
+        periodSec: 10,
+        directionDeg: null,
+      },
+    };
+    const print = postcard(current, at, true);
+    expect(print?.metrics[0][2]).toBe("Bearing unknown");
+    expect(print?.advisories).toEqual([
+      "NWS · Coastal Flood Warning +6",
+      "Alert check delayed   /   Update unconfirmed",
+    ]);
+  });
   it("announces actual map measurements and missing swells", () => {
     const item = coastAt(catalog.spots, fixture(), at, now)[0]!;
-    expect(pinLabel(item, "Wind")).toContain("0 knots from N");
+    expect(pinLabel(item, "Wind")).toContain("0 knots calm");
     expect(pinLabel(item, "Surf")).toContain("3–4 ft");
     expect(pinLabel(item, "Swell")).toContain("Swell unavailable");
   });
@@ -125,19 +612,49 @@ describe("One clock across surfaces", () => {
     expect(curve(points[0]!)).toBe("M0,0C1 1 2 3 3 3C4 3 5 1 6 0");
     expect(curve(points[1]!)).toBe("M12,0");
   });
+  it("keeps the Ocean Beach turn off the SF curve and opens the nearest hour", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(now);
+    vi.stubGlobal("scrollTo", vi.fn());
+    const coast = fixture();
+    const day = coast.spots[0]!;
+    const spot = catalog.spots[0]!;
+    const turn = {
+      eventAt: iso(0.9),
+      stationId: "9414275",
+      type: "low" as const,
+      heightFtMllw: 2.3,
+      sourceRunId: "test",
+    };
+    const sf = { ...turn, stationId: "9414290", eventAt: iso(1.5) };
+    day.tideEvents = [turn, sf];
+    const current = { spot, day, window: day.windows[10] };
+    expect(tides(current).localTurns).toEqual([]);
+    day.localTideEvents = [turn, sf];
+    expect(tides(current)).toMatchObject({ localTurns: [turn], referenceTurns: [sf] });
+    window.history.replaceState(null, "", "/?spot=obsf-north&view=graph&at=" + iso(0));
+    vi.stubGlobal("fetch", async (url: string) =>
+      Response.json(url.includes("/api/spots") ? catalog : coast),
+    );
+    const { container } = render(<SurfApp />);
+    const button = await screen.findByRole("button", {
+      name: /Ocean Beach, outer coast low tide at 10:54am/,
+    });
+    expect(container.querySelector(".traces")?.textContent).toContain("SF tide");
+    expect(container.querySelectorAll(".events button")).toHaveLength(1);
+    const target = container.querySelector(".overview .when");
+    if (target) Object.assign(target, { scrollIntoView: vi.fn() });
+    vi.stubGlobal("matchMedia", () => ({ matches: true }));
+    fireEvent.click(button);
+    await waitFor(() =>
+      expect(Date.parse(new URL(location.href).searchParams.get("at")!)).toBe(Date.parse(iso(1))),
+    );
+  });
+
   it("opens one warning summary, keeps 10am at 3h, switches breaks and restores hourly URLs", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(now);
     vi.stubGlobal("scrollTo", vi.fn());
-    // jsdom doesn't implement modal dialogs.
-    Object.assign(HTMLDialogElement.prototype, {
-      showModal(this: HTMLDialogElement) {
-        this.open = true;
-      },
-      close(this: HTMLDialogElement) {
-        this.open = false;
-      },
-    });
     window.history.replaceState(null, "", "/?spot=obsf-north&interval=1h&issue=" + iso(-2));
     const fetch = vi.fn(async (url: string) =>
       Response.json(url.includes("/api/spots") ? catalog : fixture()),
@@ -154,27 +671,36 @@ describe("One clock across surfaces", () => {
     fireEvent.click(screen.getByRole("button", { name: "3h" }));
     expect(container.querySelectorAll("tbody tr")).toHaveLength(9);
     expect(selected()).toBe("10am");
-    fireEvent.change(screen.getByRole("combobox", { name: "Select break" }), {
-      target: { value: "obsf-central" },
-    });
+    fireEvent.click(screen.getByRole("button", { name: "Select break, Ocean Beach North" }));
+    const picker = within(screen.getByRole("dialog", { name: "Choose a break" }));
+    const central = picker.getByRole("button", { name: /^Ocean Beach Central/ });
+    expect(central.textContent).toContain("3–4");
+    fireEvent.click(picker.getByRole("button", { name: "Favorite Ocean Beach Central" }));
+    expect(central).toBe(picker.getByRole("button", { name: /^Ocean Beach Central/ }));
+    fireEvent.click(central);
+    expect(screen.queryByRole("dialog")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "1h" }));
     expect(container.querySelectorAll("tbody tr")).toHaveLength(24);
-    expect(readSelection(location.search, now)).toMatchObject({ at, spot: "obsf-central", stride: 1 });
-    fireEvent.click(nav.getByText("Charts"));
+    expect(readSelection(location.search, now)).toMatchObject({
+      at,
+      spot: "obsf-central",
+      stride: 1,
+    });
+    fireEvent.click(nav.getByText("Forecast"));
     expect(screen.getByRole("slider").getAttribute("aria-valuetext")).toBe("10am PST");
     fireEvent.click(nav.getByText("Atlas"));
     expect(screen.getByRole("slider").getAttribute("aria-valuetext")).toBe("10am PST");
-    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+      "/api/spots",
+      "/api/coast?date=" + date,
+      "/surf/relief/obsf-central.bin",
+      "/api/forecast/obsf-central?interval=1h",
+    ]);
   });
   it("shows sources only from the same forecast issue as the page", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(now);
     vi.stubGlobal("scrollTo", vi.fn());
-    Object.assign(HTMLDialogElement.prototype, {
-      showModal(this: HTMLDialogElement) {
-        this.open = true;
-      },
-    });
     window.history.replaceState(null, "", "/?spot=obsf-north&interval=1h");
     // The body matches the page exactly; only the ETag names another issue.
     vi.spyOn(ForecastResponseSchema, "parse").mockReturnValue({
@@ -200,6 +726,431 @@ describe("One clock across surfaces", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Sources" }));
     await waitFor(() => expect(screen.queryByText("Checking sources…")).toBeNull());
     expect(screen.queryByText(/Matching issue unavailable/)).toBeNull();
+  });
+  it("waits for tomorrow’s first light on cold Compare, even when switching breaks", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(now);
+    const today = fixture(),
+      tomorrow = fixture();
+    tomorrow.date = "2026-12-24";
+    tomorrow.startAt = iso(14);
+    tomorrow.endAt = iso(38);
+    for (const [i, day] of [today, tomorrow].entries()) {
+      for (const [j, s] of day.spots.entries()) {
+        const h = 24 * i;
+        s.windows = s.windows.map((w, index) => ({ ...w, forecastAt: iso(h + index - 10) }));
+        s.sunPhases = {
+          localDate: day.date,
+          firstLight: iso(h - 4 + j),
+          sunrise: iso(h - 2),
+          lastLight: iso(h + 8),
+          sunset: iso(h + 7),
+        };
+      }
+    }
+    let finish!: (r: Response) => void;
+    const pending = new Promise<Response>((resolve) => {
+      finish = resolve;
+    });
+    window.history.replaceState(null, "", "/?view=compare");
+    const fetch = vi.fn(async (url: string) =>
+      url.includes(tomorrow.date)
+        ? pending
+        : Response.json(url.includes("spots") ? catalog : today),
+    );
+    vi.stubGlobal("fetch", fetch);
+    const { container } = render(<SurfApp />);
+    const button = await screen.findByRole("button", { name: "Next dawn" });
+    expect(button.hasAttribute("disabled")).toBe(true);
+    expect(screen.queryByRole("button", { name: "Dawn" })).toBeNull();
+    fireEvent.click(container.querySelectorAll(".breakname")[1]!);
+    fireEvent.click(screen.getByRole("button", { name: "Find windows" }));
+    await waitFor(() =>
+      expect(fetch.mock.calls.some(([url]) => url.includes("2026-12-25"))).toBe(true),
+    );
+    expect(fetch.mock.calls.filter(([url]) => url.includes(tomorrow.date))).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    // Closing the search must not cancel the shared dawn request.
+    finish(Response.json(tomorrow));
+    await waitFor(() => expect(button.hasAttribute("disabled")).toBe(false));
+    fireEvent.click(button);
+    await waitFor(() =>
+      expect(readSelection(location.search, now)).toMatchObject({
+        date: tomorrow.date,
+        at: Date.parse(iso(21)),
+        spot: "obsf-central",
+      }),
+    );
+    expect(fetch.mock.calls.filter(([url]) => url.includes(tomorrow.date))).toHaveLength(1);
+    expect(fetch.mock.calls.some(([url]) => url.includes("/api/forecast"))).toBe(false);
+  });
+  it.each([200, 503])("rechecks only the incomplete day after a %i response", async (status) => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(now);
+    window.history.replaceState(null, "", "/?view=compare");
+    const reads = new Map<string, number>();
+    let offline = false,
+      recovered = false;
+    let active = 0,
+      peak = 0;
+    const fetch = vi.fn(async (url: string) => {
+      if (url.includes("spots")) return Response.json(catalog);
+      const d = url.split("date=")[1]!;
+      reads.set(d, (reads.get(d) ?? 0) + 1);
+      peak = Math.max(++active, peak);
+      await new Promise((resolve) => setTimeout(resolve, 4));
+      active--;
+      if (offline) return new Response(null, { status: 502 });
+      if (status === 503 && d === "2026-12-25" && reads.get(d) === 1)
+        return new Response(null, { status });
+      const data = fixture();
+      data.date = d;
+      const slots = hoursOf(d);
+      const time = (i: number) => new Date(slots[i]!).toISOString();
+      data.startAt = time(0);
+      data.endAt = new Date(slots[23]! + 3600000).toISOString();
+      for (const s of data.spots) {
+        s.sunPhases = {
+          localDate: d,
+          firstLight: time(7),
+          sunrise: time(8),
+          sunset: time(15),
+          lastLight: time(17),
+        };
+        s.windows.forEach((w, i) => {
+          w.forecastAt = time(i);
+        });
+      }
+      if (recovered) {
+        for (const s of data.spots) {
+          s.generationId = "new-issue";
+          s.generatedAt = iso(0);
+          for (const w of s.windows) w.waveHeightFt = 8.1;
+        }
+      }
+      if (status === 200 && d === date && reads.get(d) === 1)
+        data.spots[0]!.windows[12]!.sourceStatus.wave = "stale";
+      return Response.json(data);
+    });
+    vi.stubGlobal("fetch", fetch);
+    render(<SurfApp />);
+    const open = await screen.findByRole("button", { name: "Find windows" });
+    await waitFor(() => expect(reads.size).toBe(2));
+    fireEvent.click(open);
+    const retry = await screen.findByRole("button", { name: "Retry" });
+    expect(Array.from(reads.values())).toEqual([1, 1, 1, 1, 1]);
+    expect(peak).toBeLessThanOrEqual(2);
+    const target = status === 503 ? "2026-12-25" : date;
+    fireEvent.click(retry);
+    await waitFor(() => expect(reads.get(target)).toBe(2));
+    await waitFor(() =>
+      expect(document.querySelector(".total")?.textContent).not.toMatch(/Incomplete|Checking/),
+    );
+    expect(Array.from(reads.values())).toEqual(status === 503 ? [1, 1, 2, 1, 1] : [2, 1, 1, 1, 1]);
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    fireEvent.click(open);
+    await waitFor(() =>
+      expect(document.querySelector(".total")?.textContent).not.toMatch(/Incomplete|Checking/),
+    );
+    expect(Array.from(reads.values())).toEqual(status === 503 ? [1, 1, 2, 1, 1] : [2, 1, 1, 1, 1]);
+
+    const before = document.querySelectorAll(".finder .run").length;
+    expect(before).toBeGreaterThan(0);
+    offline = true;
+    fireEvent(window, new Event("online"));
+    await waitFor(() =>
+      expect(screen.getAllByText(/Refresh failed · Previous forecast/)).toHaveLength(5),
+    );
+    expect(document.querySelectorAll(".finder .run:disabled")).toHaveLength(before);
+    expect(document.querySelector(".total")?.textContent).toMatch(/^0 windows · Incomplete/);
+    offline = false;
+    recovered = true;
+    fireEvent.click(
+      within(document.querySelector(".finder") as HTMLElement).getByRole("button", {
+        name: "Retry",
+      }),
+    );
+    await waitFor(() =>
+      expect(document.querySelectorAll(".finder .run:enabled")).toHaveLength(before),
+    );
+    expect(screen.queryByText(/Previous forecast/)).toBeNull();
+    vi.stubGlobal("scrollTo", vi.fn());
+    const oldRun = document.querySelector(".finder section .run:enabled")!;
+    vi.setSystemTime(at + 3600001);
+    fireEvent.click(oldRun);
+    expect(screen.getByText(/That window has started/)).toBeTruthy();
+    await waitFor(() =>
+      expect(document.querySelector(".finder section .run:enabled")).toBeTruthy(),
+    );
+    fireEvent.click(document.querySelector(".finder section .run:enabled")!);
+    await waitFor(() =>
+      expect(document.querySelector(".outlook [aria-pressed=true]")?.textContent).toContain("8–9"),
+    );
+    expect(readSelection(location.search, now).date).toBe(date);
+    expect(readSelection(location.search, now).at).toBeGreaterThan(Date.now());
+    expect(screen.queryByText(/Showing the last available forecast/)).toBeNull();
+  });
+  it.each([true, false])(
+    "keeps clock and issue identity through Pacific midnight (auto=%s)",
+    async (auto) => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(new Date("2026-12-24T07:59:00Z"));
+      window.history.replaceState(
+        null,
+        "",
+        auto ? "/?view=table" : "/?view=table&at=" + iso(13) + "&issue=" + iso(-1),
+      );
+      vi.stubGlobal("fetch", async (url: string) => {
+        if (url.includes("spots")) return Response.json(catalog);
+        const page = fixture();
+        page.date = url.split("date=")[1]!;
+        return Response.json(page);
+      });
+      render(<SurfApp />);
+      await waitFor(() => expect(location.search).toContain("date=" + date));
+      vi.setSystemTime(new Date("2026-12-24T08:00:05Z"));
+      act(() => {
+        window.dispatchEvent(new Event("online"));
+      });
+      await waitFor(() => expect(location.search).toContain("date=2026-12-24"));
+      expect(location.search).not.toContain("issue=");
+      expect(readSelection(location.search, new Date()).at).toBe(Date.parse(iso(14)));
+      expect(!!screen.queryByText(/Requested time unavailable/)).toBe(!auto);
+    },
+  );
+  it("rechecks an older public response without clocks and never reuses a failed retry as a success", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(now);
+    let reads = 0;
+    vi.stubGlobal("fetch", async (url: string) => {
+      if (url.includes("spots")) return Response.json(catalog);
+      reads++;
+      if (reads === 2 || reads === 3) return new Response(null, { status: 502 });
+      const data = fixture();
+      if (reads > 1) {
+        for (const s of data.spots) for (const w of s.windows) w.sourceStatus.wave = "stale";
+      }
+      return Response.json(data);
+    });
+    const { result } = renderHook(() => useCoast(date, 0));
+    await waitFor(() => expect(result.current.data).toBeDefined());
+    const signal = new AbortController().signal;
+    const read = (force = false) => result.current.readDay(date, signal, force);
+    expect(await read()).toBe(result.current.data);
+    expect(reads).toBe(1);
+    await act(async () => {
+      await expect(read(true)).rejects.toThrow();
+    });
+    await act(async () => {
+      await expect(read()).rejects.toThrow();
+    });
+    expect(result.current.error).toBe(true);
+    await act(async () => {
+      await read();
+    });
+    expect(result.current.error).toBe(false);
+    expect(result.current.data?.spots[0]!.windows[0]!.sourceStatus.wave).toBe("stale");
+    vi.setSystemTime(new Date(+now + 61_000));
+    await act(async () => {
+      await read();
+    });
+    expect(reads).toBe(5);
+  });
+  it("rechecks other dates after a newer issue and refuses a late response for the prior one", async () => {
+    const tomorrow = "2026-12-24";
+    let newer = false;
+    let reads = 0;
+    vi.stubGlobal("fetch", async (url: string) => {
+      if (url.includes("spots")) return Response.json(catalog);
+      const f = fixture();
+      f.date = url.split("date=")[1]!;
+      if (f.date === tomorrow) reads++;
+      if (newer) {
+        f.spots[0]!.generationId = "new-issue";
+        f.spots[0]!.generatedAt = iso(0);
+      }
+      return Response.json(f);
+    });
+    const { result, rerender } = renderHook((refresh: number) => useCoast(date, refresh), {
+      initialProps: 0,
+    });
+    await waitFor(() => expect(result.current.data?.date).toBe(date));
+    const read = (d: string, force = false) =>
+      result.current.readDay(d, new AbortController().signal, force);
+    await act(async () => {
+      await read(tomorrow);
+    });
+    await act(async () => {
+      await read(tomorrow);
+    });
+    expect(reads).toBe(1);
+    newer = true;
+    await act(async () => {
+      await read(date, true);
+    });
+    await act(async () => {
+      expect((await read(tomorrow)).spots[0]!.generationId).toBe("new-issue");
+    });
+    expect(reads).toBe(2);
+    newer = false;
+    await act(async () => {
+      await expect(read(tomorrow, true)).rejects.toThrow("Superseded");
+    });
+    rerender(1);
+    await waitFor(() => expect(result.current.error).toBe(true));
+    expect(result.current.data?.spots[0]?.generationId).toBe("new-issue");
+  });
+  it.each([true, false])(
+    "retains the visible forecast and warnings when a background date succeeds and the selected date fails (new issue=%s)",
+    async (changed) => {
+      let retrying = false;
+      vi.stubGlobal("fetch", async (url: string) => {
+        if (url.includes("spots")) return Response.json(catalog);
+        const data = fixture();
+        data.date = url.split("date=")[1]!;
+        if (retrying && data.date === date) return new Response(null, { status: 503 });
+        if (changed && retrying)
+          for (const spot of data.spots) {
+            spot.generatedAt = iso(0);
+            spot.generationId = "later";
+          }
+        return Response.json(data);
+      });
+      const { result, rerender } = renderHook((refresh: number) => useCoast(date, refresh), {
+        initialProps: 0,
+      });
+      await waitFor(() => expect(result.current.data?.date).toBe(date));
+      const shown = result.current.data;
+      retrying = true;
+      if (!changed) rerender(1);
+      const read = (d: string) => result.current.readDay(d, new AbortController().signal);
+      await act(async () => {
+        await read("2026-12-24");
+      });
+      await waitFor(() => expect(result.current.error).toBe(true));
+      expect(result.current.data).toBe(shown);
+      expect(result.current.data?.spots[0]?.hazards.length).toBeGreaterThan(0);
+      await act(async () => {
+        await expect(read(date)).rejects.toThrow();
+      });
+    },
+  );
+  it("keeps following Now when returning through the Compare forecast action", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(now);
+    vi.stubGlobal("scrollTo", vi.fn());
+    vi.stubGlobal("fetch", async (url: string) =>
+      Response.json(
+        url.includes("spots") ? catalog : { ...fixture(), date: url.split("date=")[1] || date },
+      ),
+    );
+    history.replaceState(null, "", "/?view=compare");
+    render(<SurfApp />);
+    await screen.findByRole("button", { name: "Find windows" });
+    fireEvent.click(
+      within(document.querySelector(".compare") as HTMLElement).getByRole("button", {
+        name: "Forecast",
+      }),
+    );
+    expect(screen.queryByRole("button", { name: "Now" })).toBeNull();
+    vi.setSystemTime(+now + 3600000);
+    fireEvent(window, new Event("online"));
+    await waitFor(() => expect(readSelection(location.search, new Date()).at).toBe(at + 3600000));
+  });
+  it.each(["malformed", "wrong date", "truncated"])(
+    "rejects a %s response without displacing a valid date",
+    async (kind) => {
+      vi.stubGlobal("fetch", async (url: string) => {
+        if (url.includes("spots")) return Response.json(catalog);
+        if (url.endsWith(date)) return Response.json(fixture());
+        return kind === "truncated"
+          ? new Response("{")
+          : Response.json(kind === "malformed" ? { foo: true } : fixture());
+      });
+      const { result, rerender } = renderHook((d: string) => useCoast(d, 0), {
+        initialProps: String(date),
+      });
+      await waitFor(() => expect(result.current.data?.date).toBe(date));
+      rerender("2026-12-24");
+      await waitFor(() => expect(result.current.error).toBe(true));
+      rerender(date);
+      expect(result.current.error).toBe(false);
+      expect(result.current.data?.date).toBe(date);
+    },
+  );
+  it("asks only once for a failed prefetch while the catalog is delayed", async () => {
+    const tomorrow = "2026-12-24";
+    let updating = false,
+      reads = 0;
+    let deliver!: (response: Response) => void;
+    const hold = new Promise<Response>((resolve) => {
+      deliver = resolve;
+    });
+    vi.stubGlobal("fetch", async (url: string) => {
+      if (url.includes("spots")) return updating ? hold : Response.json(catalog);
+      if (url.endsWith(date)) return Response.json(fixture());
+      if (!updating) return Response.json({ ...fixture(), date: tomorrow });
+      if (++reads > 1) return new Promise<Response>(() => {});
+      return new Response(null, { status: 503 });
+    });
+    const { result, rerender } = renderHook((n: number) => useCoast(date, n, tomorrow), {
+      initialProps: 0,
+    });
+    await waitFor(() => expect(result.current.prefetched?.date).toBe(tomorrow));
+    updating = true;
+    rerender(1);
+    await act(async () => {
+      await result.current.readDay(date, new AbortController().signal);
+    });
+    await waitFor(() => expect(reads).toBe(1));
+    expect(result.current.prefetched).toBeUndefined();
+    expect(reads).toBe(1);
+    deliver(Response.json(catalog));
+  });
+  it("keeps a checked day when the finder times out before reaching it", async () => {
+    vi.stubGlobal("fetch", async (url: string) =>
+      Response.json(url.includes("spots") ? catalog : fixture()),
+    );
+    const { result } = renderHook(() => useCoast(date, 0));
+    await waitFor(() => expect(result.current.data).toBeDefined());
+    const checked = result.current.data;
+    await act(async () => {
+      await expect(result.current.readDay(date, AbortSignal.abort("timeout"))).resolves.toBe(
+        checked,
+      );
+    });
+    expect(result.current.error).toBe(false);
+  });
+  it("won't revive a timed-out retry on reopening the finder, even if queued", async () => {
+    let reads = 0;
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+      if (url.includes("spots")) return Response.json(catalog);
+      reads++;
+      if (reads === 2)
+        return new Promise<Response>((_resolve, reject) => {
+          init.signal?.addEventListener("abort", () => reject(new Error("cancelled")), {
+            once: true,
+          });
+        });
+      return Response.json(fixture());
+    });
+    const { result } = renderHook(() => useCoast(date, 0));
+    await waitFor(() => expect(result.current.data).toBeDefined());
+    for (const queued of [false, true]) {
+      await act(async () => {
+        const controller = new AbortController();
+        if (queued) controller.abort("timeout");
+        const attempt = result.current.readDay(date, controller.signal, true);
+        if (!queued) controller.abort("timeout");
+        await expect(attempt).rejects.toBeDefined();
+      });
+      expect(result.current.error).toBe(true);
+      await act(async () => {
+        await result.current.readDay(date, new AbortController().signal);
+      });
+      expect(reads).toBe(queued ? 4 : 3);
+      expect(result.current.error).toBe(false);
+    }
   });
   it("keeps the last good forecast on screen when a refresh fails", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
@@ -302,7 +1253,9 @@ describe("Optional Apple basemap", () => {
     vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(
       new DOMRect(377, 72, 444, 778),
     );
-    vi.spyOn(HTMLElement.prototype, "offsetTop", "get").mockImplementation(function (this: HTMLElement) {
+    vi.spyOn(HTMLElement.prototype, "offsetTop", "get").mockImplementation(function (
+      this: HTMLElement,
+    ) {
       return this.classList.contains("strip") ? 580 : 14;
     });
     vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(46);
@@ -427,7 +1380,9 @@ describe("Optional Apple basemap", () => {
     expect(map.center.longitude).toBe(-121);
     expect(map.cameraDistance).toBeCloseTo(1000);
     expect(circle()?.getAttribute("cx")).toBe("450");
-    expect(container.querySelector(".chosen")?.getAttribute("aria-label")).toContain("Central, Surf");
+    expect(container.querySelector(".chosen")?.getAttribute("aria-label")).toContain(
+      "Central, Surf",
+    );
     expect(screen.getByRole("slider").getAttribute("aria-valuetext")).toBe("11am PST");
     fireEvent.change(screen.getByLabelText("Map region"), { target: { value: "Santa Cruz" } });
     expect(map.region.center.latitude).toBeLessThan(37);

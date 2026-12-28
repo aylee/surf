@@ -1,0 +1,229 @@
+.seasons .eyebrow {
+  margin-bottom: 6px;
+  color: var(--blue);
+}
+.seasons h2 {
+  margin-bottom: 7px;
+}
+.seasons p {
+  margin: 7px 0 15px;
+  font-size: 0.936rem;
+  line-height: 1.46;
+}
+.seasonstats,
+.periodstats,
+.seasonrows button {
+  display: flex;
+  align-items: center;
+  line-height: 1.25;
+  font-variant-numeric: tabular-nums;
+}
+.seasonstats,
+.periodstats {
+  color: var(--muted);
+  gap: 10px;
+  font-size: 0.92rem;
+}
+.seasonstats {
+  margin: 18px 0 29px;
+}
+.seasonstats > div:first-child {
+  width: 46%;
+}
+.seasonstats b,
+.periodstats b {
+  display: block;
+  font-size: 1.58rem;
+  letter-spacing: -0.045em;
+  color: var(--ink);
+}
+.seasonstats > div:first-child b {
+  color: var(--blue);
+}
+.seasonstats b small,
+.periodstats small {
+  font-size: 1rem;
+  letter-spacing: -0.01em;
+}
+.seasongraph {
+  height: 144px;
+  position: relative;
+  margin: 0 24px 32px 0;
+  display: grid;
+  grid-template-columns: repeat(12, 1fr);
+}
+.seasongraph > span {
+  color: var(--muted);
+  border-bottom: 1px solid var(--edge);
+  position: absolute;
+  left: 0;
+  right: 0;
+}
+.seasongraph > span b {
+  position: absolute;
+  left: calc(100% + 7px);
+  font-size: 0.8rem;
+  transform: translateY(-50%);
+  font-weight: 550;
+}
+.seasongraph button {
+  position: relative;
+  min-width: 0;
+  color: var(--muted);
+  touch-action: pan-y;
+}
+.seasongraph button[aria-pressed="true"] {
+  background: #0867600c;
+  color: var(--blue);
+}
+.seasongraph button span {
+  position: absolute;
+  top: calc(100% + 5px);
+  font-size: 0.81rem;
+  inset-inline: 0;
+}
+.seasongraph button i,
+.seasongraph button b {
+  position: absolute;
+  width: min(54%, 14px);
+  background: #b7d5cc;
+  border-radius: 10px;
+}
+.seasongraph button b {
+  height: 9px;
+  width: 9px;
+  background: #317e73;
+  transform: translateY(50%);
+}
+.seasongraph button[aria-pressed="true"] i {
+  background: #79b6a7;
+}
+.seasongraph button[aria-pressed="true"] b {
+  background: var(--blue);
+  box-shadow: 0 0 0 2px white;
+  height: 12px;
+  width: 12px;
+}
+.seasoncaption {
+  font-size: 0.827rem;
+  color: var(--muted);
+  margin-bottom: 18px;
+}
+.periodstats {
+  padding: 12px 0 15px;
+  border-block: 1px solid var(--edge);
+}
+.periodstats b {
+  font-size: 1.25rem;
+}
+.periodstats b + span {
+  display: block;
+  margin-top: 10px;
+}
+.periodstats small {
+  font-size: 0.83rem;
+  white-space: nowrap;
+}
+.peakrose {
+  width: 46%;
+  text-align: center;
+  flex: none;
+  font-size: 0.84rem;
+}
+.peakrose svg {
+  width: min(100%, 108px);
+  display: block;
+  margin: 0 auto 5px;
+}
+.peakrose b {
+  display: inline;
+  font-size: inherit;
+  letter-spacing: 0;
+}
+.seasonrows {
+  margin-bottom: 22px;
+}
+.seasonrows button {
+  width: 100%;
+  text-align: left;
+  min-height: 74px;
+  gap: 8px;
+  border-bottom: 1px solid var(--edge);
+  font-size: 0.98rem;
+}
+.seasonrows button:disabled {
+  opacity: 1;
+  color: var(--blue);
+}
+.seasonrows button:disabled svg {
+  visibility: hidden;
+}
+.seasonrows button:disabled strong {
+  color: inherit;
+}
+.seasonrows span {
+  flex: 1;
+}
+.seasonrows i {
+  display: block;
+  height: 5px;
+  border-radius: 10px;
+  background: #94b3aa;
+  margin-top: 5px;
+}
+.seasonrows button:disabled i {
+  background: currentColor;
+}
+.seasonrows strong {
+  white-space: nowrap;
+  font-size: 1.15rem;
+  letter-spacing: -0.04em;
+}
+.seasonrows small {
+  display: block;
+  color: var(--muted);
+}
+@media (max-width: 360px) {
+  .seasonstats b {
+    font-size: 1.28rem;
+  }
+  .periodstats {
+    font-size: 0.84rem;
+  }
+}
+
+.seasonshared {
+  padding: 14px 0 8px;
+  border-bottom: 1px solid var(--edge);
+}
+.seasonshared > div {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.seasonshared > div:first-child {
+  font-size: 0.93rem;
+  margin-bottom: 6px;
+}
+.seasonshared [data-selected="true"] {
+  color: var(--blue);
+}
+.seasonshared [data-selected="true"] i {
+  background: currentColor;
+}
+.seasonshared button {
+  background: var(--soft);
+  min-height: 44px;
+  border: 0;
+  padding: 6px;
+  border-radius: 9px;
+  text-align: center;
+  font-size: 0.9rem;
+  gap: 3px;
+}
+.seasonshared button:disabled {
+  background: var(--selection);
+}
+.seasonshared button:disabled svg {
+  display: none;
+}

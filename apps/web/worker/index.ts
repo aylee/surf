@@ -15,6 +15,7 @@ import {
 } from "@surf/narrative-contracts";
 import { Hono, type Context } from "hono";
 import { cors } from "hono/cors";
+import { cowellsPhoto } from "./cowells";
 import { z } from "zod";
 import type { ForecastBriefAgent } from "./agents";
 import {
@@ -169,6 +170,11 @@ app.get("/api/spots", (c) =>
     "Cache-Control": "public, max-age=3600, stale-while-revalidate=86400"
   })
 );
+
+app.get("/api/cowells/:view", (c) => {
+  const url = new URL(c.req.url);
+  return cowellsPhoto(url.pathname + url.search);
+});
 
 app.get("/api/coast", async (c) => {
   const dates = c.req.queries("date");
@@ -800,7 +806,9 @@ app.post("/api/ingest/once", async (c) => {
 export default {
   fetch(request, env, ctx) {
     // MCP validates Origin separately from the public browser API's CORS middleware.
-    if (new URL(request.url).pathname === SURF_MCP_PATH) return serveSurfMcp(request, env.DB);
+    if (new URL(request.url).pathname === SURF_MCP_PATH) {
+      return serveSurfMcp(request, (options) => readCoast({ ...options, db: env.DB }), env.ASSETS);
+    }
     return app.fetch(request, env, ctx);
   },
   async scheduled(_controller, env) {

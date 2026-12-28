@@ -764,13 +764,13 @@ describe("worker api", () => {
       .toISOString()
       .slice(0, 16)
       .replace(/\D/g, "");
-    const cdipAscii = `Dataset {
+    const cdipAscii = (point: string) => `Dataset {
       Int32 waveTime[waveTime = 2];
       Float32 waveHs[waveTime = 2];
       Float32 waveTp[waveTime = 2];
       Float32 waveDp[waveTime = 2];
       Float32 waveDm[waveTime = 2];
-    } cdip/model/MOP_alongshore/fixture_forecast.nc;
+    } cdip/model/MOP_alongshore/${point}_forecast.nc;
     ---------------------------------------------
     waveTime[2]
     ${cdipTimes}
@@ -787,8 +787,12 @@ describe("worker api", () => {
     waveDm[2]
     -999.99, -999.99
     `;
-    const cdipDas = `Attributes {
+    const cdipUpdate = new Date(Date.now() - 60 * 60 * 1000);
+    const cdipDas = (point: string) => `Attributes {
       NC_GLOBAL {
+        String date_modified "${cdipUpdate.toISOString()}";
+        String MOP_initialization_file "WW3_forecast.INPUT";
+        String MOP_output_site_definitions "${point}";
         String history "Runtime arguments: /project/f90_bin/net_model_gf -s ${cdipCycle} -h 240 -g 3";
       }
     }`;
@@ -805,8 +809,12 @@ describe("worker api", () => {
         }
         return Response.json({
           predictions: [
-            { t: "2026-07-08 12:00", v: "1.2" },
-            { t: "2026-07-08 13:00", v: "1.8" }
+            { t: "2026-07-08 14:54", v: "1.1" },
+            { t: "2026-07-08 15:00", v: "1.2" },
+            { t: "2026-07-08 15:06", v: "1.3" },
+            { t: "2026-07-08 15:54", v: "1.7" },
+            { t: "2026-07-08 16:00", v: "1.8" },
+            { t: "2026-07-08 16:06", v: "1.9" }
           ]
         });
       }
@@ -858,14 +866,14 @@ describe("worker api", () => {
       if (url.includes("thredds.cdip.ucsd.edu/thredds/fileServer/cdip/model/MOP_alongshore/")) {
         expect(init?.method).toBe("HEAD");
         return new Response(null, {
-          headers: { "Last-Modified": new Date(Date.now() - 60 * 60 * 1000).toUTCString() }
+          headers: { "Last-Modified": cdipUpdate.toUTCString() }
         });
       }
-      if (url.endsWith("_forecast.nc.das")) {
-        return new Response(cdipDas, { headers: { "Content-Type": "text/plain" } });
-      }
-      if (url.includes("thredds.cdip.ucsd.edu/thredds/dodsC/cdip/model/MOP_alongshore/")) {
-        return new Response(cdipAscii, { headers: { "Content-Type": "text/plain" } });
+      const cdipPoint = url.match(/\/([A-Z]{2}\d{3})_forecast\.nc/)?.[1];
+      if (cdipPoint && url.includes("thredds.cdip.ucsd.edu/thredds/dodsC/cdip/model/MOP_alongshore/")) {
+        return new Response(url.endsWith(".das") ? cdipDas(cdipPoint) : cdipAscii(cdipPoint), {
+          headers: { "Content-Type": "text/plain" }
+        });
       }
       if (url.includes("www.ndbc.noaa.gov/data/realtime2/")) {
         return new Response(

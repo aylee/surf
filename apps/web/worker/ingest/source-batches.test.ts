@@ -17,7 +17,7 @@ import {
 } from "../adapters/nws";
 import { fetchNwsGridWaveForSpots } from "../adapters/nws-grid-wave";
 import type { AdapterOutcome } from "../adapters/types";
-import { normalizeIngestMessage, sourceProviderHorizon } from "./coordinator";
+import { normalizeIngestMessage, providerWindowStart, sourceProviderHorizon } from "./coordinator";
 import { persistRawArtifacts } from "./raw-artifacts";
 import { recordSourceRun } from "./source-runs";
 import {
@@ -97,7 +97,19 @@ function expectedRequestsForBatch(
     )
   ].sort();
 
+  const land = new Map([
+    ["obsf-north", buildNwsAlertsUrl(37.7817, -122.5130)],
+    ["stinson", buildNwsAlertsUrl(37.8997, -122.6435)],
+    ["rodeo-beach", buildNwsAlertsUrl(37.8309, -122.5372)],
+    ["pescadero", buildNwsAlertsUrl(37.2657, -122.4124)]
+  ]);
   return [
+    ...spots.flatMap(({id})=>land.has(id)?[{method:"GET",url:land.get(id)!}]:[]),
+    ...[...new Set(spots.flatMap(({ id }) => {
+      if (id.startsWith("obsf-")) return ["9414275"];
+      if (["steamer-lane", "pleasure-point", "cowells", "jacks"].includes(id)) return ["9413745"];
+      return [];
+    }))].map((stationId) => ({ method: "GET", url: buildCoopsTideEventsUrl(stationId, NOW, end) })),
     ...tideStations.flatMap((stationId) => [
       { method: "GET", url: buildCoopsTidePredictionsUrl(stationId, NOW, end) },
       { method: "GET", url: buildCoopsTideEventsUrl(stationId, NOW, end) }
@@ -317,6 +329,18 @@ describe("configured source batches", () => {
   });
 
   it.each([
+    ["2026-12-28T07:16:00Z", "2026-12-27T08:00:00.000Z"],
+    ["2026-03-09T06:59:00Z", "2026-03-08T08:00:00.000Z"],
+    ["2026-11-02T07:37:00Z", "2026-11-01T07:00:00.000Z"]
+  ])("starts a local manual replay at Pacific midnight at %s", (at, midnight) => {
+    const now = new Date(at);
+    const zone = "America/Los_Angeles";
+    expect(providerWindowStart(now, zone, "local", "manual-ingest").toISOString()).toBe(midnight);
+    expect(providerWindowStart(now, zone, "local", "scheduled-ingest")).toBe(now);
+    expect(providerWindowStart(now, zone, "production", "manual-ingest")).toBe(now);
+  });
+
+  it.each([
     ["normal", "2026-07-01T07:17:00.000Z", "2026-07-06T07:00:00.000Z", 120],
     ["spring-forward", "2026-03-08T08:17:00.000Z", "2026-03-13T07:00:00.000Z", 119],
     ["fall-back", "2026-11-01T07:17:00.000Z", "2026-11-06T08:00:00.000Z", 121]
@@ -336,11 +360,13 @@ describe("configured source batches", () => {
 
       expect(horizon).toEqual({ endAt: expectedEndAt, hours: expectedHours });
       expect(outcome.metadata.windowEnd).toBe(expectedEndAt);
-      expect(outcome.metadata.requestUrls).toHaveLength(2);
-      expect(outcome.metadata.requestUrls.every((url) =>
-        new URL(url).searchParams.get("end_date") ===
-          expectedEndAt.replace(/[-:T]/g, "").slice(0, 8) + " " + expectedEndAt.slice(11, 16)
-      )).toBe(true);
+      expect(outcome.metadata.requestUrls).toHaveLength(3);
+      for (const url of outcome.metadata.requestUrls) {
+        const params = new URL(url).searchParams;
+        const padded = params.get("interval") === "6";
+        const date = expectedEndAt.replace(/[-:T]/g, "").slice(0, 8);
+        expect(params.get("end_date")).toBe(date + " " + expectedEndAt.slice(11, 14) + (padded ? "06" : "00"));
+      }
     }
   );
 
@@ -391,6 +417,6 @@ describe("configured source batches", () => {
       totals.push(requests.length);
     }
 
-    expect(totals).toEqual([36, 36, 25, 25]);
+    expect(totals).toEqual([38, 39, 26, 26]);
   });
 });

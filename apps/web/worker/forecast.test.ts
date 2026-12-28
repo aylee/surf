@@ -167,7 +167,7 @@ function liveRows(): QueryRows {
     ],
     tideEvent: [
       {
-        station_id: "9414290",
+        station_id: "9414958",
         event_at: "2026-07-10T06:12:00.000Z",
         tide_ft_mllw: 4.8,
         event_type: "high",
@@ -355,6 +355,24 @@ describe("forecast assembly", () => {
     errorLog.mockRestore();
   });
 
+  it("separates simultaneous local and reference tides and ignores unrelated stations", async () => {
+    const rows = liveRows();
+    const event = rows.tideEvent[0] as Record<string, unknown>;
+    rows.tideEvent.push(
+      { ...event, station_id: "9414290" },
+      { ...event, station_id: "9414275", tide_ft_mllw: 4.9 }
+    );
+    const response = await buildForecastResponse(
+      env(queryDb(rows)), "obsf-north", new Date("2026-07-10T02:53:07.000Z"), "1h",
+      { failOnReadError: true }
+    );
+    expect(response.tideEvents).toMatchObject([{ stationId: "9414290", heightFtMllw: 4.8 }]);
+    expect(response.localTideEvents).toMatchObject([{
+      stationId: "9414275", heightFtMllw: 4.9, sourceRunId: "tide-run"
+    }]);
+    expect(response.localTideEvents?.[0]?.eventAt).toBe(response.tideEvents?.[0]?.eventAt);
+  });
+
   it("returns sourced, scaled NWS waves on stable local-clock slots with provenance", async () => {
     const response = await buildForecastResponse(
       env(queryDb(liveRows())),
@@ -432,7 +450,7 @@ describe("forecast assembly", () => {
     expect(response.observations).toHaveLength(1);
     expect(response.tideEvents).toEqual([
       {
-        stationId: "9414290",
+        stationId: "9414958",
         eventAt: "2026-07-10T06:12:00.000Z",
         heightFtMllw: 4.8,
         type: "high",
@@ -466,14 +484,14 @@ describe("forecast assembly", () => {
       const rows = liveRows();
       rows.tideEvent = [
         {
-          station_id: "9414290",
+          station_id: "9414958",
           event_at: new Date(Date.parse(displayEnd) - 30 * 60_000).toISOString(),
           tide_ft_mllw: 5.1,
           event_type: "high",
           source_run_id: "tide-run"
         },
         {
-          station_id: "9414290",
+          station_id: "9414958",
           event_at: displayEnd,
           tide_ft_mllw: 0.2,
           event_type: "low",
@@ -601,7 +619,9 @@ describe("forecast assembly", () => {
         sourceId: "cdip:mop-forecast",
         provider: "CDIP MOP nearshore model",
         sourceUpdatedAt: "2026-07-10T01:55:58.000Z",
-        modelCycleAt: "2026-07-07T00:00:00.000Z",
+        modelCycleAt: null,
+        seriesStartAt: "2026-07-07T00:00:00.000Z",
+        sourceIssuedAt: null,
         rawSignificantHeightFt: 1.2 * 3.28084,
         breakingHeightScale: 1,
         exposureScale: 1,
@@ -655,6 +675,115 @@ describe("forecast assembly", () => {
     );
     expect(moved.waveProvenance?.experimentalBreakingHeightFt).toBeCloseTo(9 * 3.28084);
     expect({ ...moved, waveProvenance: null }).toEqual({ ...cdipWindow, waveProvenance: null });
+  });
+
+  it("uses CDIP publication for the horizon, file age for freshness and civil light for eligibility", async () => {
+    const at = "2026-12-28T15:00:00.000Z";
+    const now = new Date("2026-12-28T02:18:00.149Z");
+    const issue = "2026-12-28T01:42:38.000Z";
+    const series = "2026-12-25T00:00:00.000Z";
+    const read = async (
+      sourceIssuedAt: string | null, modelCycleAt = series, sourceUpdatedAt = "2026-12-28T01:50:00.000Z"
+    ) => {
+      const rows = liveRows();
+      rows.tide = [{ forecast_at: at, tide_ft_mllw: 2.926, tide_trend: "falling" }];
+      rows.wind = [{
+        forecast_at: at, model_cycle_at: "2026-12-27T23:41:18.000Z",
+        wind_speed_ms: 18.20017392 / 1.94384, wind_direction_deg: 158
+      }];
+      rows.wave = ["2026-12-28T00:00:00.000Z", at].map((time) => ({
+        source_id: "cdip:mop-forecast",
+        forecast_at: time,
+        model_cycle_at: modelCycleAt,
+        created_at: "2026-12-28T02:10:00.000Z",
+        nearshore_height_m: 1.52886,
+        significant_height_m: 1.528863,
+        peak_period_s: 14.285714,
+        primary_direction_deg: 299.86127,
+        payload_json: JSON.stringify({
+          sourceUrl: "https://thredds.cdip.ucsd.edu/thredds/dodsC/cdip/model/MOP_alongshore/SF043_forecast.nc.ascii",
+          sourceUpdatedAt,
+          sourceIssuedAt,
+          pointRelationship: "direct_nearshore_point", modelPointId: "SF043", modelPointWaterDepthM: 10,
+          nearshoreHeightScale: 1, exposureAdjustedPointHeightM: 1.52886
+        })
+      }));
+      const result = await buildSynchronizedForecastResponses(env(queryDb(rows)), "obsf-north", now, {
+        failOnReadError: true
+      });
+      return result.hourly;
+    };
+    const forecast = await read(issue);
+    const target = requireWindow(forecast, at);
+    // 90 coverage - 5 calibration - 157/120 freshness - 13.29/5 horizon = 81, vs 66 from -s.
+    expect(target).toMatchObject({
+      score: 86, confidence: 81, sourceFreshnessMinutes: 157,
+      waveProvenance: { seriesStartAt: series, modelCycleAt: null, sourceIssuedAt: issue }
+    });
+    expect(target.sourceFreshness).toContainEqual(expect.objectContaining({
+      sourceId: "cdip:mop-forecast", freshnessMinutes: 28
+    }));
+    expect(requireWindow(forecast, "2026-12-28T01:00:00.000Z").waveHeightFt).toBe(target.waveHeightFt);
+    expect(forecast.recommendations?.map((r) => r.representative.forecastAt)).toEqual([at]);
+    expect(requireWindow(await read(issue, "2026-12-24T00:00:00.000Z"), at).confidence).toBe(81);
+    expect(requireWindow(await read("2026-12-27T13:42:38.000Z"), at)).toMatchObject({ confidence: 79, score: 86 });
+    // Last-Modified can be much older. Falling back to that timestamp would produce 78.
+    expect(requireWindow(await read(null, series, "2026-12-27T20:18:00.000Z"), at)).toMatchObject({
+      sourceFreshnessMinutes: 360, confidence: 79
+    });
+    for (const unavailable of [
+      null, "2026-02-30T00:00:00Z", "2026-12-28T01:50:01Z", "2026-12-28T02:11:00Z", "2026-12-29T00:00:00Z"
+    ]) {
+      const fallback = requireWindow(await read(unavailable), at);
+      expect(fallback).toMatchObject({ confidence: 81, waveProvenance: { sourceIssuedAt: null } });
+      expect(fallback.caveats.join(" ")).toContain("forecast generation");
+    }
+  });
+
+  it("never substitutes a recent ingest or series start for an invalid CDIP update", async () => {
+    const read = async (sourceUpdatedAt: string | null, withNws = false) => {
+      const rows = liveRows();
+      if (!withNws) rows.wave = [];
+      rows.wave.push({
+        source_id: "cdip:mop-forecast", source_run_id: "cdip-run",
+        forecast_at: "2026-07-10T03:00:00.000Z", model_cycle_at: "2026-07-10T00:00:00.000Z",
+        created_at: "2026-07-10T02:40:00.000Z",
+        nearshore_height_m: 1.2, significant_height_m: 1.2, peak_period_s: 12, primary_direction_deg: 285,
+        payload_json: JSON.stringify({
+          sourceUrl: "https://thredds.cdip.ucsd.edu/thredds/dodsC/cdip/model/MOP_alongshore/SF043_forecast.nc.ascii",
+          sourceUpdatedAt, sourceIssuedAt: "2026-07-10T01:55:58.000Z",
+          pointRelationship: "direct_nearshore_point", modelPointId: "SF043", modelPointWaterDepthM: 10,
+          nearshoreHeightScale: 1, exposureAdjustedPointHeightM: 1.2
+        })
+      });
+      rows.source.push({
+        id: "cdip-run", source_id: "cdip:mop-forecast", status: "success", completed_at: "2026-07-10T02:40:00.000Z"
+      });
+      const response = await buildForecastResponse(env(queryDb(rows)), "obsf-north", new Date("2026-07-10T02:53:07Z"));
+      return requireWindow(ForecastResponseSchema.parse(response));
+    };
+    for (const invalid of [
+      null, "bad", "2026-02-30T00:00:00Z", "2026-07-10T02:00:00", "2026-07-10T02:40:01Z", "2026-07-10T03:00:00Z"
+    ]) {
+      const window = await read(invalid);
+      expect(window).toMatchObject({
+        ratingStatus: "unknown", confidence: 0, waveHeightFt: null, waveProvenance: null, waveState: null
+      });
+      expect(window.sourceFreshness).toContainEqual(expect.objectContaining({
+        sourceId: "cdip:mop-forecast", status: "missing", updatedAt: null, freshnessMinutes: null
+      }));
+      expect(window.activeCapabilities).not.toContain("forecast_wave_nearshore");
+      expect(window.sourceRunIds).not.toContain("cdip-run");
+      expect(window.caveats.join(" ")).toContain("CDIP file update time");
+    }
+    const fallback = await read(null, true);
+    expect(fallback.waveProvenance?.sourceId).toBe("nws:mtr-grid-wave");
+    expect(fallback.waveState?.semantics).toBe("nws_fallback");
+    expect(fallback.sourceRunIds).not.toContain("cdip-run");
+    expect((await read("2026-07-10T01:55:58Z", true)).waveProvenance?.sourceId).toBe("cdip:mop-forecast");
+    expect((await read("2026-07-09T15:55:58Z")).sourceFreshness).toContainEqual(expect.objectContaining({
+      sourceId: "cdip:mop-forecast", status: "stale", updatedAt: "2026-07-09T15:55:58.000Z"
+    }));
   });
 
   it("keeps the outside-cove CDIP mapping explicitly proxy-calibrated and confidence-capped", async () => {

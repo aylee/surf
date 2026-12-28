@@ -7,11 +7,11 @@ import { fileURLToPath } from "node:url";
 import { architectureFailures, isCheckedSource, manifestFailures } from "./lib/architecture-rules.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
-const files = execFileSync("git", ["ls-files", "--cached", "--others", "--exclude-standard"], {
+const files = execFileSync("git", ["ls-files", "-z", "--cached", "--others", "--exclude-standard"], {
   cwd: root,
   encoding: "utf8"
 })
-  .split("\n")
+  .split("\0")
   .filter((file) => file && existsSync(resolve(root, file)));
 
 const failures = files.flatMap((file) => {

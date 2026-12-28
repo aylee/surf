@@ -1,5 +1,7 @@
+import { msToKt } from "./wind-units";
 import {
   ForecastResponseSchema,
+  NwsShoreZoneSchema,
   ageAlertCheck,
   ageRegionalSwell,
   freshnessVerdict,
@@ -36,7 +38,8 @@ import {
 import {
   CDIP_MOP_EXPECTED_CADENCE_MINUTES,
   CDIP_MOP_GRACE_MINUTES,
-  CDIP_MOP_SOURCE_ID
+  CDIP_MOP_SOURCE_ID,
+  cdipIssueAt
 } from "./adapters/cdip-mop";
 import {
   COOPS_TIDE_EXPECTED_CADENCE_MINUTES,
@@ -51,7 +54,8 @@ import {
 import {
   NWS_POINT_EXPECTED_CADENCE_MINUTES,
   NWS_POINT_GRACE_MINUTES,
-  NWS_POINT_SOURCE_ID
+  NWS_POINT_SOURCE_ID,
+  shoreZones
 } from "./adapters/nws";
 import {
   NWS_GRID_WAVE_EXPECTED_CADENCE_MINUTES,
@@ -98,6 +102,8 @@ type WindRow = {
   wind_speed_ms: number | null;
   wind_direction_deg: number | null;
   gust_ms: number | null;
+  original_speed_kt?: number | null;
+  original_gust_kt?: number | null;
   weather_summary: string | null;
   source_run_id: string | null;
   period_end_at?: string | null;
@@ -129,6 +135,7 @@ type HazardRow = {
   event_type?: string | null;
   severity?: string | null;
   product_expires_at?: string | null;
+  shore_zone?: string | null;
 };
 
 type HazardQueryRow = Omit<HazardRow, "headline"> & {
@@ -136,6 +143,8 @@ type HazardQueryRow = Omit<HazardRow, "headline"> & {
   headline: string | null;
   checked_at: string | null;
   check_status: AlertCheck["status"] | null;
+  checked_zone?: string | null;
+  hazard_count?: number | null;
 };
 
 type ObservationRow = {
@@ -170,7 +179,7 @@ type ForecastSnapshotRow = {
 type WavePayload = {
   sourceUrl?: unknown;
   sourceUpdatedAt?: unknown;
-  modelCycleAt?: unknown;
+  sourceIssuedAt?: unknown;
   breakingHeightScale?: unknown;
   nearshoreHeightScale?: unknown;
   significantHeightM?: unknown;
@@ -451,7 +460,7 @@ function worstWindInWindowFromIndex(
     }
     if (timedRow.row.wind_speed_ms === null || timedRow.row.wind_direction_deg === null) continue;
     const surface = surfaceConditionForWind(spot, {
-      windSpeedKt: timedRow.row.wind_speed_ms * 1.94384,
+      windSpeedKt: msToKt(timedRow.row.wind_speed_ms, timedRow.row.original_speed_kt),
       windDirectionDeg: timedRow.row.wind_direction_deg
     });
     const surfaceSeverity = severity[surface];
@@ -553,10 +562,6 @@ function ageMinutes(value: string | null | undefined, now: Date): number | null 
 
 function metersToFeet(value: number | null): number | null {
   return value === null ? null : value * 3.28084;
-}
-
-function msToKt(value: number | null): number | null {
-  return value === null ? null : value * 1.94384;
 }
 
 function celsiusToFahrenheit(value: number | null): number | null {
@@ -673,26 +678,34 @@ type WaveRowDetails = {
   payload: WavePayload;
   classification: ReturnType<typeof classifyWave>;
   sourceUpdatedAt: string | null;
-  modelCycleMs: number;
+  sourceIssuedAt: string | null;
+  leadReferenceMs: number;
 };
 
-function createWaveDetailsLookup(): (row: WaveRow) => WaveRowDetails {
+function createWaveDetailsLookup(nowMs: number): (row: WaveRow) => WaveRowDetails {
   const detailsByRow = new Map<WaveRow, WaveRowDetails>();
   return (row) => {
     const cached = detailsByRow.get(row);
     if (cached) return cached;
     const payload = parseWavePayload(row.payload_json);
-    const payloadSourceUpdatedAtMs = typeof payload.sourceUpdatedAt === "string"
-      ? Date.parse(payload.sourceUpdatedAt)
-      : Number.NaN;
-    const sourceUpdatedAt = Number.isFinite(payloadSourceUpdatedAtMs)
-      ? new Date(payloadSourceUpdatedAtMs).toISOString()
+    const cdip = row.source_id === CDIP_MOP_SOURCE_ID;
+    const recordedMs = Date.parse(row.created_at);
+    const asOfMs = Number.isFinite(recordedMs) ? Math.min(nowMs, recordedMs) : nowMs;
+    const payloadTime = typeof payload.sourceUpdatedAt === "string" ? Date.parse(payload.sourceUpdatedAt) : NaN;
+    const sourceUpdatedAt = cdip
+      ? cdipIssueAt(payload.sourceUpdatedAt, asOfMs)
+      : Number.isFinite(payloadTime) ? new Date(payloadTime).toISOString() : null;
+    // HTTP Last-Modified is precise only to seconds. Publication may carry milliseconds.
+    const sourceIssuedAt = cdip && sourceUpdatedAt
+      ? cdipIssueAt(payload.sourceIssuedAt, Math.min(asOfMs, Math.floor(payloadTime / 1000) * 1000 + 999))
       : null;
     const details = {
       payload,
       classification: classifyWave(row, payload),
       sourceUpdatedAt,
-      modelCycleMs: Date.parse(row.model_cycle_at)
+      sourceIssuedAt,
+      // For CDIP, model_cycle_at is a series storage key. Legacy rows lack a publication time.
+      leadReferenceMs: Date.parse(cdip ? sourceIssuedAt ?? "" : row.model_cycle_at)
     };
     detailsByRow.set(row, details);
     return details;
@@ -935,6 +948,8 @@ function prepareAlertsForSpots(
 ): D1PreparedStatement {
   // Keep clear, failed, and aging checks independent from the retained event
   // rows. The bounded run slice also reads legacy successful checks.
+  // Use coast/model.ts notice priority for the cap, then return the retained
+  // rows chronologically. Padded labels let SQLite GLOB match whole words.
   return preparedQuery(db, `with requested as (select value as spot_id from json_each(?)),
     recent_runs as (
       select id, started_at, completed_at, metadata_json
@@ -943,6 +958,8 @@ function prepareAlertsForSpots(
         and completed_at is not null and json_valid(metadata_json)
     ), alert_attempts as (
       select spots.spot_id, run.id, run.started_at, run.completed_at,
+        (select value from json_each(run.metadata_json, '$.metadata.shoreZones')
+          where key = spots.spot_id) as checked_zone,
         case when exists (select 1 from json_each(run.metadata_json, '$.metadata.alertsFetchSucceededSpotIds')
           where value = spots.spot_id)
           and coalesce(json_extract(run.metadata_json, '$.alertsReconciled'), 1) = 1
@@ -955,35 +972,59 @@ function prepareAlertsForSpots(
     ), latest_attempts as (
       select *, row_number() over (partition by spot_id order by started_at desc, completed_at desc, id desc) as rank
       from alert_attempts
-    ), matching_hazards as (
-      select spot_id, source_id, starts_at, ends_at, headline, source_run_id, event_type, severity,
+    ), active_hazards as (
+      select spot_id, source_id, starts_at, ends_at, headline, source_run_id, event_id, event_type, severity,
         case when json_valid(payload_json) then json_extract(payload_json, '$.productExpiresAt') end as product_expires_at,
-        row_number() over (partition by spot_id order by starts_at asc, event_id asc) as rank
+        case when json_valid(payload_json) then json_extract(payload_json, '$.shoreZone') end as shore_zone,
+        ' ' || lower(coalesce(nullif(event_type, ''), headline)) || ' ' as label
       from hazard_events
       where spot_id in (select spot_id from requested)
         and (ends_at is null or ends_at > ?) and (starts_at is null or starts_at < ?)
+    ), matching_hazards as (
+      select *, count(*) over (partition by spot_id) as hazard_count,
+        row_number() over (partition by spot_id order by
+          case
+            when lower(severity) = 'extreme' then 6
+            when label glob '*[^a-z0-9_]warning[^a-z0-9_]*' then 5
+            when label glob '*[^a-z0-9_]beach hazards[^a-z0-9_]*'
+              or label glob '*[^a-z0-9_]high surf[^a-z0-9_]*'
+              or label glob '*[^a-z0-9_]rip current[^a-z0-9_]*' then 4
+            when lower(severity) = 'severe' then 3
+            when label glob '*[^a-z0-9_]watch[^a-z0-9_]*' then 2
+            when lower(severity) = 'moderate' then 1
+            else 0
+          end desc, starts_at, event_id, source_id) as rank
+      from active_hazards
     )
     select spots.spot_id, source_id, starts_at, ends_at, headline, source_run_id, event_type, severity,
-      product_expires_at,
-      completed_at as checked_at, check_status
+      product_expires_at, shore_zone, hazard_count,
+      completed_at as checked_at, check_status, checked_zone
     from requested as spots
     left join matching_hazards as hazards on hazards.spot_id = spots.spot_id and hazards.rank <= 50
     left join latest_attempts as attempts on attempts.spot_id = spots.spot_id and attempts.rank = 1
-    order by spots.spot_id, hazards.rank`,
+    order by spots.spot_id, hazards.starts_at, hazards.event_id, hazards.source_id`,
     JSON.stringify(spotIds), new Date(now.getTime() - 24 * HOUR_MS).toISOString(), now.toISOString(), startAt, endAt);
 }
 
 function alertCheckFor(row: HazardQueryRow | undefined, now: Date): AlertCheck {
+  const expectedZone = row && shoreZones.get(row.spot_id);
+  const shoreZone = expectedZone === row?.checked_zone ? expectedZone : undefined;
+  // A successful point-only check from a previous release cannot clear the shore.
+  const incomplete = (expectedZone && !shoreZone && row?.check_status === "succeeded") ||
+    (row?.hazard_count ?? 0) > 50;
   return ageAlertCheck({
+    ...(shoreZone && { shoreZone }),
     checkedAt: row?.checked_at ?? null,
-    status: row?.check_status ?? "unknown",
+    status: incomplete ? "failed" : row?.check_status ?? "unknown",
     freshness: "late",
     freshnessMinutes: null
   }, now);
 }
 
 function forecastHazardFor(row: HazardRow): ForecastHazard {
+  const zone = NwsShoreZoneSchema.safeParse(row.shore_zone);
   return {
+    ...(zone.success && { shoreZone: zone.data }),
     headline: row.headline,
     startsAt: row.starts_at,
     endsAt: row.ends_at,
@@ -1193,7 +1234,9 @@ async function loadForecastSourceRows(
        )
        select wind.forecast_at, wind.model_cycle_at, wind.wind_speed_ms, wind.wind_direction_deg,
          wind.gust_ms, wind.weather_summary, wind.source_run_id,
-         case when json_valid(wind.payload_json) then json_extract(wind.payload_json, '$.periodEndAt') end as period_end_at
+         case when json_valid(wind.payload_json) then json_extract(wind.payload_json, '$.periodEndAt') end as period_end_at,
+         case when json_valid(wind.payload_json) then json_extract(wind.payload_json, '$.windSpeedKt') end as original_speed_kt,
+         case when json_valid(wind.payload_json) then json_extract(wind.payload_json, '$.gustKt') end as original_gust_kt
        from wind_forecasts as wind cross join latest_wind_issue as latest
        where wind.spot_id = ?1 and wind.source_id = '${NWS_POINT_SOURCE_ID}'
          and wind.forecast_at >= ?2 and wind.forecast_at < ?4
@@ -1430,7 +1473,7 @@ export async function buildForecastResponse(
     const regionalSelections = preferredWaveSelectionsAt(
       waveRows.filter((row) => row.source_id === NWS_GRID_WAVE_SOURCE_ID), forecastSlots, spot.timezone
     );
-    const waveDetailsFor = createWaveDetailsLookup();
+    const waveDetailsFor = createWaveDetailsLookup(now.getTime());
     const hazardsByTime = activeHazardsAt(hazardRows, forecastSlots);
     const sourceRunIndex = createSourceRunIndex(sourceRuns);
     const observationTimeMs = observation ? Date.parse(observation.row.observed_at) : Number.NaN;
@@ -1466,12 +1509,16 @@ export async function buildForecastResponse(
       const wind = interval === "1h"
         ? windIndex.exact.get(timeMs) ?? null
         : worstWindInWindowFromIndex(windIndex, timeMs, displayEndMs, spot);
-      const waveSelection = waveSelectionsByTime.get(timeMs) ?? null;
-      const selectedWave = waveSelection?.row ?? null;
-      const hazards = hazardsByTime.get(timeMs) ?? [];
-      const waveDetails = selectedWave ? waveDetailsFor(selectedWave) : null;
-      const payload = waveDetails?.payload ?? {};
+      const preferred = waveSelectionsByTime.get(timeMs);
       const regionalSelection = regionalSelections.get(timeMs);
+      const missingCdipUpdate = preferred?.row.source_id === CDIP_MOP_SOURCE_ID &&
+        !waveDetailsFor(preferred.row).sourceUpdatedAt;
+      const waveSelection = missingCdipUpdate ? regionalSelection : preferred;
+      // Keep the excluded row's identity for missing-source diagnostics only.
+      const selectedWave = waveSelection?.row ?? preferred?.row ?? null;
+      const hazards = hazardsByTime.get(timeMs) ?? [];
+      const waveDetails = waveSelection ? waveDetailsFor(waveSelection.row) : null;
+      const payload = waveDetails?.payload ?? {};
       const regionalPayload = regionalSelection ? waveDetailsFor(regionalSelection.row).payload : null;
       const regional = regionalSelection && regionalPayload
         ? regionalSwellAt(regionalSelection, regionalPayload, timeMs, spot.sourceMap.nwsWaveGrid.forecastGridData, now)
@@ -1485,7 +1532,8 @@ export async function buildForecastResponse(
         payload.pointRelationship === "outside_cove_approach_proxy"
           ? payload.pointRelationship
           : null;
-      const waveSourceUpdatedAt = waveDetails?.sourceUpdatedAt ?? selectedWave?.model_cycle_at ?? null;
+      const waveSourceUpdatedAt = waveDetails?.sourceUpdatedAt ??
+        (selectedWave?.source_id === CDIP_MOP_SOURCE_ID ? null : selectedWave?.model_cycle_at ?? null);
       const waveHeightFt = metersToFeet(wave?.nearshore_height_m ?? null);
       const usesCurrentRegional = wave?.source_id === NWS_GRID_WAVE_SOURCE_ID && payload.regionalSwellLayers !== undefined;
       const peakPeriodSec = usesCurrentRegional
@@ -1494,8 +1542,8 @@ export async function buildForecastResponse(
       const primaryDirectionDeg = usesCurrentRegional
         ? regional?.values.primarySwellDirection ?? null
         : wave?.swell_direction_deg ?? wave?.primary_direction_deg ?? null;
-      const windSpeedKt = msToKt(wind?.wind_speed_ms ?? null);
-      const windGustKt = msToKt(wind?.gust_ms ?? null);
+      const windSpeedKt = msToKt(wind?.wind_speed_ms ?? null, wind?.original_speed_kt);
+      const windGustKt = msToKt(wind?.gust_ms ?? null, wind?.original_gust_kt);
       const windDirectionDeg = wind?.wind_direction_deg ?? null;
       const weatherSummary = wind?.weather_summary ?? null;
       const activeCapabilities: SourceCapability[] = [];
@@ -1505,7 +1553,10 @@ export async function buildForecastResponse(
         caveats.push("NWS regional swell issue or source cell did not match the forecast row.");
       }
 
-      if (selectedWave && !waveClassification) {
+      if (missingCdipUpdate) {
+        caveats.push("CDIP file update time is missing or invalid. Its wave forecast was ignored.");
+      }
+      if (waveDetails && selectedWave && !waveClassification) {
         caveats.push(
           `Wave source ${selectedWave.source_id} omitted recognized nearshore semantics; the row was ignored and the surf rating is unknown.`
         );
@@ -1554,8 +1605,10 @@ export async function buildForecastResponse(
                 : "forecast_wave_nearshore",
           sourceId: selectedWave?.source_id ?? "wave:unavailable",
           sourceRunId: selectedWave?.source_run_id,
-          updatedAt:
-            waveSourceUpdatedAt ?? sourceRunUpdatedAt(sourceRunIndex, selectedWave?.source_run_id),
+          // A recent ingest cannot establish when a CDIP file was updated.
+          updatedAt: selectedWave?.source_id === CDIP_MOP_SOURCE_ID
+            ? waveSourceUpdatedAt
+            : waveSourceUpdatedAt ?? sourceRunUpdatedAt(sourceRunIndex, selectedWave?.source_run_id),
           expectedCadenceMinutes: waveIsGridSource
             ? NWS_GRID_WAVE_EXPECTED_CADENCE_MINUTES
             : CDIP_MOP_EXPECTED_CADENCE_MINUTES,
@@ -1600,14 +1653,17 @@ export async function buildForecastResponse(
       const usesColdStartTransform =
         waveClassification?.calibrationStatus === "cold_start_uncalibrated" ||
         waveClassification?.calibrationStatus === "proxy_uncalibrated";
-      const modelCycleMs = wave ? waveDetails?.modelCycleMs ?? Number.NaN : Number.NaN;
-      const forecastLeadHours = Number.isFinite(modelCycleMs)
-        ? Math.max(0, (timeMs - modelCycleMs) / HOUR_MS)
+      const leadReferenceMs = wave ? waveDetails?.leadReferenceMs ?? Number.NaN : Number.NaN;
+      const forecastLeadHours = Number.isFinite(leadReferenceMs)
+        ? Math.max(0, (timeMs - leadReferenceMs) / HOUR_MS)
         : Math.max(0, (timeMs - now.getTime()) / HOUR_MS);
-      if (waveClassification?.calibrationStatus === "modeled_uncalibrated") {
-        caveats.push(
-          "Direct CDIP confidence uses the source model cycle and an uncalibrated-model cap of 89; it does not use the NWS cold-start penalty."
-        );
+      if (wave?.source_id === CDIP_MOP_SOURCE_ID) {
+        caveats.push(waveDetails?.sourceIssuedAt
+          ? "CDIP confidence uses the forecast horizon from publication."
+          : "CDIP publication time unavailable. Confidence uses the horizon from Surf forecast generation.");
+        if (waveClassification?.calibrationStatus === "modeled_uncalibrated") {
+          caveats.push("Direct CDIP confidence has an uncalibrated-model cap of 89.");
+        }
       }
       const input: ForecastWindowInput = {
         spotId,
@@ -1679,7 +1735,9 @@ export async function buildForecastResponse(
           provider: "CDIP MOP nearshore model",
           sourceUrl,
           sourceUpdatedAt: waveSourceUpdatedAt,
-          modelCycleAt: wave.model_cycle_at,
+          modelCycleAt: null,
+          seriesStartAt: wave.model_cycle_at,
+          sourceIssuedAt: waveDetails?.sourceIssuedAt ?? null,
           rawSignificantHeightFt,
           breakingHeightScale: cdipNearshoreHeightScale,
           exposureScale: cdipNearshoreHeightScale,
@@ -1834,7 +1892,9 @@ export async function buildForecastResponse(
       : !hasMappedCdipMopPoint
         ? `${spot.name} has no verified CDIP MOP point mapping and remains uncalibrated on official NOAA/NWS MTR coastal-grid data as the fallback. Its visible spot scale is a cold-start estimate, not breaking-wave truth; NOAA/NDBC buoys provide current context.`
         : "CDIP MOP is mapped but no usable row was available for this window, so wave conditions use the official NOAA/NWS MTR coastal-grid fallback with NOAA/NDBC buoy context. The NWS spot scale is a visible cold-start breaking-height estimate. Missing wave data returns an unknown call.";
-    const tideEvents: TideEvent[] = tideEventRows.flatMap((row) => {
+    const { stationId, localSubordinateStation } = spot.sourceMap.coopsTide;
+    const eventsFor = (id: string): TideEvent[] => tideEventRows.flatMap((row) => {
+      if (row.station_id !== id) return [];
       if (row.event_type !== "high" && row.event_type !== "low") return [];
       return [{
         stationId: row.station_id,
@@ -1854,7 +1914,8 @@ export async function buildForecastResponse(
       sourceNote,
       observation: observation?.summary ?? null,
       observations,
-      tideEvents,
+      tideEvents: eventsFor(stationId),
+      localTideEvents: localSubordinateStation && eventsFor(localSubordinateStation.stationId),
       hazards: forecastHazards,
       alertCheck,
       sunPhases,

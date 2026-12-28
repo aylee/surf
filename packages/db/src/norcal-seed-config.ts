@@ -266,6 +266,28 @@ export const NORCAL_SEED_CONFIG: NorcalSeedConfig = {
       }
     },
     {
+      id: "coops-9414275",
+      name: "NOAA CO-OPS Ocean Beach, outer coast subordinate tide station",
+      type: "tide",
+      provider: "NOAA CO-OPS",
+      externalId: "9414275",
+      url: "https://api.tidesandcurrents.noaa.gov/mdapi/prod/webapi/stations/9414275.json",
+      format: "json",
+      parserRuntime: "worker",
+      attribution: "NOAA CO-OPS Station 9414275",
+      licenseNote: coopsLicense,
+      refreshMinutes: 360,
+      active: true,
+      metadata: {
+        station: "9414275",
+        referenceStation: "9414290",
+        supportedPredictionInterval: "hilo_only",
+        datum: "MLLW",
+        units: "english",
+        notes: "Local high and low predictions only. The hourly curve uses the reference station."
+      }
+    },
+    {
       id: "coops-9413745",
       name: "NOAA CO-OPS Santa Cruz, Monterey Bay subordinate tide station",
       type: "tide",
@@ -284,7 +306,7 @@ export const NORCAL_SEED_CONFIG: NorcalSeedConfig = {
         supportedPredictionInterval: "hilo_only",
         datum: "MLLW",
         units: "english",
-        notes: "Documented local subordinate relationship only; the current hourly curve adapter does not ingest this station because hourly predictions are unavailable."
+        notes: "Local high and low predictions only. The hourly curve uses the reference station."
       }
     },
     {

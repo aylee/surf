@@ -1,12 +1,11 @@
 // Layer boundaries that used to be prose. Each rule says why it exists,
 // because the failure message is the only documentation a contributor needs.
 
-const importPattern =
-  /(?:\bfrom\s*|\bimport\s*\(\s*|^\s*import\s+)["']([^"']+)["']/gm;
+import { architectureSyntax } from "../../apps/web/scripts/architecture-syntax.mjs";
 
 const modelModules = [
   /(?:^|\/)(?:narrative|analysis|agents)(?:\/|$)/,
-  /(?:^|\/)brief(?:\/(?:index|brief|gemini|generator))?$/,
+  /(?:^|\/)brief(?:\/(?:index|brief|gemini|generator))?(?:\.[cm]?[jt]sx?)?$/,
   /^@surf\/narrative-contracts(?:\/|$)/,
   /^(?:ai|openai|@ai-sdk\/.+|@google\/genai|@anthropic-ai\/.+)$/
 ];
@@ -35,7 +34,7 @@ export const architectureRules = [
       "Scoring must replay identically from stored inputs. Pass the time in; do not read the clock, " +
       "random numbers or the network.",
     files: /^packages\/forecast-core\/src\//,
-    text: [/\bDate\.now\s*\(/, /\bnew Date\s*\(\s*\)/, /\bMath\.random\s*\(/, /\bfetch\s*\(/]
+    rejectAmbient: true
   },
   {
     id: "feeds-are-free-and-public",
@@ -66,8 +65,9 @@ const heavyDecoderPattern = /(?:^|[/_-])(?:grib2?|netcdf|netcdfjs|eccodes|hdf5|h
 export function manifestFailures(path, manifest) {
   const failures = [];
   for (const section of ["dependencies", "devDependencies", "optionalDependencies"]) {
-    for (const name of Object.keys(manifest[section] ?? {})) {
-      if (heavyDecoderPattern.test(name)) {
+    for (const [name, version] of Object.entries(manifest[section] ?? {})) {
+      const target = /^npm:((?:@[^/]+\/)?[^@]+)/.exec(version)?.[1];
+      if (heavyDecoderPattern.test(name) || (target && heavyDecoderPattern.test(target))) {
         failures.push(
           `${path}: ${section}.${name} decodes GRIB/netCDF/HDF5. That work belongs in services/extractor (Python); ` +
             "it exceeds a Worker's CPU and memory limits."
@@ -93,15 +93,21 @@ export function architectureFailures(path, source) {
   if (!isCheckedSource(path)) return [];
   const failures = [];
   const code = withoutComments(source);
-  const lineOf = (index) => code.slice(0, index).split("\n").length;
+  const lineOf = (index, text = code) => text.slice(0, index).split("\n").length;
+  let syntax;
   for (const rule of architectureRules) {
     if (!rule.files.test(path)) continue;
+    if (rule.imports || rule.rejectAmbient) syntax ??= architectureSyntax(path, source);
+    if (rule.rejectAmbient) {
+      for (const { start, end } of syntax.ambient) {
+        failures.push(`${path}:${lineOf(start, source)} has "${source.slice(start, end)}" [${rule.id}] ${rule.why}`);
+      }
+    }
     if (rule.imports) {
-      for (const match of code.matchAll(importPattern)) {
-        const specifier = match[1];
+      for (const { id: specifier, start } of syntax.imports) {
         if (rule.allowImports?.includes(specifier)) continue;
         if (rule.imports.some((pattern) => pattern.test(specifier))) {
-          failures.push(`${path}:${lineOf(match.index)} imports ${specifier} [${rule.id}] ${rule.why}`);
+          failures.push(`${path}:${lineOf(start, source)} imports ${specifier} [${rule.id}] ${rule.why}`);
         }
       }
     }

@@ -1,10 +1,64 @@
-import { useState, type CSSProperties } from "react";
+import { windBearing } from "./point";
+import { useId, useRef, type CSSProperties, type PointerEvent } from "react";
 import type { CoastWindow } from "@surf/contracts";
 import { cardinalDirection } from "../forecast-view";
 import { Arrow, Size, Condition } from "./Controls";
-import { clock, number, stamp, type Break } from "./model";
+import { clock, number, tideReference, tides, type Break } from "./model";
+import { hourMs } from "./timetable";
 
 type Sample = [number, number];
+
+// A single filled path avoids hairline seams between adjacent hours at fractional zoom.
+export function stepPaths(
+  data: [number, number | null][],
+  step: number,
+  y: (n: number) => number,
+  end: (index: number) => number,
+) {
+  let fill = "",
+    line = "",
+    last = -Infinity;
+  data.forEach(([left, v], i) => {
+    if (v == null) return;
+    const right = Math.min(left + step, end(i));
+    if (!(right > left)) return;
+    const top = y(v);
+    fill += `M${left} 100V${top}H${right}V100Z`;
+    line += (Math.abs(left - last) < 1e-8 ? "V" : `M${left} `) + top + "H" + right;
+    last = right;
+  });
+  return { fill, line };
+}
+
+function Steps({
+  color,
+  surf,
+  data,
+  step,
+  y,
+  end,
+}: {
+  color: string;
+  surf: boolean;
+  data: [number, number | null][];
+  step: number;
+  y: (n: number) => number;
+  end: (index: number) => number;
+}) {
+  const { fill, line } = stepPaths(data, step, y, end);
+  return line ? (
+    <>
+      <path d={fill} fill={color} opacity={surf ? 0.2 : 0.1} />
+      <path
+        d={line}
+        fill="none"
+        stroke={color}
+        strokeWidth={1.8}
+        vectorEffect="non-scaling-stroke"
+      />
+    </>
+  ) : null;
+}
 // Shape-preserving Hermite slopes. Zero at extrema, harmonic mean on monotone runs.
 export function curve(points: Sample[]) {
   const delta = points.slice(1).map(([x, y], i) => (y - points[i]![1]) / (x - points[i]![0]));
@@ -36,300 +90,354 @@ export function contiguous(series: [number, number | null][]) {
   return runs;
 }
 
-type Metric = {
-  label: string;
-  color: string;
-  unit: string;
-  read: (w: CoastWindow) => number | null;
-  hold: boolean;
-};
-const metrics: Metric[] = [
-  { label: "Surf estimate", unit: "ft", color: "#49dacb", read: (w) => w.waveHeightFt, hold: true },
-  { label: "Wind", unit: "kt", color: "#ffa974", read: (w) => w.windSpeedKt, hold: false },
-  { label: "Tide", unit: "ft", color: "#68abff", read: (w) => w.tideFt, hold: false },
+const tracks = [
+  { name: "Surf est.", color: "#166d72", unit: "ft", read: (w: CoastWindow) => w.waveHeightFt },
+  { name: "Wind", color: "#446771", unit: "kt", read: (w: CoastWindow) => w.windSpeedKt },
+  { name: "Tide", color: "#386592", unit: "ft", read: (w: CoastWindow) => w.tideFt },
   {
-    label: "Swell 1",
+    name: "Swell 1",
+    color: "#235369",
     unit: "ft",
-    color: "#c1a2ff",
-    read: (w) => w.regionalSwell?.primary?.heightFt ?? null,
-    hold: true,
+    read: (w: CoastWindow) => w.regionalSwell?.primary?.heightFt ?? null,
   },
   {
-    label: "Swell 2",
+    name: "Swell 2",
+    color: "#80604f",
     unit: "ft",
-    color: "#ff91b6",
-    read: (w) => w.regionalSwell?.secondary?.heightFt ?? null,
-    hold: true,
+    read: (w: CoastWindow) => w.regionalSwell?.secondary?.heightFt ?? null,
   },
 ];
-const width = 1000,
-  height = 100;
-export function Charts({
-  current,
-  at,
-  slots,
-  onSelect,
-}: {
+
+type Props = {
   current: Break;
   at: number;
   slots: number[];
   onSelect: (n: number) => void;
-}) {
-  const [hover, setHover] = useState<number | null>(null);
-  const chosen = slots.indexOf(at);
-  const h = hover !== null && hover < slots.length ? hover : chosen;
-  const day = current.day,
-    events = day?.tideEvents ?? [],
-    sun = day?.sunPhases;
-  const windows = slots.map((t) => day?.windows.find((w) => Date.parse(w.forecastAt) === t));
-  const w = windows[h],
-    a = w?.regionalSwell?.primary,
-    b = w?.regionalSwell?.secondary;
-  const sub = [
-    <>
-      {number(w?.peakPeriodSec)}s {cardinalDirection(w?.primaryDirectionDeg ?? null)}
-    </>,
-    <>
-      <Arrow from={w?.windDirectionDeg} /> {cardinalDirection(w?.windDirectionDeg ?? null)}
-    </>,
-    w?.tideTrend,
-    [a, b].map((sw) =>
-      sw ? (
-        <>
-          <Arrow from={sw.directionDeg} /> {cardinalDirection(sw.directionDeg)} {number(sw.periodSec)}s
-        </>
-      ) : (
-        "—"
-      ),
-    ),
-  ].flat();
-  const start = slots[0]!,
-    step = width / slots.length;
-  const x = (ms: number) => ((ms - start) / 3600000) * step;
-  const secondMidnight = start + slots.length * 3600000;
-  const ticks = slots.flatMap((t, i) => (i % 3 === 0 && slots.length - i >= 2 ? [{ i, t }] : []));
-  const axis = (
-    <div className="axis">
-      {ticks.map(({ i, t }) => (
-        <span key={t} style={{ left: (i * 100) / slots.length + "%" }}>
-          {clock(t).slice(0, -1)}
-        </span>
-      ))}
-      <span style={{ right: 0 }}>12a</span>
-    </div>
-  );
-  const nearest = (el: HTMLInputElement, clientX: number) => {
-    const r = el.getBoundingClientRect();
-    return Math.max(
-      0,
-      Math.min(slots.length - 1, Math.round(((clientX - r.left) * slots.length) / r.width)),
-    );
+  expanded: boolean;
+};
+
+export function Charts({ current, at, slots, onSelect, expanded }: Props) {
+  const { day, window: selected } = current;
+  const windReading = windBearing(current);
+  const windInfo = useId();
+  const { ref, referenceTurns } = tides(current);
+  const sun = day?.sunPhases;
+  const byTime = new Map(day?.windows.map((w) => [Date.parse(w.forecastAt), w]));
+  const rows = slots.map((t) => byTime.get(t));
+  const firstWind = rows.findIndex((r) => r?.windSpeedKt != null || r?.windGustKt != null);
+  const count = slots.length,
+    index = slots.indexOf(at),
+    step = 1000 / count;
+  const start = slots[0]!;
+  const x = (t: number) => step * ((t - start) / hourMs);
+  const choose = (i: number) => {
+    const t = slots[Math.min(count - 1, Math.max(0, i))];
+    if (t != null && t !== at) onSelect(t);
   };
+  const finger = useRef<{
+    id: number;
+    x: number;
+    y: number;
+    mode: "tap" | "drag" | "scroll";
+  } | null>(null);
+  function scrub(e: PointerEvent<HTMLDivElement>) {
+    const box = e.currentTarget.getBoundingClientRect();
+    choose(Math.floor(((e.clientX - box.left) * count) / box.width));
+  }
+  const ticks = slots.flatMap((t, i) => (i % 3 === 0 && count - i >= 3 ? [{ t, i }] : []));
+  const cursor = ((index + 0.5) * 100) / count + "%";
+  const maxSwell = Math.max(
+    1,
+    ...rows.flatMap((r) => [
+      r?.regionalSwell?.primary?.heightFt ?? 0,
+      r?.regionalSwell?.secondary?.heightFt ?? 0,
+    ]),
+  );
   return (
-    <>
-      <div className="inspect">
-        <strong>{clock(slots[h]!, slots.length === 25)} PT</strong>
-        <Condition row={w} />
-        <span>{w?.weatherSummary}</span>
-      </div>
-      <section id="graphs" aria-label="Synchronized hourly conditions">
-        {axis}
-        {metrics.map(({ label, color, read, unit, hold }, k) => {
-          const data: [number, number | null][] = windows.map((v, i) => [step * i, v ? read(v) : null]);
-          if (k === 2) {
-            for (const event of events) {
-              const time = Date.parse(event.eventAt);
-              if (time > start && time < secondMidnight && !slots.includes(time))
-                data.push([x(time), event.heightFtMllw]);
-            }
-            data.sort(([a], [b]) => a - b);
+    <section
+      className="traces"
+      aria-label="Synchronized hourly conditions"
+      style={{ "--cursor": cursor } as CSSProperties}
+    >
+      {tracks.slice(0, expanded ? 5 : 3).map(({ name, read, color, unit }, k) => {
+        const value = selected && read(selected);
+        const part =
+          k === 3 ? selected?.regionalSwell?.primary : selected?.regionalSwell?.secondary;
+        const data: [number, number | null][] = rows.map((r, i) => [
+          (i + (k === 2 ? 0.5 : 0)) * step,
+          r ? read(r) : null,
+        ]);
+        if (k === 2) {
+          for (const e of referenceTurns) {
+            const t = Date.parse(e.eventAt);
+            if (t > start && x(t) + step / 2 < 1000 && !slots.includes(t))
+              data.push([x(t) + step / 2, e.heightFtMllw]);
           }
-          const vals = data.flatMap(([, v]) => (v === null ? [] : [v]));
-          const low = Math.floor(Math.min(0, ...vals)),
-            high = Math.ceil(
-              Math.max(
-                1,
-                ...vals,
-                ...(k >= 3
-                  ? windows.flatMap((v) =>
-                      v ? [metrics[3]!.read(v) ?? 0, metrics[4]!.read(v) ?? 0] : [],
-                    )
-                  : []),
-              ),
-            );
-          const y = (n: number) => 88 - ((n - low) / (high - low)) * 74;
-          const val = w ? read(w) : null;
-          const fill = `url(#fill-${k})`;
-          return (
-            <div className="trace" key={label} style={{ "--color": color } as CSSProperties}>
-              <div className="readout">
-                <label>{label}</label>
-                <div>
-                  {k === 0 ? (
-                    <Size row={w} />
-                  ) : val == null ? (
-                    "—"
+          data.sort(([a], [b]) => a - b);
+        }
+        const vals = data.flatMap(([, v]) => (v == null ? [] : [v]));
+        const wind = k === 1;
+        if (wind) {
+          for (const row of rows) if (row?.windGustKt != null) vals.push(row.windGustKt);
+        }
+        const low = Math.floor(Math.min(0, ...vals));
+        const high = Math.ceil(Math.max(k >= 3 ? maxSwell : 1, ...vals));
+        const y = (v: number) => 92 - ((v - low) / (high - low)) * (wind ? 60 : 77);
+        return (
+          <div key={name} className="trace" style={{ "--color": color } as CSSProperties}>
+            <div className="trackReading" id={wind ? windInfo : undefined}>
+              <span
+                title={k === 2 ? "Hourly tide at " + ref.name + " in feet above MLLW" : undefined}
+              >
+                {k === 2 ? tideReference(current.spot) + " tide" : name}
+                {wind && value != null && (
+                  <span className="windfrom">
+                    <Arrow from={windReading.from} />
+                    {windReading.label}
+                  </span>
+                )}
+              </span>
+              <b>
+                {k === 0 ? (
+                  <Size row={selected} />
+                ) : value == null ? (
+                  "—"
+                ) : (
+                  <>
+                    {number(value, wind ? 0 : 1)}
+                    <small> {unit}</small>
+                  </>
+                )}
+              </b>
+              {k === 0 ? (
+                <Condition row={selected} />
+              ) : (
+                <small>
+                  {wind && (value != null || selected?.windGustKt != null) ? (
+                    <span className="gustlabel">
+                      Gust{" "}
+                      {selected?.windGustKt != null ? number(selected.windGustKt) + " kt" : "—"}
+                    </span>
+                  ) : value == null ? (
+                    "No data"
+                  ) : k === 2 ? (
+                    (selected?.tideTrend ?? "—")
                   ) : (
                     <>
-                      {number(val, k === 1 ? 0 : 1)}
-                      <small> {unit}</small>
+                      <Arrow from={part?.directionDeg} />
+                      {cardinalDirection(part?.directionDeg ?? null)} {number(part?.periodSec)}s
                     </>
                   )}
-                </div>
-                <small>{val == null ? "Unavailable" : sub[k]}</small>
-              </div>
-              <svg
-                className="plot"
-                viewBox="0 0 1000 100"
-                preserveAspectRatio="none"
-                aria-hidden="true"
-              >
-                <defs>
-                  <linearGradient id={"fill-" + k} x1="0" y1="0" x2="0" y2="1">
-                    <stop stopColor={color} stopOpacity=".48" />
-                    <stop offset="1" stopColor={color} stopOpacity=".04" />
-                  </linearGradient>
-                </defs>
+                </small>
+              )}
+            </div>
+            <div className="plot" aria-hidden="true">
+              <svg viewBox="0 0 1000 100" preserveAspectRatio="none">
                 {sun && (
                   <path
-                    d={`M0 0H${x(Date.parse(sun.firstLight))}V100H0Z M${x(Date.parse(sun.lastLight))} 0H1000V100H${x(Date.parse(sun.lastLight))}Z`}
-                    fill="#080e1d"
-                    opacity=".53"
+                    d={`M0 0H${x(Date.parse(sun.firstLight)) + step / 2}V100H0Z M${x(Date.parse(sun.lastLight)) + step / 2} 0H1000V100H${x(Date.parse(sun.lastLight)) + step / 2}Z`}
+                    fill="currentColor"
+                    opacity=".039"
                   />
                 )}
                 <path
                   d={
-                    ticks.map(({ i }) => "M" + step * i + " 0V100").join(" ") +
-                    ` M0 ${y(high)}H1000 M0 ${y(low)}H1000`
+                    ticks.map(({ i }) => "M" + (i + 0.5) * step + " 0V100").join(" ") +
+                    " M0 " +
+                    y(0) +
+                    "H1000"
                   }
-                  stroke="#334154"
+                  stroke="currentColor"
+                  opacity=".10"
                   vectorEffect="non-scaling-stroke"
                 />
-                {hold
-                  ? data.map(([px, v], i) => {
-                      if (v === null) return null;
-                      const r = windows[i],
-                        end = k === 0 ? r?.waveState?.validTo : r?.regionalSwell?.validTo;
-                      const stop = Math.max(
-                        px,
-                        Math.min(px + step, end ? x(Date.parse(end)) : px + step),
-                      );
-                      const gap = i && data[i - 1]?.[1] === v ? -0.5 : 1;
-                      return (
-                        <g key={px}>
-                          <rect
-                            x={px + gap}
-                            y={y(v)}
-                            width={Math.max(0, stop - px - gap)}
-                            height={90 - y(v)}
-                            fill={fill}
-                          />
-                          <path
-                            d={`M${px + gap} ${y(v)}H${stop}`}
-                            stroke={color}
-                            strokeWidth={2.6}
-                            vectorEffect="non-scaling-stroke"
-                          />
-                        </g>
-                      );
-                    })
-                  : contiguous(data).map((run) => {
-                      const points: Sample[] = run.map(([px, v]) => [px, y(v)]);
-                      const line = curve(points);
-                      return (
-                        <g key={run[0]![0]}>
-                          <path d={line + `L${run.at(-1)![0]} 90H${run[0]![0]}Z`} fill={fill} />
-                          <path
-                            d={line}
-                            stroke={color}
-                            strokeWidth={2.5}
-                            fill="none"
-                            vectorEffect="non-scaling-stroke"
-                          />
-                          {points.map(([px, py]) => (
-                            <path
-                              key={px}
-                              d={`M${px},${py}h.001`}
-                              strokeLinecap="round"
-                              stroke={color}
-                              strokeWidth={4}
-                              vectorEffect="non-scaling-stroke"
+                {wind ? (
+                  data.map(([left, v], i) => {
+                    const gust = rows[i]?.windGustKt;
+                    const x = left + step * 0.2;
+                    return (
+                      <g key={i}>
+                        {gust != null && (
+                          <g className="gust">
+                            {v != null && gust > v && (
+                              <rect
+                                x={x}
+                                y={y(gust)}
+                                width={step * 0.6}
+                                height={y(v) - y(gust)}
+                                fill={color}
+                                opacity=".14"
+                                rx="1"
+                              />
+                            )}
+                            <rect
+                              x={x}
+                              width={step * 0.6}
+                              y={y(gust) - 1.2}
+                              height={2.4}
+                              rx="2"
+                              fill={color}
+                              opacity={i === index ? 1 : 0.78}
                             />
-                          ))}
-                        </g>
-                      );
-                    })}
-                <line
-                  x1={h * step}
-                  x2={h * step}
-                  y2={height}
-                  stroke="white"
-                  strokeDasharray="3 4"
-                  vectorEffect="non-scaling-stroke"
-                />
-                {val != null && (
-                  <g>
-                    <path
-                      d={`M${h * step},${y(val)}h.001`}
-                      strokeLinecap="round"
-                      stroke="white"
-                      strokeWidth={9}
-                      vectorEffect="non-scaling-stroke"
-                    />
-                    <path
-                      d={`M${h * step},${y(val)}h.001`}
-                      strokeLinecap="round"
-                      stroke={color}
-                      strokeWidth={5}
-                      vectorEffect="non-scaling-stroke"
-                    />
-                  </g>
+                          </g>
+                        )}
+                        {v != null && (
+                          <rect
+                            x={x}
+                            width={step * 0.6}
+                            y={y(v)}
+                            height={Math.max(2, 92 - y(v))}
+                            fill={color}
+                            opacity={i === index ? 0.98 : 0.54}
+                            rx="1"
+                          />
+                        )}
+                      </g>
+                    );
+                  })
+                ) : k === 2 ? (
+                  contiguous(data).map((run) => {
+                    const path = curve(run.map(([px, v]) => [px, y(v)]));
+                    const end = run.at(-1)![0];
+                    return (
+                      <g key={end}>
+                        <path
+                          d={path + (run.length === 1 ? "h4" : "")}
+                          stroke={color}
+                          strokeWidth={1.8}
+                          fill="none"
+                          vectorEffect="non-scaling-stroke"
+                        />
+                      </g>
+                    );
+                  })
+                ) : (
+                  <Steps
+                    {...{ color, data, step, y }}
+                    surf={k === 0}
+                    end={(i) => {
+                      const until =
+                        k === 0 ? rows[i]?.waveState?.validTo : rows[i]?.regionalSwell?.validTo;
+                      return until ? x(Date.parse(until)) : Infinity;
+                    }}
+                  />
                 )}
               </svg>
-              <div className="extent">
-                <span>{high}</span>
-                <span>{low}</span>
-              </div>
+              {wind && firstWind !== 0 && (
+                <span
+                  className="wind-gap"
+                  style={{ width: firstWind < 0 ? "100%" : (firstWind * 100) / count + "%" }}
+                >
+                  <span>
+                    No <span>wind </span>data
+                  </span>
+                </span>
+              )}
+              {wind &&
+                ticks.map(({ i, t }) => (
+                  <span
+                    key={t}
+                    className="winddir"
+                    style={{ left: ((i + 0.5) * 100) / count + "%" }}
+                  >
+                    <Arrow from={windBearing({ spot: current.spot, window: rows[i] }).from} />
+                  </span>
+                ))}
+              {k === 0 && (
+                <div className="surfacebar">
+                  {rows.map((r, i) => (
+                    <i key={i} className={r?.surfaceCondition ?? "unknown"} />
+                  ))}
+                </div>
+              )}
+              {vals.length > 0 && (
+                <div className="scale">
+                  <span style={{ top: y(high) + "%" }}>
+                    {high}
+                    <small> {unit}</small>
+                  </span>
+                  <span style={{ top: y(low) + "%" }}>{low}</span>
+                </div>
+              )}
+              {value != null && <i className="dot" style={{ top: y(value) + "%" }} />}
             </div>
-          );
-        })}
-        <input
-          type="range"
-          min={0}
-          max={slots.length - 1}
-          data-chart=""
-          value={chosen}
-          aria-label="Inspect all charts by hour"
-          aria-valuetext={clock(at, true)}
-          onChange={(e) => {
-            setHover(null);
-            onSelect(slots[+e.currentTarget.value]!);
-          }}
-          onPointerLeave={() => setHover(null)}
-          onPointerDown={(e) => {
-            e.preventDefault();
-            e.currentTarget.setPointerCapture(e.pointerId);
-            e.currentTarget.focus();
-            setHover(null);
-            onSelect(slots[nearest(e.currentTarget, e.clientX)]!);
-          }}
-          onPointerMove={(e) => {
-            const n = nearest(e.currentTarget, e.clientX);
-            if (e.currentTarget.hasPointerCapture(e.pointerId)) {
-              setHover(null);
-              onSelect(slots[n]!);
-            } else if (e.pointerType === "mouse") setHover(n);
-          }}
-        />
-        {axis}
-      </section>
-      <div className="caption">
-        <span>Pacific time · Shaded night · Regional swells from NWS</span>
-        <span>
-          {current.spot.sourceMap.coopsTide.name} tide ·{" "}
-          {events.map((t) => t.type + " " + stamp(t.eventAt)).join(" / ")}
-        </span>
+          </div>
+        );
+      })}
+      <div className="timeaxis" aria-hidden="true">
+        {ticks.map(({ i, t }) => (
+          <span
+            key={t}
+            className={(i % 6 ? "minor " : "") + (Math.abs(i - index) <= 2 ? "near" : "")}
+            style={{ left: ((i + 0.5) * 100) / count + "%" }}
+          >
+            {clock(t).slice(0, -1)}
+          </span>
+        ))}
+        {count - index > 3 && <span className="last">11p</span>}
+        <b className="hour-tag" style={{ left: cursor }}>
+          {clock(at).slice(0, -1)}
+        </b>
       </div>
-    </>
+      <div
+        className="scrubber"
+        role="slider"
+        aria-label="Forecast hour on charts"
+        aria-valuetext={clock(at, true)}
+        aria-describedby={windInfo}
+        aria-valuemin={0}
+        aria-valuemax={count - 1}
+        aria-valuenow={index}
+        tabIndex={0}
+        onKeyDown={(e) => {
+          const keys: Record<string, number> = {
+            ArrowLeft: index - 1,
+            ArrowRight: index + 1,
+            ArrowDown: index - 1,
+            ArrowUp: index + 1,
+            Home: 0,
+            End: count - 1,
+            PageUp: index + 3,
+            PageDown: index - 3,
+          };
+          const i = keys[e.key];
+          if (i != null) {
+            e.preventDefault();
+            choose(i);
+          }
+        }}
+        onPointerDown={(e) => {
+          if (finger.current || !e.isPrimary || e.button !== 0) return;
+          e.currentTarget.setPointerCapture(e.pointerId);
+          const mode = e.pointerType === "mouse" ? "drag" : "tap";
+          finger.current = { id: e.pointerId, x: e.clientX, y: e.clientY, mode };
+          if (mode === "drag") scrub(e);
+        }}
+        onPointerMove={(e) => {
+          const start = finger.current;
+          if (start?.id !== e.pointerId || !e.currentTarget.hasPointerCapture(e.pointerId)) return;
+          if (start.mode === "tap") {
+            const dx = Math.abs(e.clientX - start.x),
+              dy = Math.abs(e.clientY - start.y);
+            if (Math.max(dx, dy) < 8) return;
+            start.mode = dx > dy ? "drag" : "scroll";
+          }
+          if (start.mode === "drag") scrub(e);
+        }}
+        onPointerUp={(e) => {
+          if (finger.current?.id !== e.pointerId) return;
+          if (finger.current && finger.current.mode !== "scroll") scrub(e);
+          finger.current = null;
+        }}
+        onLostPointerCapture={(e) => {
+          if (finger.current?.id === e.pointerId) finger.current = null;
+        }}
+        onPointerCancel={(e) => {
+          if (finger.current?.id === e.pointerId) finger.current = null;
+        }}
+      >
+        <span />
+      </div>
+    </section>
   );
 }

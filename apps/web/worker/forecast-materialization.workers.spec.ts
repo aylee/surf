@@ -9,9 +9,10 @@ import {
   MAX_FORECAST_READ_MODEL_BYTES,
   materializeForecastReadModelForSpot
 } from "./forecast-read-model";
+import { fetchNwsContextForSpots } from "./adapters/nws";
 import { fetchNwsGridWaveForSpots } from "./adapters/nws-grid-wave";
 import { buildForecastResponse } from "./forecast";
-import { persistWaveForecasts } from "./ingest/normalized-data";
+import { persistCdipMopForecasts, persistNwsRows, persistWaveForecasts } from "./ingest/normalized-data";
 import { recordSourceRun } from "./ingest/source-runs";
 import type { Env } from "./index";
 import {
@@ -117,9 +118,10 @@ function measuredDatabase(database: D1Database): {
 const GENERATED_AT = new Date("2026-08-10T08:00:00.000Z");
 const CDIP_SOURCE_ID = "cdip:mop-forecast";
 const NWS_SOURCE_ID = "nws:mtr-grid-wave";
+const CDIP_UPDATE = "2026-08-10T04:00:00.000Z";
 const CDIP_PAYLOAD = JSON.stringify({
   sourceUrl: "https://thredds.cdip.ucsd.edu/test",
-  sourceUpdatedAt: "2026-08-10T04:00:00.000Z",
+  sourceUpdatedAt: CDIP_UPDATE,
   modelCycleAt: "2026-08-10T04:00:00.000Z",
   significantHeightM: 1,
   nearshoreHeightM: 1,
@@ -230,7 +232,9 @@ async function seedRetainedCycles(): Promise<{
     CDIP_SOURCE_ID,
     CDIP_SOURCE_ID,
     CDIP_SOURCE_ID,
-    cycleStart
+    // Simulate one batch of retained series ingested after the shared file update.
+    // The earliest series starts days before the file was published.
+    CDIP_UPDATE
   ).run();
   return {
     waveHorizonStart,
@@ -295,6 +299,42 @@ describe("production-shaped forecast materialization in Workerd D1", () => {
     await seedReferences();
     await clearSpot("stinson");
     await clearSpot("bolinas");
+  });
+
+  it("replaces the ingest timestamp when two CDIP publications use the same series key", async () => {
+    const first = "2026-08-09T18:00:00.000Z";
+    const next = "2026-08-10T06:00:00.000Z";
+    const modelCycleAt = "2026-08-08T00:00:00.000Z";
+    const forecastAt = "2026-08-10T09:00:00.000Z";
+    const point = getSpotProfile("stinson").sourceMap.cdipMop.modelPoint!;
+    for (const [id, published, height] of [["first", first, 1], ["new", next, 2]] as const) {
+      const created = new Date(Date.parse(published) + 90_000).toISOString();
+      await env.DB.prepare(`insert into source_runs (id, run_key, source_id, run_kind, started_at, completed_at, status)
+        values (?1, ?1, ?2, 'ingest', ?3, ?3, 'success')`).bind(id, CDIP_SOURCE_ID, created).run();
+      const stored = await persistCdipMopForecasts(env.DB, id, [{
+        spotId: "stinson", sourceId: CDIP_SOURCE_ID, sourceUrl: point.forecastAsciiUrl,
+        metadataUrl: point.forecastDasUrl, sourceFileUrl: point.forecastFileUrl,
+        sourceUpdatedAt: published, sourceIssuedAt: published, modelCycleAt, forecastAt, leadHour: 57,
+        sourceTimestampSemantics: "http_last_modified_source_update_not_model_cycle",
+        modelPointId: point.id, modelPointLat: point.lat, modelPointLon: point.lon,
+        modelPointWaterDepthM: point.waterDepthM, modelPointShoreNormalDeg: point.shoreNormalDeg,
+        pointRelationship: point.relationship, significantHeightM: height, nearshoreHeightM: height,
+        exposureAdjustedPointHeightM: height, nearshoreHeightScale: 1,
+        peakDirectionDeg: 270, peakPeriodS: 14, meanDirectionDeg: null,
+        experimentalBreakingHeightM: null, breakingDepthM: null, shoalingFactor: null,
+        totalHeightFactor: null, breakerIndex: null, incidenceAngleDeg: null, transformMethod: null,
+        transformVersion: "bulk-hs-linear-shoaling-v1",
+        heightSemantics: "modeled_significant_wave_height_not_breaking_face_height"
+      }], created);
+      expect(stored).toEqual({ rowsWritten: 1, errors: [] });
+    }
+    const stored = await env.DB.prepare("select source_run_id, created_at from wave_forecasts where spot_id = 'stinson'").all();
+    expect(stored.results).toEqual([{source_run_id: "new", created_at: "2026-08-10T06:01:30.000Z"}]);
+    const result = await buildForecastResponse({DB:env.DB} as Env,"stinson", GENERATED_AT, "1h", {failOnReadError:true});
+    expect(result.windows.find((w) => w.forecastAt === forecastAt)).toMatchObject({
+      waveHeightFt: 6.56168,
+      waveProvenance: {sourceId: CDIP_SOURCE_ID, sourceUpdatedAt: next, sourceIssuedAt: next}
+    });
   });
 
   it("bounds retained-cycle reads while preserving exact older-cycle fallback", async () => {
@@ -465,6 +505,48 @@ describe("production-shaped forecast materialization in Workerd D1", () => {
     expect(threeHour.recommendations?.length).toBeGreaterThan(0);
     const aged = ageForecastResponse(threeHour, agedAt);
     expect(aged.recommendations?.[0]?.representative.regionalSwell).toMatchObject({ freshness: "late", freshnessMinutes: 26 * 60 });
+  });
+
+  it("preserves wind filter boundaries, valid zeros and missing gusts through D1", async () => {
+    const times = stableHourlyForecastTimes(GENERATED_AT);
+    const speeds = [7, 8, 10, 0, 6];
+    const gusts = [18, 19, null, 0, 14];
+    const created = GENERATED_AT.toISOString();
+    const wind = (kt: number | null) => ({ value: kt === null ? null : kt * 1.852, unitCode: "wmoUnit:km_h-1" });
+    const result = await fetchNwsContextForSpots([getSpotProfile("stinson")], {
+      fetcher: async (input) => {
+        const url = String(input);
+        if (url.includes("/points/")) return Response.json({
+          properties: { forecastHourly: "https://api.weather.gov/gridpoints/MTR/78,112/forecast/hourly" }
+        });
+        if (url.includes("/alerts/")) return Response.json({ features: [] });
+        return Response.json({ properties: {
+          updateTime: created, periods: speeds.map((kt, i) => ({
+            startTime: times[12+i], endTime: times[13+i], windSpeed: wind(kt),
+            windGust: wind(gusts[i]!), windDirection: "SSE"
+          }))
+        } });
+      }
+    });
+    const run = await recordSourceRun(env.DB, result, {
+      startedAt: created, completedAt: created, idSuffix: "quantitative"
+    });
+    expect(run.recorded).toBe(true);
+    const rows = await persistNwsRows(env.DB, run.id, result.rows, created, true);
+    expect(rows.errors).toEqual([]);
+    const forecast = await buildForecastResponse({ DB: env.DB } as Env, "stinson", GENERATED_AT, "1h", {
+      failOnReadError: true
+    });
+    const windows = forecast.windows.slice(12, 17);
+    expect(windows.map(w => w.windSpeedKt)).toEqual(speeds);
+    expect(windows.map(w => w.windGustKt)).toEqual(gusts);
+    expect(windows.map(w => w.resolution?.wind.validFrom)).toEqual(times.slice(12, 17));
+    const three = await buildForecastResponse({ DB: env.DB } as Env, "stinson", GENERATED_AT, "3h", {
+      failOnReadError: true
+    });
+    expect(three.windows[4]).toMatchObject({
+      windSpeedKt: 10, windGustKt: null, resolution: { wind: { validFrom: times[14] } }
+    });
   });
 
   it("keeps elapsed exact wind from the previous issue while preserving current-issue gaps", async () => {

@@ -5,7 +5,6 @@ import {
   FORECAST_PRESENTATION_VERSION,
   forecastSourceIssueFingerprint,
   persistForecastSnapshots,
-  snapshotHeightLabel,
   stableJson
 } from "./forecast-history";
 
@@ -67,7 +66,9 @@ function withCdipDiagnostic() {
         provider: "CDIP MOP nearshore model",
         sourceUrl: "https://example.com/SF043_forecast.nc.ascii",
         sourceUpdatedAt: "2026-07-10T11:55:00.000Z",
-        modelCycleAt: "2026-07-10T00:00:00.000Z",
+        modelCycleAt: null,
+        seriesStartAt: "2026-07-07T00:00:00.000Z",
+        sourceIssuedAt: "2026-07-10T11:45:00.000Z",
         rawSignificantHeightFt: 3,
         breakingHeightScale: 1,
         exposureScale: 1,
@@ -94,6 +95,20 @@ function withCdipDiagnostic() {
 }
 
 describe("forecast-as-issued snapshots", () => {
+  it.each([[0, "0–1 ft"], [5, "4–5 ft"], [5.015945, "5–6 ft"], [9.99, "9–10 ft"], [10.6, "10 ft+"], [null, "Size unavailable"]] as const)(
+    "archives the same visible band for %s ft", async (waveHeightFt, expected) => {
+      const { db, writes } = recordingDb();
+      const response = oneWindowFixture();
+      response.windows[0]!.waveHeightFt = waveHeightFt;
+      await persistForecastSnapshots(db, response, {
+        capturedAt: "2026-07-10T12:05:00.000Z",
+        issuedAt: "2026-07-10T12:00:00.000Z"
+      });
+      expect(writes[2]?.values[10]).toBe(expected);
+      expect(writes[2]?.values[31]).toContain("size-band-v2");
+    }
+  );
+
   it("persists the displayed facts, raw facts, provenance, and version identifiers", async () => {
     const { db, writes } = recordingDb();
     const response = withCdipDiagnostic();
@@ -131,13 +146,15 @@ describe("forecast-as-issued snapshots", () => {
       response.windows[0]!.qualityLabel,
       "clean",
       response.windows[0]!.waveHeightFt,
-      snapshotHeightLabel(response.windows[0]!.waveHeightFt)
+      "2–3 ft"
     ]);
     expect(JSON.parse(values[24] as string)).toEqual(["fixture"]);
     expect(JSON.parse(values[25] as string)).toEqual([
       {
         derivation: "cdip_mop_point_hs",
-        modelCycleAt: "2026-07-10T00:00:00.000Z",
+        modelCycleAt: null,
+        seriesStartAt: "2026-07-07T00:00:00.000Z",
+        sourceIssuedAt: "2026-07-10T11:45:00.000Z",
         sourceId: "cdip:mop-forecast",
         sourceUpdatedAt: "2026-07-10T11:55:00.000Z",
         transformVersion: "bulk-hs-linear-shoaling-v1"
@@ -317,6 +334,13 @@ describe("forecast-as-issued snapshots", () => {
     );
     await expect(forecastSourceIssueFingerprint(changed)).resolves.not.toBe(
       await forecastSourceIssueFingerprint(first)
+    );
+    const local = { ...retried, localTideEvents: retried.tideEvents };
+    await expect(forecastSourceIssueFingerprint(local)).resolves.not.toBe(
+      await forecastSourceIssueFingerprint(first)
+    );
+    await expect(forecastSourceIssueFingerprint({ ...local, localTideEvents: first.tideEvents })).resolves.toBe(
+      await forecastSourceIssueFingerprint(local)
     );
     await expect(forecastSourceIssueFingerprint(changedHazard)).resolves.not.toBe(
       await forecastSourceIssueFingerprint(first)

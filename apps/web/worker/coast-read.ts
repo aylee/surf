@@ -15,6 +15,7 @@ import {
   type CoastSpot
 } from "@surf/contracts";
 import { z } from "zod";
+import { shoreZones } from "./adapters/nws";
 import { readCoastAlerts } from "./forecast";
 import { FORECAST_READ_MODEL_SCHEMA_VERSION } from "./forecast-read-model";
 import { forecastDisplayHorizonEnd, stableHourlyForecastTimes } from "./time";
@@ -27,13 +28,14 @@ const WINDOW_FIELDS = [
   "sourceFreshnessMinutes", "sourceFreshness", "activeCapabilities"
 ] as const;
 const EVIDENCE_FIELDS = ["waveProvenance", "resolution"] as const;
+const instant = z.iso.datetime({ offset: true });
 const SourceWindowSchema = z.object({
   sourceFreshness: z.array(SourceFreshnessSchema).nullable(),
   activeCapabilities: z.array(z.string()).nullable()
 });
 
 const EvidenceWindowSchema = z.object({
-  forecastAt: z.iso.datetime({ offset: true }),
+  forecastAt: instant,
   waveProvenance: WaveProvenanceSchema.nullable(),
   resolution: WindowResolutionSchema.nullable()
 });
@@ -59,6 +61,7 @@ type CoastRow = {
   alert_check: string | null;
   sun_phases: string | null;
   tide_events: string;
+  local_tide_events: string;
   observations: string;
 };
 
@@ -70,6 +73,12 @@ export function coastDay(date: string) {
   const endAt = forecastDisplayHorizonEnd(hours, "1h");
   if (!startAt || !endAt) throw new Error("Pacific forecast day is unavailable");
   return { startAt, endAt, hours };
+}
+
+function sourceClock(source?: z.infer<typeof SourceFreshnessSchema>) {
+  if (!source?.updatedAt || !source.expectedCadenceMinutes) return;
+  const { updatedAt, expectedCadenceMinutes, graceMinutes } = source;
+  return { updatedAt, expectedCadenceMinutes, graceMinutes: graceMinutes ?? undefined };
 }
 
 function emptySpot(
@@ -144,6 +153,10 @@ export async function readCoast(options: {
            where event.type = 'object'
              and julianday(json_extract(event.value, '$.eventAt')) >= request.starts
              and julianday(json_extract(event.value, '$.eventAt')) < request.ends) as tide_events,
+         (select json_group_array(json(event.value)) from json_each(doc, '$.localTideEvents') as event
+           where event.type = 'object'
+             and julianday(json_extract(event.value, '$.eventAt')) >= request.starts
+             and julianday(json_extract(event.value, '$.eventAt')) < request.ends) as local_tide_events,
          ${includeEvidence
            ? "coalesce(json_extract(doc, '$.observations'), json_array(json_extract(doc, '$.observation')))"
            : "'[]'"} as observations
@@ -177,7 +190,9 @@ export async function readCoast(options: {
             : latest.alertCheck
         };
       }
-      if (currentAlerts === null) {
+      const zone = shoreZones.get(spotId);
+      if (currentAlerts === null || (zone && spot.alertCheck?.status === "succeeded" &&
+          spot.alertCheck.shoreZone !== zone)) {
         return {
           ...spot,
           alertCheck: { status: "unknown", freshness: "late", checkedAt: null, freshnessMinutes: null }
@@ -199,7 +214,13 @@ export async function readCoast(options: {
       const sourcesByTime = new Map<string, z.infer<typeof SourceFreshnessSchema>[] | null>();
       const windows = rawWindows.map((raw) => {
         const sourceWindow = SourceWindowSchema.parse(raw);
-        const sources = sourceWindow.sourceFreshness?.map((source) => ageSourceFreshness(source, now)) ?? null;
+        const sources = sourceWindow.sourceFreshness?.map((source) => {
+          // A malformed optional clock invalidates that input's freshness, not the whole day.
+          if (source.updatedAt !== null && !instant.safeParse(source.updatedAt).success) {
+            return { ...source, updatedAt: null, freshnessMinutes: null, status: "missing" as const };
+          }
+          return ageSourceFreshness(source, now);
+        }) ?? null;
         const ages = sources?.flatMap((source) =>
           source.freshnessMinutes === null ||
           (source.capability === "observed_wave" && !sourceWindow.activeCapabilities?.includes("observed_wave"))
@@ -209,12 +230,19 @@ export async function readCoast(options: {
         const waveSource = sources?.find(({ capability }) =>
           capability === "forecast_wave_nearshore" || capability === "forecast_wave_offshore"
         );
+        const windSource = sources?.find(({ capability }) => capability === "wind");
+        const tideSource = sources?.find(({ capability }) => capability === "tide");
         const window = CoastWindowSchema.parse({
           ...raw,
+          sourceClocks: {
+            wave: sourceClock(waveSource),
+            wind: sourceClock(windSource),
+            tide: sourceClock(tideSource)
+          },
           sourceStatus: {
             wave: waveSource?.status ?? "unknown",
-            wind: sources?.find(({ capability }) => capability === "wind")?.status ?? "unknown",
-            tide: sources?.find(({ capability }) => capability === "tide")?.status ?? "unknown"
+            wind: windSource?.status ?? "unknown",
+            tide: tideSource?.status ?? "unknown"
           }
         });
         const forecastAt = new Date(window.forecastAt).toISOString();
@@ -240,7 +268,8 @@ export async function readCoast(options: {
         hazards: parseJson(row.hazards, []),
         alertCheck: parseJson(row.alert_check),
         sunPhases: parseJson(row.sun_phases),
-        tideEvents: parseJson(row.tide_events, [])
+        tideEvents: parseJson(row.tide_events, []),
+        localTideEvents: parseJson(row.local_tide_events, [])
       });
       const startMs = Date.parse(range.startAt);
       const endMs = Date.parse(range.endAt);

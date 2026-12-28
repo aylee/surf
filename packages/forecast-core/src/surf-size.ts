@@ -6,9 +6,9 @@
 export function surfSizeRange(value: number | null): string {
   if (value === null || !Number.isFinite(value)) return "Size unavailable";
   if (value < 1) return "0–1 ft";
-  if (value >= 10) return `${Math.round(value)} ft+`;
-  const rounded = Math.round(value * 10) / 10;
-  const lower = Number.isInteger(rounded) ? Math.max(0, rounded - 1) : Math.floor(rounded);
-  const upper = Math.max(lower + 1, Math.ceil(rounded));
+  if (value >= 10) return `${Math.floor(value)} ft+`;
+  // A value just above 5 ft must not appear in the 4–5 ft band.
+  const upper = Math.ceil(value);
+  const lower = upper - 1;
   return `${lower}–${upper} ft`;
 }

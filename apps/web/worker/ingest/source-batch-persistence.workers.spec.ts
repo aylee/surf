@@ -442,15 +442,19 @@ describe("source-batch persistence in real Workerd D1", () => {
     });
 
     const onsetAt = "2026-10-30T09:00:00.000Z";
-    await persistNwsRows(env.DB, run.id, [{...context(false),hazards:[{
+    const future = {
       spotId: spot.id, event: "High Surf Warning", severity: "Severe", urgency: "Expected",
       certainty: "Likely", headline: "Future warning", effectiveAt: GENERATED_AT,
       onsetAt, expiresAt: null, sourceUrl: "https://api.weather.gov/alerts/active"
-    }]}], GENERATED_AT, false);
+    };
+    // Same effective/expiry but distinct onsets and headlines, no provider IDs.
+    const distinct = { ...future, headline: "Later warning", onsetAt:"2026-10-30T10:00:00.000Z" };
+    await persistNwsRows(env.DB, run.id, [{...context(false),hazards:[future,distinct]}], GENERATED_AT, false);
     const before = await readCoastAlerts(env.DB, [spot.id], {...range,endAt:onsetAt}, attemptNow);
     expect(before[spot.id]?.hazards.map(h=>h.headline)).toEqual(["Old alert"]);
     const after = await readCoastAlerts(env.DB, [spot.id], range, attemptNow);
-    expect(after[spot.id]?.hazards).toHaveLength(2);
+    expect(after[spot.id]?.hazards).toHaveLength(3);
+    expect(after[spot.id]?.hazards).toContainEqual(expect.objectContaining({headline:"Later warning",startsAt:distinct.onsetAt}));
     expect(after[spot.id]?.hazards).toContainEqual(expect.objectContaining({headline:"Future warning",startsAt:onsetAt}));
     await persistNwsRows(env.DB, run.id, [context(true)], GENERATED_AT, false);
     expect(

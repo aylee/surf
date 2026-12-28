@@ -1,8 +1,8 @@
 import type { ForecastResponse, ScoredForecastWindow, SpotProfile } from "@surf/contracts";
-import { surfaceConditionForWind } from "@surf/forecast-core";
+import { surfaceConditionForWind, surfSizeRange } from "@surf/forecast-core";
 
-export const FORECAST_ENGINE_VERSION = "cdip-mop-hs-v1+nws-fallback-v1+objective-score-v2-calibration";
-export const FORECAST_PRESENTATION_VERSION = "wave-semantics-v2+surface-condition-v1";
+export const FORECAST_ENGINE_VERSION = "cdip-mop-hs-v1+nws-fallback-v1+objective-score-v3-cdip-publication+nws-wind-qv-v1+coops-6min-v1";
+export const FORECAST_PRESENTATION_VERSION = "wave-semantics-v2+surface-condition-v1+size-band-v2";
 export const FORECAST_SNAPSHOT_SCHEMA_VERSION = 1;
 
 export type ForecastSnapshotPersistenceResult = {
@@ -52,15 +52,7 @@ export function snapshotSurfaceCondition(
   return surfaceConditionForWind(spot, window);
 }
 
-export function snapshotHeightLabel(value: number | null): string {
-  if (value === null || !Number.isFinite(value)) return "Size unavailable";
-  if (value < 1) return "0–1 ft";
-  if (value >= 10) return `${Math.round(value)} ft+`;
-  const rounded = Math.round(value * 10) / 10;
-  const lower = Number.isInteger(rounded) ? Math.max(0, rounded - 1) : Math.floor(rounded);
-  const upper = Math.max(lower + 1, Math.ceil(rounded));
-  return `${lower}–${upper} ft`;
-}
+export const snapshotHeightLabel = surfSizeRange;
 
 function iso(label: string, value: string): string {
   const date = new Date(value);
@@ -92,6 +84,9 @@ export async function forecastSourceIssueFingerprint(response: ForecastResponse)
     observation: response.observation ?? null,
     observations: response.observations ?? [],
     tideEvents: (response.tideEvents ?? []).map(({ sourceRunId: _sourceRunId, ...event }) => event),
+    ...response.localTideEvents?.length ? {
+      localTideEvents: response.localTideEvents.map(({ sourceRunId: _sourceRunId, ...event }) => event)
+    } : {},
     hazards: (response.hazards ?? []).map(({ sourceRunId: _sourceRunId, ...hazard }) => hazard),
     sunPhases: response.sunPhases ?? [],
     issueDelta: response.issueDelta ?? null
@@ -229,6 +224,8 @@ export async function persistForecastSnapshots(
             sourceId: window.waveProvenance.sourceId,
             sourceUpdatedAt: window.waveProvenance.sourceUpdatedAt,
             modelCycleAt: window.waveProvenance.modelCycleAt ?? null,
+            seriesStartAt: window.waveProvenance.seriesStartAt,
+            sourceIssuedAt: window.waveProvenance.sourceIssuedAt,
             transformVersion: window.waveProvenance.transformVersion ?? null,
             derivation: window.waveProvenance.derivation
           }

@@ -2,6 +2,8 @@ import {
   freshnessVerdict,
   sourceFreshnessVerdict,
   type AlertCheck,
+  type CoastSpot,
+  type CoastWindow,
   type ForecastResponse,
   type RegionalSwell,
   type ScoredForecastWindow,
@@ -53,6 +55,36 @@ export function ageAlertCheck(check: AlertCheck, now: Date): AlertCheck {
       expectedCadenceMinutes: ALERT_CHECK_EXPECTED_CADENCE_MINUTES,
       graceMinutes: ALERT_CHECK_GRACE_MINUTES
     })
+  };
+}
+
+function ageCoastWindow(w: CoastWindow, now: Date): CoastWindow {
+  if (!w.sourceClocks && !w.regionalSwell) return w;
+  const sourceStatus = { ...w.sourceStatus };
+  let sourceFreshnessMinutes = w.sourceFreshnessMinutes;
+  for (const key of ["wave", "wind", "tide"] as const) {
+    const clock = w.sourceClocks?.[key];
+    if (!clock) continue;
+    const ageMinutes = timestampAgeMinutes(clock.updatedAt, now);
+    if (ageMinutes !== null)
+      sourceFreshnessMinutes = Math.max(sourceFreshnessMinutes ?? 0, ageMinutes);
+    if (sourceStatus[key] === "fresh" && freshnessVerdict({ ...clock, ageMinutes }) === "late") {
+      sourceStatus[key] = "stale";
+    }
+  }
+  return {
+    ...w,
+    sourceStatus,
+    sourceFreshnessMinutes,
+    regionalSwell: w.regionalSwell && ageRegionalSwell(w.regionalSwell, now)
+  };
+}
+
+export function ageCoastSpot(spot: CoastSpot, now: Date): CoastSpot {
+  return {
+    ...spot,
+    alertCheck: spot.alertCheck && ageAlertCheck(spot.alertCheck, now),
+    windows: spot.windows.map((window) => ageCoastWindow(window, now))
   };
 }
 

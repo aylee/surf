@@ -23,7 +23,7 @@ function asciiFixture(overrides: Partial<Record<"waveTime" | "waveHs" | "waveTp"
     Float32 waveTp[waveTime = ${length(values.waveTp)}];
     Float32 waveDp[waveTime = ${length(values.waveDp)}];
     Float32 waveDm[waveTime = ${length(values.waveDm)}];
-} cdip/model/MOP_alongshore/fixture_forecast.nc;
+} cdip/model/MOP_alongshore/SF043_forecast.nc;
 ---------------------------------------------
 waveTime[${length(values.waveTime)}]
 ${values.waveTime}
@@ -42,11 +42,13 @@ ${values.waveDm}
 `;
 }
 
-function dasFixture(cycle = "202607100000") {
+function dasFixture(cycle = "202607100000", point = "SF043", modified = "2026-07-10T01:55:58Z") {
   return `Attributes {
     NC_GLOBAL {
-      String history "2026-07-10T01:55:58Z: dataset created; Net_model version 2.1. Runtime arguments: /project/f90_bin/net_model_gf -s ${cycle} -h 240 -g 3 -c norcal_alongshore_ref.nc -i WW3_forecast.INPUT -z forecast -e -b fc_full -S";
-      String date_modified "2026-07-10T01:55:58Z";
+      String history "2026-07-10T01:55:58Z: dataset created; Net_model version 2.1. Runtime arguments: /project/f90_bin/net_model_gf -s ${cycle} -h 240 -g 3 -c norcal_alongshore_ref.nc -i WW3_forecast.INPUT -z forecast -e -b fc_full -S If date_modified is after date_created, contact CDIP for details of changes.";
+      String MOP_initialization_file "WW3_forecast.INPUT";
+      String MOP_output_site_definitions "${point}";
+      String date_modified "${modified}";
     }
   }`;
 }
@@ -58,8 +60,11 @@ function successfulFetcher(text = asciiFixture()): SourceFetch {
         headers: { "Last-Modified": "Fri, 10 Jul 2026 01:55:58 GMT" }
       });
     }
-    if (String(input).endsWith(".das")) return new Response(dasFixture());
-    return new Response(text, { headers: { "Content-Type": "text/plain" } });
+    const point = String(input).match(/\/([A-Z]{2}\d{3})_forecast\.nc/)![1]!;
+    if (String(input).endsWith(".das")) return new Response(dasFixture(undefined, point));
+    return new Response(text.replace("SF043_forecast.nc", `${point}_forecast.nc`), {
+      headers: { "Content-Type": "text/plain" }
+    });
   }) as SourceFetch;
 }
 
@@ -120,6 +125,31 @@ describe("CDIP MOP forecast adapter", () => {
         }
       ]
     });
+  });
+
+  it("can keep earlier native samples for a replay without moving the file clock", async () => {
+    const spots = [getSpotProfile("obsf-north")];
+    const now = new Date("2026-07-10T20:30:00Z");
+    const windowStart = new Date("2026-07-10T00:00:00Z");
+    const later = Date.parse("2026-07-10T21:00:00Z") / 1000;
+    const fetcher = successfulFetcher(asciiFixture({ waveTime: "1783652400, " + later }));
+    const standard = await fetchCdipMopForecastsForSpots(spots, { fetcher, now });
+    expect(standard.rows.map((r) => r.forecastAt)).toEqual(["2026-07-10T21:00:00.000Z"]);
+    const replay = await fetchCdipMopForecastsForSpots(spots, { fetcher, now, windowStart });
+    expect(replay.rows.map((r) => r.forecastAt)).toEqual([
+      "2026-07-10T03:00:00.000Z", "2026-07-10T21:00:00.000Z"
+    ]);
+    expect(replay.metadata.windowEnd).toBe(standard.metadata.windowEnd);
+    expect(replay.rows[0]?.sourceUpdatedAt).toBe("2026-07-10T01:55:58.000Z");
+    const retired = await fetchCdipMopForecastsForSpots(spots, {
+      fetcher: successfulFetcher(), now, windowStart
+    });
+    expect(retired.rows).toEqual([]);
+    for (const invalid of [new Date(NaN), new Date(now.getTime() + 1)]) {
+      await expect(fetchCdipMopForecastsForSpots(spots, {
+        fetcher, now, windowStart: invalid
+      })).rejects.toThrow(/windowStart/);
+    }
   });
 
   it("preserves source times and records the deterministic breaking transform", async () => {
@@ -221,7 +251,145 @@ describe("CDIP MOP forecast adapter", () => {
     );
   });
 
-  it("parses the true runtime cycle from the bounded DAS history metadata", async () => {
+  it.each([
+    ["valid", 'String date_issued "2026-07-10T04:20:00Z";', "2026-07-10T04:20:00.000Z"],
+    ["milliseconds", 'String date_issued "2026-07-10T04:20:00.125Z";', "2026-07-10T04:20:00.125Z"],
+    ["missing", "", null],
+    ["future", 'String date_issued "2026-07-10T04:30:01Z";', null],
+    ["later than file", 'String date_issued "2026-07-10T04:21:01Z";', null],
+    ["rollover", 'String date_issued "2026-02-29T01:00:00Z";', null],
+    ["ambiguous", 'String date_issued "2026-07-10T04:20:00Z"; String date_issued "bad";', null],
+    ["local time", 'String date_issued "2026-07-10T04:20:00";', null],
+    ["wrong type", 'Int32 date_issued "2026-07-10T04:20:00Z";', null]
+  ])("keeps pre-publication samples with %s issue metadata", async (_, declaration, expected) => {
+    const das = dasFixture("202607070000", "SF043", "2026-07-10T04:21:00Z")
+      .replace("NC_GLOBAL {", 'waveTime { String date_issued "2026-07-10T01:00:00Z"; } NC_GLOBAL {')
+      .replace("String date_modified", declaration + " String date_modified");
+    const outcome = await fetchCdipMopForecastsForSpots([getSpotProfile("obsf-north")], {
+      now: new Date("2026-07-10T04:30:00Z"),
+      fetcher: async (input) => String(input).endsWith(".das")
+        ? new Response(das)
+        : new Response(asciiFixture(), { headers: { "Last-Modified": "Fri, 10 Jul 2026 04:21:00 GMT" } })
+    });
+    expect(outcome.status).toBe("success");
+    expect(outcome.rows.map((r) => r.leadHour)).toEqual([75, 78]);
+    expect(outcome.rows[0]).toMatchObject({
+      forecastAt: "2026-07-10T03:00:00.000Z",
+      modelCycleAt: "2026-07-07T00:00:00.000Z",
+      sourceUpdatedAt: "2026-07-10T04:21:00.000Z",
+      sourceIssuedAt: expected
+    });
+  });
+
+  it("discards the rotating pair and retries both reads once at the original cutoff", async () => {
+    let attempt = 0;
+    const calls: string[] = [];
+    const outcome = await fetchCdipMopForecastsForSpots([getSpotProfile("obsf-north")], {
+      now: new Date("2026-07-10T04:30:00Z"),
+      fetcher: async (input, init) => {
+        if (init?.method === "HEAD") {
+          calls.push("HEAD");
+          return new Response(null, { headers: { "Last-Modified": "Fri, 10 Jul 2026 04:21:00 GMT" } });
+        }
+        if (String(input).endsWith(".das")) {
+          calls.push("DAS");
+          return new Response(++attempt === 1 ? dasFixture() :
+            dasFixture("202607070000", "SF043", "2026-07-10T04:21:00Z")
+              .replace("String date_modified", 'String date_issued "2026-07-10T04:20:00Z"; String date_modified'));
+        }
+        calls.push("ASCII");
+        return new Response(attempt === 1 ? "discarded" : asciiFixture());
+      }
+    });
+    expect(calls).toEqual(["DAS", "ASCII", "HEAD", "DAS", "ASCII", "HEAD"]);
+    expect(outcome.status).toBe("success");
+    expect(outcome.rows).toHaveLength(2);
+    expect(outcome.rows[0]).toMatchObject({
+      modelCycleAt: "2026-07-07T00:00:00.000Z",
+      sourceIssuedAt: "2026-07-10T04:20:00.000Z",
+      sourceUpdatedAt: "2026-07-10T04:21:00.000Z"
+    });
+  });
+
+  it("brackets the bulk read and rejects a rollover between DAS and the file HEAD", async () => {
+    const calls: string[] = [];
+    const outcome = await fetchCdipMopForecastsForSpots([getSpotProfile("obsf-north")], {
+      now: new Date("2026-07-10T08:00:00Z"),
+      fetcher: async (input, init) => {
+        if (init?.method === "HEAD") {
+          calls.push("HEAD");
+          return new Response(null, { headers: { "Last-Modified": "Fri, 10 Jul 2026 07:55:58 GMT" } });
+        }
+        const metadata = String(input).endsWith(".das");
+        calls.push(metadata ? "DAS" : "ASCII");
+        return new Response(metadata ? dasFixture() : asciiFixture());
+      }
+    });
+    expect(calls).toEqual(["DAS", "ASCII", "HEAD", "DAS", "ASCII", "HEAD"]);
+    expect(outcome).toMatchObject({ status: "failure", rows: [] });
+    expect(outcome.errors.join(" ")).toContain("date_modified");
+  });
+
+  it("preserves verified points when just one update disagrees with its DAS", async () => {
+    const outcome = await fetchCdipMopForecastsForSpots(
+      [getSpotProfile("obsf-north"), getSpotProfile("obsf-south")],
+      {
+        now: new Date("2026-07-10T02:00:00Z"),
+        fetcher: async (input, init) => String(input).includes("SF015") && init?.method === "HEAD"
+          ? new Response(null, { headers: { "Last-Modified": "Thu, 09 Jul 2026 19:55:58 GMT" } })
+          : successfulFetcher()(input, init)
+      }
+    );
+    expect(outcome.status).toBe("partial");
+    expect(outcome.rows.map((row) => row.modelPointId)).toEqual(["SF043", "SF043"]);
+    expect(outcome.metadata.sourceUpdatedAtBySpot).toEqual({ "obsf-north": "2026-07-10T01:55:58.000Z" });
+    expect(outcome.errors.join(" ")).toContain("SF015");
+  });
+
+  it.each([
+    ["other DAS point", dasFixture(undefined, "SF015"), asciiFixture(), "DAS expected"],
+    ["other ASCII point", dasFixture(), asciiFixture().replace("SF043", "SF015"), "ASCII expected"],
+    ["nowcast", dasFixture(), asciiFixture().replace("_forecast", "_nowcast"), "ASCII expected"],
+    ["wrong input", dasFixture().replaceAll("WW3_forecast", "buoy"), asciiFixture(), "DAS expected"],
+    ["no file clock", dasFixture().replace("String date_modified", "String date_created"), asciiFixture(), "date_modified"],
+    [
+      "duplicate site",
+      dasFixture().replace("String date_modified", 'String MOP_output_site_definitions "SF043"; String date_modified'),
+      asciiFixture(),
+      "DAS expected"
+    ]
+  ])("refuses a mismatched forecast with %s", async (_, das, ascii, message) => {
+    const outcome = await fetchCdipMopForecastsForSpots([getSpotProfile("obsf-north")], {
+      now: new Date("2026-07-10T02:00:00Z"),
+      fetcher: async (input) => String(input).endsWith(".das")
+        ? new Response(das)
+        : new Response(ascii, { headers: { "Last-Modified": "Fri, 10 Jul 2026 01:55:58 GMT" } })
+    });
+    expect(outcome).toMatchObject({ status: "failure", rows: [] });
+    expect(outcome.errors.join(" ")).toContain(message);
+  });
+
+  it.each([
+    "Fri, 10 Jul 2026 02:00:01 GMT",
+    "2026-07-10T01:55:58",
+    "Fri, 30 Feb 2026 01:55:58 GMT",
+    "invalid"
+  ])("does not trust or replace an invalid explicit Last-Modified %s", async (date) => {
+    let calls = 0;
+    const outcome = await fetchCdipMopForecastsForSpots([getSpotProfile("obsf-north")], {
+      now: new Date("2026-07-10T02:00:00Z"),
+      fetcher: async (input) => {
+        calls++;
+        return String(input).endsWith(".das")
+          ? new Response(dasFixture())
+          : new Response(asciiFixture(), { headers: { "Last-Modified": date } });
+      }
+    });
+    expect(calls).toBe(2);
+    expect(outcome).toMatchObject({ status: "failure", rows: [], caveats: [{ code: "cdip_mop_source_update_missing" }] });
+  });
+
+  it("keeps the runtime series start and offsets as storage keys", async () => {
     const outcome = await fetchCdipMopForecastsForSpots([getSpotProfile("stinson")], {
       fetcher: successfulFetcher(),
       now: new Date("2026-07-10T02:00:00Z"),
@@ -253,7 +421,7 @@ describe("CDIP MOP forecast adapter", () => {
           headers: { "Last-Modified": new Date(nowAt).toUTCString() }
         });
       }
-      if (String(input).endsWith(".das")) return new Response(dasFixture(cycle));
+      if (String(input).endsWith(".das")) return new Response(dasFixture(cycle, "SF043", nowAt));
       return new Response(asciiFixture({ waveTime: times }));
     };
     const outcome = await fetchCdipMopForecastsForSpots([getSpotProfile("obsf-north")], {
@@ -271,7 +439,7 @@ describe("CDIP MOP forecast adapter", () => {
     ]);
   });
 
-  it("fails closed when DAS history omits or ambiguously repeats the runtime cycle", async () => {
+  it("fails closed when DAS history omits or ambiguously repeats the series start", async () => {
     const fetcher: SourceFetch = async (input, init) => {
       if (init?.method === "HEAD") {
         return new Response(null, { headers: { "Last-Modified": "Fri, 10 Jul 2026 01:55:58 GMT" } });
@@ -339,8 +507,9 @@ describe("CDIP MOP forecast adapter", () => {
   });
 
   it("bounds constrained ASCII payloads before buffering them", async () => {
-    const fetcher: SourceFetch = async () =>
-      new Response(asciiFixture(), {
+    const fetcher: SourceFetch = async (input) => String(input).endsWith(".das")
+      ? new Response(dasFixture(undefined, "MA122"))
+      : new Response(asciiFixture(), {
         headers: {
           "Content-Length": String(64 * 1024 + 1),
           "Last-Modified": "Fri, 10 Jul 2026 01:55:58 GMT"

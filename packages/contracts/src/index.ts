@@ -72,7 +72,13 @@ export const SpotSourceSummarySchema = z.object({
   ),
   coopsTide: z.object({
     stationId: z.string(),
-    name: z.string()
+    name: z.string(),
+    localSubordinateStation: z.object({
+      stationId: z.string(),
+      name: z.string(),
+      referenceStationId: z.string(),
+      supportedPredictionInterval: z.literal("hilo_only")
+    }).optional()
   })
 });
 
@@ -244,7 +250,7 @@ export const LEGACY_WAVE_FALLBACK_GRACE_MINUTES = 120;
 
 export const TideEventSchema = z.object({
   stationId: z.string(),
-  eventAt: z.string(),
+  eventAt: z.iso.datetime({ offset: true }),
   type: z.enum(["high", "low"]),
   heightFtMllw: z.number(),
   sourceRunId: z.string().nullable()
@@ -254,9 +260,13 @@ export type TideEvent = z.infer<typeof TideEventSchema>;
 
 const ForecastHazardTimestampSchema = z.string().datetime({ offset: true });
 
+export const NwsShoreZoneSchema = z.enum(["CAZ006", "CAZ505", "CAZ509"]);
+export type NwsShoreZone = z.infer<typeof NwsShoreZoneSchema>;
+
 export const ForecastHazardSchema = z
   .object({
     headline: z.string().min(1).max(500),
+    shoreZone: NwsShoreZoneSchema.optional(),
     startsAt: ForecastHazardTimestampSchema.nullable(),
     endsAt: ForecastHazardTimestampSchema.nullable(),
     productExpiresAt: ForecastHazardTimestampSchema.optional(),
@@ -282,6 +292,7 @@ export const ForecastHazardSchema = z
 export type ForecastHazard = z.infer<typeof ForecastHazardSchema>;
 
 export const AlertCheckSchema = z.object({
+  shoreZone: NwsShoreZoneSchema.optional(),
   checkedAt: ForecastHazardTimestampSchema.nullable(),
   status: z.enum(["succeeded", "failed", "unknown"]),
   freshness: FreshnessVerdictSchema,
@@ -355,6 +366,8 @@ export const WaveProvenanceSchema = z.object({
   sourceUrl: z.string().url(),
   sourceUpdatedAt: z.string(),
   modelCycleAt: z.string().nullable().optional(),
+  seriesStartAt: z.iso.datetime().optional(),
+  sourceIssuedAt: z.iso.datetime().nullable().optional(),
   rawSignificantHeightFt: z.number().nonnegative(),
   breakingHeightScale: z.number().positive(),
   exposureScale: z.number().positive().optional(),
@@ -511,6 +524,7 @@ export const ForecastResponseSchema = z
     observation: WaveObservationSummarySchema.nullable().optional(),
     observations: z.array(WaveObservationSummarySchema).optional(),
     tideEvents: z.array(TideEventSchema).optional(),
+    localTideEvents: z.array(TideEventSchema).optional(),
     hazards: z.array(ForecastHazardSchema).max(50).optional(),
     alertCheck: AlertCheckSchema.optional(),
     sunPhases: z.array(SunPhasesSchema).optional(),

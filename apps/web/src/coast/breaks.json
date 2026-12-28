@@ -1,0 +1,334 @@
+[
+  {
+    "id": "obsf-north",
+    "print": "ocean-beach",
+    "landmark": "Kelly’s Cove",
+    "story": "Ocean Beach curls into Kelly’s Cove below the Cliff House. Wetsuit pioneer Jack O’Neill used to bodysurf here.",
+    "sources": [
+      {
+        "title": "Western Neighborhoods Project",
+        "url": "https://www.outsidelands.org/kellys/"
+      },
+      {
+        "title": "National Park Service",
+        "url": "https://www.nps.gov/goga/learn/historyculture/vestiges-ocean-beach.htm"
+      }
+    ],
+    "shore": {
+      "landmark": "Cliff House",
+      "orientation": "The Cliff House marks the north end of Ocean Beach. Farther north, the concrete ruins are what’s left of Sutro Baths.",
+      "source": {
+        "title": "National Park Service",
+        "url": "https://www.nps.gov/goga/planyourvisit/cliff-house-sutro-baths.htm"
+      }
+    }
+  },
+  {
+    "id": "obsf-central",
+    "print": "obsf-central",
+    "landmark": "Judah & La Playa",
+    "story": "La Playa is the last stop on the N Judah. In nearby Carville, people once stacked retired streetcars into three-story homes.",
+    "sources": [
+      {
+        "title": "SFMTA",
+        "url": "https://www.sfmta.com/routes/n-judah"
+      },
+      {
+        "title": "Western Neighborhoods Project",
+        "url": "https://www.outsidelands.org/oceanside.php"
+      }
+    ],
+    "shore": {
+      "landmark": "Lawton & Great Highway",
+      "orientation": "Lawton Street meets the Great Highway at Sunset Dunes, just south of the N Judah terminus.",
+      "source": {
+        "title": "SF Arts Commission",
+        "url": "https://media.api.sf.gov/documents/VAC_Minutes_3.18.26.pdf#page=6"
+      }
+    }
+  },
+  {
+    "id": "obsf-south",
+    "print": "obsf-south",
+    "landmark": "San Francisco Zoo",
+    "story": "The zoo parking lot by Sloat Boulevard used to be Fleishhacker Pool. The saltwater pool was 1,000 feet long, and lifeguards patrolled it in rowboats.",
+    "sources": [
+      {
+        "title": "San Francisco Zoo",
+        "url": "https://www.sfzoo.org/about-the-zoo/history/"
+      },
+      {
+        "title": "Western Neighborhoods Project",
+        "url": "https://outsidelands.org/podcast/WNP27_Fleishhacker_Pool"
+      }
+    ],
+    "shore": {
+      "landmark": "Sloat & Great Highway",
+      "orientation": "Look for the Great Highway junction on Sloat Boulevard by the zoo. Sunset Dunes runs north from here toward Lincoln Way.",
+      "source": {
+        "title": "SF Recreation & Parks",
+        "url": "https://recpark.sf.gov/1652/Sunset-Dunes-Recent-News"
+      }
+    }
+  },
+  {
+    "id": "stinson",
+    "print": "marin",
+    "landmark": "Dipsea finish line",
+    "story": "Stinson’s beach parking lot doubles as the Dipsea finish line. In 7.4 miles from Mill Valley, runners tackle climbs named Cardiac and Insult Hill.",
+    "sources": [
+      {
+        "title": "Dipsea Race course",
+        "url": "https://www.dipsea.org/course.php"
+      },
+      {
+        "title": "Dipsea Race",
+        "url": "https://www.dipsea.org/"
+      }
+    ],
+    "shore": {
+      "landmark": "Central Lot boardwalk",
+      "orientation": "Look for the wooden boardwalk off the Central Lot. There are benches where the boards meet the sand.",
+      "source": {
+        "title": "National Park Service",
+        "url": "https://www.nps.gov/goga/planyourvisit/stinson-beach-accessibility.htm"
+      }
+    }
+  },
+  {
+    "id": "bolinas",
+    "print": "bolinas",
+    "landmark": "Wharf Road",
+    "story": "The town’s earliest known surf photo catches John Parkin Jr. riding a wave here in 1909.",
+    "sources": [
+      {
+        "title": "Bolinas Museum · Wharf Road",
+        "url": "https://bolinasmuseum.org/collections/art-collection/elizabeth-betts-holland/"
+      },
+      {
+        "title": "Bolinas Museum · Surfing",
+        "url": "https://bolinasmuseum.org/exhibitions/catching-waves-surfing-in-bolinas-since-1909/"
+      }
+    ],
+    "shore": {
+      "landmark": "Wharf Road",
+      "orientation": "From downtown Bolinas, Wharf Road follows the west shore of the lagoon toward the beach.",
+      "source": {
+        "title": "California Coastal Commission",
+        "url": "https://documents.coastal.ca.gov/reports/2014/8/F11a-8-2014.pdf#page=10"
+      }
+    }
+  },
+  {
+    "id": "rodeo-beach",
+    "print": "rodeo-beach",
+    "landmark": "Ribbon chert",
+    "story": "The striped rock at the south end of Rodeo Beach is ribbon chert. Its iron oxidizes to different degrees, giving the pebbles their reds, greens, yellows and blacks.",
+    "sources": [
+      {
+        "title": "National Park Service",
+        "url": "https://www.nps.gov/places/000/rodeo-beach-geology.htm"
+      }
+    ],
+    "shore": {
+      "landmark": "Rodeo Lagoon footbridge",
+      "orientation": "The wooden bridge beside Mitchell Road spans the lagoon mouth. Face the beach from the deck and the lagoon opens out on your left.",
+      "source": {
+        "title": "National Park Service",
+        "url": "https://www.nps.gov/places/rodeo-beach-interpretive-wayside.htm"
+      }
+    }
+  },
+  {
+    "id": "linda-mar",
+    "print": "linda-mar",
+    "landmark": "Pedro Point",
+    "story": "Linda Mar stretches a mile north of Pedro Point. The World Dog Surfing Championships here have a tandem division for two dogs on one board.",
+    "sources": [
+      {
+        "title": "Visit Pacifica · Surfing",
+        "url": "https://www.visitpacifica.com/things-to-do/surfing"
+      },
+      {
+        "title": "Visit Pacifica · Surf dogs",
+        "url": "https://www.visitpacifica.com/world-dog-surfing-championships"
+      }
+    ],
+    "shore": {
+      "landmark": "Crespi Drive & Highway 1",
+      "orientation": "Look for the broad crescent of Pacifica State Beach on the ocean side of Highway 1. The beach lot sits just south of Crespi Drive.",
+      "source": {
+        "title": "California State Parks",
+        "url": "https://www.parks.ca.gov/?page_id=524"
+      }
+    }
+  },
+  {
+    "id": "montara",
+    "print": "montara",
+    "landmark": "Point Montara Light",
+    "story": "The white tower just south of the beach used to stand in Wellfleet, Massachusetts. It stopped on Yerba Buena Island before reaching Point Montara in 1928.",
+    "sources": [
+      {
+        "title": "NOAA Coast Pilot",
+        "url": "https://nauticalcharts.noaa.gov/publications/coast-pilot/files/cp7/CPB7_C06_WEB.pdf#page=16"
+      },
+      {
+        "title": "National Archives",
+        "url": "https://prologue.blogs.archives.gov/2019/08/07/nara-shout-out-in-remote-places-montara-light-station/"
+      }
+    ],
+    "shore": {
+      "landmark": "Second Street bluff",
+      "orientation": "One bluff access faces Second Street across Highway 1. The other is about half a mile north on the ocean side.",
+      "source": {
+        "title": "California State Parks",
+        "url": "https://www.parks.ca.gov/?page_id=532"
+      }
+    }
+  },
+  {
+    "id": "poplar-beach",
+    "print": "poplar-beach",
+    "landmark": "Railroad Avenue",
+    "story": "The Coastal Trail hugs the bluff above Poplar. Just inland along Railroad Avenue, goats have grazed the old Ocean Shore Railroad corridor to help native grasses return.",
+    "sources": [
+      {
+        "title": "City of Half Moon Bay",
+        "url": "https://www.halfmoonbay.gov/DocumentCenter/View/1849/Poplar-Gateways-Preliminary-Biological-Evaluation-#page=6"
+      },
+      {
+        "title": "Coastside Land Trust",
+        "url": "https://www.coastsidelandtrust.org/our-blog/2023/7/21/goats-return-to-the-historic-railroad-right-of-way"
+      }
+    ],
+    "shore": {
+      "landmark": "Poplar Street path",
+      "orientation": "Look for the junction of the California Coastal Trail and the Poplar Street path. The path connects the beach to Railroad Avenue.",
+      "source": {
+        "title": "City of Half Moon Bay",
+        "url": "https://www.halfmoonbay.gov/805/Poplar-Pedestrian-Pathway-Project"
+      }
+    }
+  },
+  {
+    "id": "pescadero",
+    "print": "coastside",
+    "landmark": "Pescadero Marsh",
+    "story": "Highway 1 separates the beach from Pescadero Marsh. At the creek mouth, a sandbar sometimes shuts out the tide and changes how salty the lagoon gets.",
+    "sources": [
+      {
+        "title": "California State Parks",
+        "url": "https://www.parks.ca.gov/?page_id=522"
+      },
+      {
+        "title": "UC Davis",
+        "url": "https://coastalocean.ucdavis.edu/ocean-observing/flooding/pescadero-lagoon"
+      }
+    ],
+    "shore": {
+      "landmark": "Highway 1 bridge",
+      "orientation": "At the central lot by the Highway 1 bridge, the stairs on the south end face a rocky beach. The sandy stretch lies farther north.",
+      "source": {
+        "title": "California State Parks",
+        "url": "https://www.parks.ca.gov/?page_id=522"
+      }
+    }
+  },
+  {
+    "id": "steamer-lane",
+    "print": "santa-cruz",
+    "landmark": "Lighthouse Point",
+    "story": "The surf museum’s collection has included a battered yellow ironing board that someone actually surfed.",
+    "sources": [
+      {
+        "title": "City of Santa Cruz",
+        "url": "https://www.santacruzca.gov/Government/City-Departments/Parks-Recreation/Surfing-Museum"
+      },
+      {
+        "title": "KQED",
+        "url": "https://www.kqed.org/news/11765699/santa-cruz-museum-shines-light-on-the-history-of-surfing"
+      }
+    ],
+    "shore": {
+      "landmark": "Lighthouse Point",
+      "orientation": "Look for the lighthouse at 701 West Cliff Drive. The Santa Cruz Surfing Museum inside overlooks Steamer Lane.",
+      "source": {
+        "title": "City of Santa Cruz",
+        "url": "https://www.santacruzca.gov/Government/City-Departments/Parks-Recreation/Surfing-Museum"
+      }
+    }
+  },
+  {
+    "id": "cowells",
+    "print": "cowells",
+    "landmark": "Santa Cruz Wharf",
+    "story": "In 1959, Jack O’Neill turned a 500-square-foot real estate office at Cowell Beach into a surf shop renting boards and wetsuits.",
+    "sources": [
+      {
+        "title": "City of Santa Cruz",
+        "url": "https://www.santacruzca.gov/files/assets/city/v/1/pr/documents/plans-and-guiding-documents/beach-management-plan-2020.pdf#page=5"
+      },
+      {
+        "title": "California State Parks",
+        "url": "https://ohp.parks.ca.gov/pages/1067/files/2012%20SHRC%20Annual%20Report_web.pdf#page=51"
+      }
+    ],
+    "shore": {
+      "landmark": "Cowell Beach ramp",
+      "orientation": "Look for the ramp at the entrance to Cowell Beach, west of the wharf. Main Beach is on the east side.",
+      "source": {
+        "title": "City of Santa Cruz beach plan",
+        "url": "https://www.santacruzca.gov/files/assets/city/v/1/pr/documents/plans-and-guiding-documents/beach-management-plan-2020.pdf#page=5"
+      }
+    }
+  },
+  {
+    "id": "pleasure-point",
+    "print": "pleasure-point",
+    "landmark": "Pleasure Point Park",
+    "story": "The wooden tiki marks Pleasure Point Park on East Cliff. From the stepped seats you can watch shortboarders turning at First Peak and longboarders gliding farther out.",
+    "sources": [
+      {
+        "title": "Exploring Pleasure Point",
+        "url": "https://www.santacruz.org/blog/exploring-pleasure-point/"
+      },
+      {
+        "title": "Visit Santa Cruz County",
+        "url": "https://www.santacruz.org/blog/top-5-spots-to-watch-surfers-in-santa-cruz-county/"
+      }
+    ],
+    "shore": {
+      "landmark": "32nd & Pleasure Point",
+      "orientation": "The stairs by Pleasure Point Park sit near 32nd Avenue. Farther along East Cliff, another staircase marks 36th.",
+      "source": {
+        "title": "Santa Cruz County",
+        "url": "https://www2.santacruzcountyca.gov/red/currproject_EastCliffDrivePkwyandBluffStabilization.html"
+      }
+    }
+  },
+  {
+    "id": "jacks",
+    "print": "jacks",
+    "landmark": "The Dirt Farm",
+    "story": "The bluff locals call the Dirt Farm overlooks Jack’s, also known as 38th. One avenue over, Jack O’Neill lived in the green house beside the park at 37th.",
+    "sources": [
+      {
+        "title": "Santa Cruz Local",
+        "url": "https://santacruzlocal.org/2026/03/17/pleasure-point-residents-say-yes-to-female-surfer-statue-just-not-here/"
+      },
+      {
+        "title": "Visit Santa Cruz County",
+        "url": "https://www.santacruz.org/blog/exploring-pleasure-point/"
+      }
+    ],
+    "shore": {
+      "landmark": "38th Avenue stairs",
+      "orientation": "At the end of 38th Avenue, a concrete landing marks the wooden stairs on the ocean side of East Cliff Drive.",
+      "source": {
+        "title": "California Coastal Commission",
+        "url": "https://documents.coastal.ca.gov/reports/2024/8/W13/W13-8-2024-report.pdf#page=14"
+      }
+    }
+  }
+]

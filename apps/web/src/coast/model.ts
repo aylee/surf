@@ -1,6 +1,5 @@
 import {
-  ageAlertCheck,
-  ageRegionalSwell,
+  ageCoastSpot,
   type ApiSpot,
   type CoastResponse,
   type CoastSpot,
@@ -8,17 +7,29 @@ import {
   type ForecastHazard,
 } from "@surf/contracts";
 import { localDateParts } from "../forecast-view";
-import {
-  forecastSlotTimestamps,
-  localHourForTimestamp,
-  nextLocalDateKey,
-} from "../features/workbench/workbench-time";
+import { forecastSlotTimestamps, nextLocalDateKey } from "../features/workbench/workbench-time";
 
 export const zone = "America/Los_Angeles";
-export const hoursOf = (date: string) => forecastSlotTimestamps(date, "1h", zone);
+const renderedDays = new Map<string, number[]>();
+const hourNumber = new Intl.DateTimeFormat("en-US", {
+  timeZone: zone,
+  hour: "2-digit",
+  hourCycle: "h23",
+});
+export const hourOf = (at: number) => Number(hourNumber.format(at));
+export function hoursOf(date: string) {
+  let hours = renderedDays.get(date);
+  if (!hours) {
+    hours = forecastSlotTimestamps(date, "1h", zone);
+    if (renderedDays.size >= 8) renderedDays.delete(renderedDays.keys().next().value!);
+    renderedDays.set(date, hours);
+  }
+  return hours.slice();
+}
 export type View = "atlas" | "table" | "graph";
 export type Selection = {
   issue?: string;
+  unavailable?: boolean;
   spot: string;
   date: string;
   at: number;
@@ -27,6 +38,26 @@ export type Selection = {
   stride: 1 | 3;
 };
 export type Break = { spot: ApiSpot; day: CoastSpot | undefined; window: CoastWindow | undefined };
+
+export function tideReference(spot: ApiSpot) {
+  const { name } = spot.sourceMap.coopsTide;
+  if (name === "San Francisco") return "SF";
+  if (name === "Pillar Point Harbor") return "Pillar Pt";
+  return name.split(",")[0]!;
+}
+
+export function tides({ spot, day }: Break) {
+  const ref = spot.sourceMap.coopsTide;
+  const local =
+    ref.localSubordinateStation?.referenceStationId === ref.stationId
+      ? ref.localSubordinateStation
+      : undefined;
+  const referenceTurns = (day?.tideEvents ?? []).filter((e) => e.stationId === ref.stationId);
+  const localTurns = local
+    ? (day?.localTideEvents ?? []).filter((e) => e.stationId === local.stationId)
+    : [];
+  return { ref, local, referenceTurns, localTurns };
+}
 
 const formatter = new Intl.DateTimeFormat("en-US", { hour: "numeric", timeZone: zone });
 const longTime = new Intl.DateTimeFormat("en-US", {
@@ -81,33 +112,65 @@ export function forecastDates(now: Date) {
   while (dates.length < 5) dates.push(nextLocalDateKey(dates.at(-1)!));
   return dates;
 }
+// The copied search asks for two complete hours, starting on the hour.
+export function searchDate(date: string, lastLight: string | null | undefined, now: Date) {
+  const [today, tomorrow] = forecastDates(now);
+  const next = Math.ceil(+now / 3600000) * 3600000;
+  if (today === date && lastLight && next + 7200000 > Date.parse(lastLight)) return tomorrow!;
+  return date;
+}
 export function moveDay(at: number, date: string) {
   const slots = hoursOf(date);
-  const hour = localHourForTimestamp(at, zone);
-  return slots.find((slot) => localHourForTimestamp(slot, zone) >= hour) ?? slots.at(-1)!;
+  const hour = hourOf(at);
+  return slots.find((slot) => hourOf(slot) >= hour) ?? slots.at(-1)!;
+}
+function absoluteTime(value: string) {
+  // A local clock reads differently on another phone. Date.parse also
+  // silently advances February 30 and 24:00 into the next day.
+  if (
+    !/^\d{4}-\d\d-\d\dT(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?(?:Z|[+-](?:[01]\d|2[0-3]):?[0-5]\d)$/i.test(
+      value,
+    )
+  )
+    return NaN;
+  const date = value.slice(0, 10);
+  const noon = Date.parse(date + "T12:00:00Z");
+  return Number.isFinite(noon) && new Date(noon).toISOString().startsWith(date)
+    ? Date.parse(value)
+    : NaN;
 }
 export function readSelection(search: string, now = new Date()): Selection {
   const q = new URLSearchParams(search);
-  const requested = Date.parse(q.get("at") ?? "");
-  const issue = q.get("issue") ?? "";
+  const requested = absoluteTime(q.get("at") ?? "");
+  const issue = absoluteTime(q.get("issue") ?? "");
   const dates = forecastDates(now);
   const requestedDay =
-    q.get("date") || (Number.isFinite(requested) ? localDateParts(new Date(requested), zone).key : "");
-  const date = dates.includes(requestedDay) ? requestedDay : dates[0]!;
-  const floor = Math.floor(requested / 3600000) * 3600000;
-  const at = hoursOf(date).includes(floor) ? floor : moveDay(now.getTime(), date);
+    q.get("date") ??
+    (Number.isFinite(requested) ? localDateParts(new Date(requested), zone).key : dates[0]!);
+  const validDate = dates.includes(requestedDay);
+  const date = validDate ? requestedDay : dates[0]!;
+  const hour = (ms: number) => Math.floor(ms / 3600000) * 3600000;
+  const validTime =
+    validDate && Number.isFinite(requested) && hoursOf(date).includes(hour(requested));
+  const unavailable = !validDate || (q.has("at") && !validTime);
+  const at = validTime
+    ? hour(requested)
+    : date === dates[0]
+      ? hour(now.getTime())
+      : moveDay(now.getTime(), date);
   const v = q.get("view");
   return {
-    issue: Number.isFinite(Date.parse(issue)) ? new Date(issue).toISOString() : undefined,
+    unavailable,
+    issue: !unavailable && Number.isFinite(issue) ? new Date(issue).toISOString() : undefined,
     spot: q.get("spot") || "obsf-north",
     date,
     at,
     view:
-      v === "graph" || v === "charts"
-        ? "graph"
+      v === "atlas"
+        ? "atlas"
         : v === "table" || v === "compare" || (!v && q.has("spot"))
           ? "table"
-          : "atlas",
+          : "graph",
     compare: v === "compare" || q.get("compare") === "1",
     stride: q.get("interval") === "1h" ? 1 : 3,
   };
@@ -138,22 +201,22 @@ export function coastAt(
   at: number,
   now: Date,
 ): Break[] {
+  return prepareCoast(spots, data, now)(at);
+}
+export function prepareCoast(spots: ApiSpot[], data: CoastResponse | undefined, now: Date) {
   const byId = new Map(data?.spots.map((s) => [s.spotId, s]));
-  return [...spots]
+  const coast = [...spots]
     .sort((a, b) => b.lat - a.lat || a.lon - b.lon)
     .map((spot) => {
       const original = byId.get(spot.id);
-      const day = original && {
-        ...original,
-        alertCheck: original.alertCheck && ageAlertCheck(original.alertCheck, now),
-        windows: original.windows.map((w) =>
-          w.regionalSwell ? { ...w, regionalSwell: ageRegionalSwell(w.regionalSwell, now) } : w,
-        ),
-      };
-      return { spot, day, window: day?.windows.find((w) => Date.parse(w.forecastAt) === at) };
+      const day = original && ageCoastSpot(original, now);
+      const windows = new Map(day?.windows.map((w) => [Date.parse(w.forecastAt), w]));
+      return { spot, day, windows };
     });
+  return (at: number): Break[] =>
+    coast.map(({ spot, day, windows }) => ({ spot, day, window: windows.get(at) }));
 }
-export type Notice = { notice: ForecastHazard; spots: string[] };
+export type Notice = { notice: ForecastHazard; spots: string[]; zones: string[] };
 export function notices(list: Break[], start: number, end: number): Notice[] {
   const groups = new Map<string, Notice>();
   for (const { spot, day } of list)
@@ -163,14 +226,39 @@ export function notices(list: Break[], start: number, end: number): Notice[] {
         (notice.endsAt && Date.parse(notice.endsAt) <= start)
       )
         continue;
-      const key = JSON.stringify([notice.sourceId, notice.headline, notice.startsAt, notice.endsAt]);
-      const entry = groups.get(key) ?? { notice, spots: [] as string[] };
+      const key = JSON.stringify([
+        notice.sourceId,
+        notice.eventType,
+        notice.severity,
+        notice.headline,
+        notice.startsAt,
+        notice.endsAt,
+      ]);
+      const entry: Notice = groups.get(key) ?? { notice, spots: [], zones: [] };
+      if (notice.shoreZone && !entry.zones.includes(notice.shoreZone))
+        entry.zones.push(notice.shoreZone);
       if (!entry.spots.includes(spot.name)) entry.spots.push(spot.name);
       groups.set(key, entry);
     }
-  const priority = (n: Notice) =>
-    /warning/i.test(n.notice.headline) ? 2 : /watch/i.test(n.notice.headline) ? 1 : 0;
+  const priority = ({ notice }: Notice) => {
+    const label = notice.eventType || notice.headline;
+    if (notice.severity?.toLowerCase() === "extreme") return 6;
+    if (/\bwarning\b/i.test(label)) return 5;
+    if (/\b(?:beach hazards|high surf|rip current)\b/i.test(label)) return 4;
+    if (notice.severity?.toLowerCase() === "severe") return 3;
+    if (/\bwatch\b/i.test(label)) return 2;
+    return notice.severity?.toLowerCase() === "moderate" ? 1 : 0;
+  };
   return Array.from(groups.values()).sort((a, b) => priority(b) - priority(a));
+}
+export function noticeLabel(items: Notice[]) {
+  const first = items[0]?.notice;
+  if (!first) return "";
+  const label = first.eventType || first.headline.split(/\s+issued\b/i)[0];
+  const headline = label && label.length <= 40 ? label : first.headline.match(/\bWarning\b/i)?.[0];
+  return headline
+    ? headline + (items.length > 1 ? " +" + (items.length - 1) : "")
+    : items.length + " NWS " + (items.length === 1 ? "alert" : "alerts");
 }
 export const checkDelayed = (s: Break) =>
   s.day?.alertCheck?.status !== "succeeded" || s.day.alertCheck.freshness === "late";
