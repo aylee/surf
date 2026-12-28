@@ -11,6 +11,7 @@ import { Atlas, pinLabel, pinLayout } from "./Atlas";
 import { CoastView } from "./CoastView";
 import { Sheet } from "./Evidence";
 import { Guide } from "./Guide";
+import { Forecast } from "./Forecast";
 import { History } from "./History";
 import { Similar } from "./Similar";
 import { TerrainView } from "./TerrainView";
@@ -415,15 +416,51 @@ it("keeps one comparison per CDIP point with a separate choice for each shared b
   }
 });
 
-it.each([117, 1900])(
-  "distinguishes an unscaled cove match from the forecast at %i cm",
-  async (cm) => {
+it.each([
+  ["obsf-north", /CDIP reading is unavailable/],
+  ["bolinas", /No CDIP point is mapped/],
+] as const)("distinguishes a missing CDIP hour from an unmapped break at %s", (id, reason) => {
+  const w: CoastWindow = {
+    ...row,
+    waveState: {
+      semantics: "nws_fallback",
+      calibrationStatus: "cold_start_uncalibrated",
+      validFrom: row.forecastAt,
+      validTo: new Date(at + 3 * 3600000).toISOString(),
+      sourceResolutionHours: 3,
+      modeledNearshoreHeightFt: null,
+      breakingSurfHeightFt: 4,
+      periodSec: 10,
+      directionDeg: 270,
+    },
+  };
+  render(
+    <Forecast
+      current={{ ...site(id), window: w }}
+      slots={slots}
+      at={at}
+      now={new Date(at)}
+      setAt={noop}
+      evidence={noop}
+      history={noop}
+    />,
+  );
+  expect(screen.getByText(reason)).toBeTruthy();
+});
+
+it.each([
+  [117, "cowells", "SC149", true],
+  [1900, "cowells", "SC149", true],
+  [117, "jacks", "SC117", false],
+] as const)(
+  "distinguishes an unscaled cove match at %i cm from the forecast for %s",
+  async (cm, spotId, pointId, adjusted) => {
     const data = readFileSync(resolve(import.meta.dirname, "../../public" + morningPath));
     vi.stubGlobal("crypto", webcrypto);
     vi.stubGlobal("fetch", async () => new Response(Uint8Array.from(data)));
     const anchor = {
       cm,
-      id: "SC149",
+      id: pointId,
       tenths: 143,
       from: 204,
       depthM: 15,
@@ -432,7 +469,7 @@ it.each([117, 1900])(
       validTo: new Date(at + 3 * 3600000).toISOString(),
       sourceUpdatedAt: new Date(at - 3600000).toISOString(),
     };
-    const spot = site("cowells").spot;
+    const spot = site(spotId).spot;
     render(
       <Similar
         spot={spot}
@@ -446,7 +483,8 @@ it.each([117, 1900])(
     const guide = await screen.findByText(/unscaled height outside the cove/);
     expect(guide.closest("details")).toBeNull();
     expect(guide.textContent).toContain("1–2 ft at " + spot.name);
-    expect(screen.getByText(/SC149 · Unscaled/)).toBeTruthy();
-    expect(Boolean(screen.queryByText(/Fewer than/))).toBe(cm === 1900);
+    expect(screen.getByText(new RegExp(pointId + " · Unscaled"))).toBeTruthy();
+    expect(guide.textContent?.includes("local adjustment")).toBe(adjusted);
+    if (spotId === "cowells") expect(Boolean(screen.queryByText(/Fewer than/))).toBe(cm === 1900);
   },
 );

@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { Sheet } from "./Evidence";
 import { SharePanel } from "./SharePanel";
 import { postcard } from "./postcard";
 import { StrictMode } from "react";
@@ -231,6 +232,25 @@ describe("One clock across surfaces", () => {
     expect(paths.fill).toBe(
       "M0 100V95H20V100ZM20 100V97H32V100ZM40 100V92H60V100ZM80 100V93H100V100Z",
     );
+  });
+  it("keeps Close and the underlying forecast available if a deferred panel fails", () => {
+    function Unavailable(): never {
+      throw new Error("Could not load panel");
+    }
+    const close = vi.fn();
+    render(
+      <>
+        <main>Forecast at 10am</main>
+        <Sheet title="Beach cam" close={close}>
+          <Unavailable />
+        </Sheet>
+      </>,
+      { onCaughtError: () => {} },
+    );
+    expect(screen.getByRole("alert").textContent).toContain("couldn’t load");
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    expect(close).toHaveBeenCalledOnce();
+    expect(screen.getByText("Forecast at 10am")).toBeDefined();
   });
   it("keeps the daily chart uncluttered and a pinned hour recoverable with the keyboard", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });

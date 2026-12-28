@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Component, useEffect, useRef, useState, type ReactNode } from "react";
 import { stations } from "./Buoys";
 import { X } from "lucide-react";
 import {
@@ -7,6 +7,26 @@ import {
   type ForecastResponse,
 } from "@surf/contracts";
 import { clock, number, stamp, checkDelayed, tides, type Break, type Notice } from "./model";
+
+// Optional panels load on demand. A failed import must leave the forecast and Close intact.
+class PanelBody extends Component<{ children: ReactNode }, { failed: boolean }> {
+  override state = { failed: false };
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+  override render() {
+    if (!this.state.failed) return this.props.children;
+    return (
+      <p role="alert">
+        This view couldn’t load. Close it to keep your forecast, or{" "}
+        <button className="textlink" onClick={() => location.reload()}>
+          reload Surf
+        </button>
+        .
+      </p>
+    );
+  }
+}
 
 export function Sheet({
   title,
@@ -42,7 +62,9 @@ export function Sheet({
           <X />
         </button>
       </div>
-      <article>{children}</article>
+      <article>
+        <PanelBody key={title}>{children}</PanelBody>
+      </article>
     </dialog>
   );
 }

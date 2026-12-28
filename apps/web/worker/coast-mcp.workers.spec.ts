@@ -182,6 +182,34 @@ describe("coast and MCP public reads in workerd", () => {
     }
   });
 
+  it("retains the day and healthy readings when one optional clock is malformed", async ({ onTestFinished }) => {
+    const now = new Date();
+    const id = "jacks";
+    onTestFinished(async () => {
+      await env.DB.prepare("delete from forecast_read_models where spot_id = ? and generated_at = ?")
+        .bind(id, now.toISOString()).run();
+    });
+    const date = localDateForTime(now.toISOString(), "America/Los_Angeles");
+    const { hours } = coastDay(date);
+    const source = { sourceId: NWS_SOURCE, sourceRunId: "test-run", freshnessMinutes: 0,
+      expectedCadenceMinutes: 60, status: "fresh" as const };
+    await publishAt(now, hours.slice(0, 2), id, (hour) => ({
+      tideFt: 2.5,
+      sourceFreshness: [
+        { ...source, capability: "wind", updatedAt: hour === hours[0] ? "broken" : "2026-12-01" },
+        { ...source, capability: "tide", updatedAt: now.toISOString() }
+      ]
+    }));
+    const day = (await getCoast(date)).spots.find(s => s.spotId === id)!;
+    expect(day.status).toBe("available");
+    expect(day.windows).toHaveLength(2);
+    for (const sample of day.windows) {
+      expect(sample).toMatchObject({ tideFt: 2.5, sourceStatus: { wind: "missing", tide: "fresh" } });
+      expect(sample.sourceClocks?.wind).toBeUndefined();
+      expect(sample.sourceClocks?.tide?.updatedAt).toBe(now.toISOString());
+    }
+  });
+
   it("projects only the selected Pacific fall-back day, preserving both 1am slots and distinct gaps", async () => {
     const date = "2026-11-01";
     const { startAt, endAt, hours } = coastDay(date);

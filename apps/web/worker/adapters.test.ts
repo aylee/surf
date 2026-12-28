@@ -222,9 +222,9 @@ describe("NWS adapter", () => {
     expect(outcome.rows[0]?.windForecasts[0]).toMatchObject({
       spotId: "obsf-central",
       issuedAt: "2026-07-08T18:30:00.000Z",
-      windSpeedKt: 6.5,
+      windSpeedKt: 7.5 * 1609.344 / 1852,
       windDirectionDeg: 315,
-      gustKt: 13
+      gustKt: 15 * 1609.344 / 1852
     });
     expect(outcome.rows[0]?.hazards[0]).toMatchObject({
       event: "Beach Hazards Statement",

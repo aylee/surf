@@ -202,7 +202,9 @@ export function Forecast({ current, detail, slots, at, now, setAt, evidence, his
             {!w || w.waveHeightFt == null
               ? "No height for this hour."
               : w.waveState?.semantics === "nws_fallback"
-                ? "Surf uses a scaled NWS grid estimate. No direct model point here."
+                ? catalogPoint(spot)
+                  ? "The CDIP reading is unavailable for this hour. Surf uses the NWS coastal grid."
+                  : "Surf uses the NWS coastal grid. No CDIP point is mapped here."
                 : w.waveState?.semantics === "cove_proxy"
                   ? "Shelter here is hard to resolve. The height is a proxy from a nearby approach."
                   : w.waveState?.semantics === "direct_nearshore"

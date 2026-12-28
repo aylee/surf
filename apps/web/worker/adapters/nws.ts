@@ -114,7 +114,6 @@ export const NWS_POINT_EXPECTED_CADENCE_MINUTES = 360;
 export const NWS_POINT_GRACE_MINUTES = 180;
 
 const NWS_BASE_URL = "https://api.weather.gov";
-const MPH_TO_KT = 0.868976;
 
 const DIRECTION_DEGREES: Record<string, number> = {
   N: 0,
@@ -182,8 +181,8 @@ function parseSpeedKt(input: unknown): number | null {
     if (!match) return null;
     const low = Number(match[1]);
     const high = Number(match[2] ?? match[1]);
-    const knots = (low + high) / 2 * MPH_TO_KT;
-    return high >= low && Number.isFinite(knots * 10) ? Math.round(knots * 10) / 10 : null;
+    if (high < low) return null;
+    input = { value: (low + high) / 2, unitCode: "wmoUnit:mi_h-1" };
   }
   if (!input || typeof input !== "object" || !("unitCode" in input) || !("value" in input)) return null;
   const value = numberOrNull(input.value);

@@ -123,6 +123,7 @@ function Comparison({
   const percent = (ft: number) => (100 * ft) / max + "%";
   const stampDay = date === null ? "" : dayLabel.format(new Date(morningDate(date)));
   const h = asFt(anchor.cm).toFixed(1);
+  const scale = catalogPoint(spot)?.nearshoreHeightScale;
   const range = tolerances.heightPercent / 100;
   const day = date === null ? null : active?.read(date);
   return (
@@ -147,8 +148,8 @@ function Comparison({
           <b>
             {surfSizeRange(estimate)} at {spot.name}.
           </b>{" "}
-          Surf applies a local adjustment here. Historical matches use the unscaled height outside
-          the cove.
+          {scale != null && scale !== 1 && "Surf applies a local adjustment here. "}
+          Historical matches use the unscaled height outside the cove.
         </p>
       )}
       <h3>

@@ -28,13 +28,14 @@ const WINDOW_FIELDS = [
   "sourceFreshnessMinutes", "sourceFreshness", "activeCapabilities"
 ] as const;
 const EVIDENCE_FIELDS = ["waveProvenance", "resolution"] as const;
+const instant = z.iso.datetime({ offset: true });
 const SourceWindowSchema = z.object({
   sourceFreshness: z.array(SourceFreshnessSchema).nullable(),
   activeCapabilities: z.array(z.string()).nullable()
 });
 
 const EvidenceWindowSchema = z.object({
-  forecastAt: z.iso.datetime({ offset: true }),
+  forecastAt: instant,
   waveProvenance: WaveProvenanceSchema.nullable(),
   resolution: WindowResolutionSchema.nullable()
 });
@@ -213,7 +214,13 @@ export async function readCoast(options: {
       const sourcesByTime = new Map<string, z.infer<typeof SourceFreshnessSchema>[] | null>();
       const windows = rawWindows.map((raw) => {
         const sourceWindow = SourceWindowSchema.parse(raw);
-        const sources = sourceWindow.sourceFreshness?.map((source) => ageSourceFreshness(source, now)) ?? null;
+        const sources = sourceWindow.sourceFreshness?.map((source) => {
+          // A malformed optional clock invalidates that input's freshness, not the whole day.
+          if (source.updatedAt !== null && !instant.safeParse(source.updatedAt).success) {
+            return { ...source, updatedAt: null, freshnessMinutes: null, status: "missing" as const };
+          }
+          return ageSourceFreshness(source, now);
+        }) ?? null;
         const ages = sources?.flatMap((source) =>
           source.freshnessMinutes === null ||
           (source.capability === "observed_wave" && !sourceWindow.activeCapabilities?.includes("observed_wave"))

@@ -217,7 +217,19 @@ describe("quantitative NWS hourly wind", () => {
     ]);
     const legacy = await read([["5 to 10 mph", "15 mph"]], false);
     expect(legacy.requests.every(([, flag]) => !flag)).toBe(true);
-    expect(legacy.winds[0]).toMatchObject({ windSpeedKt: 6.5, gustKt: 13 });
+    expect(legacy.winds[0]).toMatchObject({ windSpeedKt: 7.5 * 1609.344 / 1852, gustKt: 15 * 1609.344 / 1852 });
+  });
+
+  it("keeps the same strict gust limit for text and quantitative mph", async () => {
+    const mph = qv(23, "wmoUnit:mi_h-1");
+    const legacy = await read([["23 mph", "23 mph"]], false);
+    const current = await read([[mph, mph]]);
+    for (const speed of ["windSpeedKt", "gustKt"] as const) {
+      const knots = legacy.winds[0]![speed];
+      expect(knots).toBe(current.winds[0]![speed]);
+      expect(msToKt(ktToMs(knots), knots)).toBeLessThan(20);
+      expect(knots).toBeGreaterThan(19.98);
+    }
   });
 
   it("preserves strict knot limits through quantitative parsing and SI storage", async () => {
