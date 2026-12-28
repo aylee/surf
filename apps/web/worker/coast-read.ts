@@ -119,15 +119,15 @@ export async function readCoast(options: {
   const hourSet = new Set(hours);
   const evidenceBySpot = new Map<string, CoastEvidence>();
 
-  // All evidence comes from the same active hourly row. Keep the full forecast
-  // document inside SQLite and transfer only selected fields and times across D1.
+  // Parse each selected hourly document once in SQLite. Inlining this CTE
+  // repeats validation and parsing for the windows, tides and other projections.
   const fields = includeEvidence ? [...WINDOW_FIELDS, ...EVIDENCE_FIELDS] : WINDOW_FIELDS;
   const values = fields.map((field) => `'${field}', json_extract(sample.value, '$.${field}')`);
   const readModels = db.prepare(
     `with request as (select julianday(?) as starts, julianday(?) as ends, ? as local_date),
-       models as (
+       models as materialized (
          select spot_id, generation_id, generated_at, schema_version,
-           case when json_valid(forecast_json) then forecast_json else '{}' end as doc
+           case when json_valid(forecast_json) then jsonb(forecast_json) else '{}' end as doc
          from forecast_read_models
          where interval = '1h' and spot_id in (select value from json_each(?))
        )
