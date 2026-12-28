@@ -342,6 +342,28 @@
 .legendrow button[aria-expanded="true"] svg {
   transform: rotate(180deg);
 }
+.power .trackReading > small,
+.long-power {
+  color: var(--color);
+  text-transform: none;
+}
+.power .trackReading b {
+  font-size: min(1.8rem, calc(var(--read) * 0.22));
+  white-space: nowrap;
+}
+.power-note {
+  font-size: 0.84rem;
+  color: var(--muted);
+  line-height: 1.45;
+  margin: 0 0 15px;
+}
+.power-note b {
+  color: var(--ink);
+  font-weight: 590;
+}
+.power-note span {
+  display: block;
+}
 .provenance {
   justify-content: start;
   color: var(--muted);

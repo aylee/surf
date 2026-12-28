@@ -55,6 +55,15 @@ three hourly readings. Check `validFrom` and `validTo` before counting
 distinct samples. Large responses use zero-based `sourceFreshnessRefs` and
 `waveProvenanceRef` into the corresponding `evidence` arrays.
 
+When available, `waveState.pointPower` gives modeled wave power at the
+CDIP `modelPointId`. `kwPerM` (`powerKwPerM` in brief samples) is the
+all-direction energy flux per metre of wave crest. `longPeriodPct` is
+the percentage of that flux (`power12sPct`) in bands centered at periods of 12 seconds
+or longer. These values describe the unscaled point, which can lie
+outside a cove. They share the native wave interval. Missing or stale
+spectra leave power unavailable. The full forecast endpoint returns
+the original published snapshot with its source clocks.
+
 ### Finding sessions
 
 Use `find_windows` once per Pacific date from today through the next four

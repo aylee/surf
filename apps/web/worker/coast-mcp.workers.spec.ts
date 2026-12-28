@@ -1,6 +1,6 @@
 /// <reference types="@cloudflare/vitest-pool-workers/types" />
 
-import { CoastResponseSchema, type ForecastResponse, type ScoredForecastWindow } from "@surf/contracts";
+import { ageCoastSpot, CoastResponseSchema, type ForecastResponse, type ScoredForecastWindow } from "@surf/contracts";
 import { NORCAL_SPOTS } from "@surf/forecast-core";
 import { buildFixtureForecast } from "@surf/forecast-core/test-support";
 import { env } from "cloudflare:workers";
@@ -151,6 +151,56 @@ async function rpcMessage(response: Response): Promise<Record<string, any>> {
 }
 
 describe("coast and MCP public reads in workerd", () => {
+  it("shares only verified point power across held hours and both MCP formats", async ({ onTestFinished }) => {
+    const now = new Date();
+    const spotId = "jacks";
+    onTestFinished(async () => {
+      await env.DB.prepare("delete from forecast_read_models where spot_id = ? and generated_at = ?")
+        .bind(spotId, now.toISOString()).run();
+    });
+    const date = localDateForTime(now.toISOString(), "America/Los_Angeles");
+    const slots = coastDay(date).hours.slice(7, 13);
+    const power = { modelPointId: "SC117", kwPerM: 17.351, longPeriodPct: 77.21 };
+    await publishAt(now, slots, spotId, (at) => {
+      const i = slots.indexOf(at);
+      return {
+        tideFt: 2.4,
+        sourceFreshness: [{
+          capability: "forecast_wave_nearshore", sourceId: "cdip:mop-forecast", sourceRunId: "cdip",
+          updatedAt: new Date(now.getTime() - (i === 4 ? 10 : 0) * HOUR_MS).toISOString(),
+          status: "fresh", freshnessMinutes: 0, expectedCadenceMinutes: 360, graceMinutes: 180
+        }],
+        waveState: {
+          semantics: "cove_proxy", calibrationStatus: "proxy_uncalibrated", sourceResolutionHours: 3,
+          validFrom: slots[i < 4 ? 0 : 3]!, validTo: i < 4 ? slots[3]! : new Date(Date.parse(slots[3]!) + 3 * HOUR_MS).toISOString(),
+          modeledNearshoreHeightFt: 4, breakingSurfHeightFt: null, periodSec: 12, directionDeg: 235,
+          pointPower: i === 5 ? { ...power, kwPerM: -1 } : power
+        }
+      };
+    });
+    const day = (await getCoast(date)).spots.find(s => s.spotId === spotId)!;
+    const expected = [power, power, power, null, null, null];
+    expect(day.windows.map(w => w.waveState?.pointPower ?? null)).toEqual(expected);
+    expect(day.windows.every(w => w.tideFt === 2.4)).toBe(true);
+    const aged = ageCoastSpot(day, new Date(now.getTime() + 10 * HOUR_MS));
+    expect(aged.windows.every(w => !w.waveState?.pointPower)).toBe(true);
+    for (const format of ["full", "brief"]) {
+      const result = await rpcMessage(await rpc("tools/call", {
+        name: "get_spot_forecast", arguments: { spotId, at: slots[0], hours: 6, format }
+      }));
+      const payload = result.result.structuredContent;
+      expect(payload.units.pointPower).toContain("12 s");
+      for (const [i, { sample }] of payload.spots[0].samples.entries()) {
+        const state = format === "full" ? sample.waveState : sample;
+        if (format === "full") expect(state.pointPower ?? null).toEqual(expected[i]);
+        else expect(sample).toMatchObject({
+          powerKwPerM: expected[i]?.kwPerM ?? null, power12sPct: expected[i]?.longPeriodPct ?? null
+        });
+        expect(state.semantics ?? state.waveBasis).toBe("cove_proxy");
+      }
+    }
+  });
+
   it("separates local turns from the reference in the day and both MCP formats", async () => {
     const now = new Date();
     const date = localDateForTime(now.toISOString(), "America/Los_Angeles");
@@ -529,6 +579,7 @@ describe("coast and MCP public reads in workerd", () => {
     const slots = coastDay(date).hours.slice(9, 15);
     const spotIds = ["obsf-north", "montara", "poplar-beach", "pescadero"];
     for (const spotId of spotIds) {
+      const point = NORCAL_SPOTS.find(s => s.id === spotId)!.sourceMap.cdipMop.modelPoint!;
       await publishAt(now, slots, spotId, (validFrom) => {
         const validTo = new Date(Date.parse(validFrom) + HOUR_MS).toISOString();
         const sourceRun = `2026-12-23T08:00:00.000Z-${spotId}-batch-v1-e7a32bf7-21e5-40cf-a67b-a7d489fbb59e`;
@@ -537,7 +588,7 @@ describe("coast and MCP public reads in workerd", () => {
           sourceFreshness: (["forecast_wave_nearshore", "wind", "tide", "observed_wave"] as const)
             .map((capability) => ({
               capability,
-              sourceId: `fixture:${capability}`,
+              sourceId: capability === "forecast_wave_nearshore" ? "cdip:mop-forecast" : `fixture:${capability}`,
               sourceRunId: `${capability}-${sourceRun}`,
               updatedAt: now.toISOString(),
               freshnessMinutes: 0,
@@ -567,12 +618,13 @@ describe("coast and MCP public reads in workerd", () => {
             estimatedBreakingHeightFt: null,
             heightSemantics: "modeled_significant_wave_height_not_breaking_face_height",
             derivation: "cdip_mop_point_hs",
-            modelPointId: "SF043",
-            modelPointWaterDepthM: 10,
+            modelPointId: point.id,
+            modelPointWaterDepthM: point.waterDepthM,
             modelPointShoreNormalDeg: 274,
             pointRelationship: "direct_nearshore_point"
           },
           waveState: {
+            pointPower: { modelPointId: point.id, kwPerM: 103.125, longPeriodPct: 67.432 },
             semantics: "direct_nearshore",
             calibrationStatus: "modeled_uncalibrated",
             validFrom, validTo, sourceResolutionHours: 1,
@@ -604,11 +656,15 @@ describe("coast and MCP public reads in workerd", () => {
     expect(result.content[0].text).toContain("See structuredContent");
     expect(result.content[0].text).toContain("6/6 samples");
     const textOnly = JSON.parse(result.content[0].text.split("\n").at(-1));
+    expect(textOnly.spots.map((s: { link: string }) => s.link)).toEqual(
+      result.structuredContent.spots.map((s: { link: string }) => s.link)
+    );
     expect(textOnly.spots[3].samples[5].sample.windSpeedKt).toBe(7);
     expect(textOnly.spots[3].hazards).toHaveLength(2);
     expect(textOnly.spots[0].samples[0].sample.relativeWind).toBe("Calm");
     expect(textOnly.spots[0].samples[0].sample.validFrom).toBe(slots[0]);
     expect(textOnly.spots[0].samples[0].sample.waveBasis).toBe("direct_nearshore");
+    expect(textOnly.spots[0].samples[0].sample).toMatchObject({ powerKwPerM: 103.125, power12sPct: 67.432 });
     expect(JSON.stringify(textOnly)).not.toContain(PROVIDER_TEXT);
     const { evidence, spots } = result.structuredContent;
     expect(spots).toHaveLength(4);
@@ -620,7 +676,7 @@ describe("coast and MCP public reads in workerd", () => {
         expect(sample.resolution.wave.validFrom).toBe(forecastAt);
         expect(sample.regionalSwell.secondary.heightFt).toBe(1.2);
         expect(evidence.waveProvenance[sample.waveProvenanceRef]).toMatchObject({
-          modelPointId: "SF043",
+          modelPointId: sample.waveState.pointPower.modelPointId,
           modelCycleAt: null,
           rawSignificantHeightFt: 3.1 + index / 10,
           sourceUpdatedAt: now.toISOString()

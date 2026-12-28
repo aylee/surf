@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { Sheet } from "./Evidence";
+import { Forecast } from "./Forecast";
 import { SharePanel } from "./SharePanel";
 import { postcard } from "./postcard";
 import { StrictMode } from "react";
@@ -271,6 +272,77 @@ describe("One clock across surfaces", () => {
     expect(document.activeElement).toBe(hour);
     expect(hour).toHaveProperty("value", String(at));
     expect(screen.queryByRole("button", { name: "Now" })).toBeNull();
+  });
+
+  it.each([
+    [0.024, 0, "<0.1 kW/m"],
+    [145.7, 50, "146 kW/m"],
+  ] as const)("shows %s kW/m outside Cowell’s and only shades the actual long-period share", (kwPerM, longPeriodPct, reading) => {
+    const spot = NORCAL_SPOTS.find((s) => s.id === "cowells")!;
+    const day = { ...fixture().spots[0]!, spotId: spot.id };
+    const window = day.windows[10]!;
+    window.waveState = {
+      semantics: "cove_proxy", calibrationStatus: "modeled_uncalibrated",
+      validFrom: iso(0), validTo: iso(3), sourceResolutionHours: 3,
+      modeledNearshoreHeightFt: 4, breakingSurfHeightFt: null, periodSec: 10, directionDeg: 270,
+      pointPower: { modelPointId: "SC149", kwPerM, longPeriodPct },
+    };
+    const forecast = (index: number) => (
+      <Forecast current={{ spot, window: day.windows[index], day }} slots={hoursOf(date)} at={hoursOf(date)[index]!} now={now}
+        expanded expand={vi.fn()} setAt={vi.fn()} evidence={vi.fn()} history={vi.fn()} />
+    );
+    const { container, rerender } = render(forecast(10));
+    expect(screen.getByText(/modeled outside the cove/)).toBeTruthy();
+    expect(container.querySelector(".power b")?.textContent).toBe(reading);
+    const path = (opacity: string) => container.querySelector(`.power path[opacity="${opacity}"]`)?.getAttribute("d");
+    expect(path("0.1")).toMatch(/ 92V.+V92Z$/);
+    if (longPeriodPct === 0) expect(path(".46")).toBe("");
+    else expect(path(".46")).toMatch(/ 92V.+V92Z$/);
+    rerender(forecast(11));
+    expect(screen.getByText("CDIP SC149")).toBeTruthy();
+    expect(screen.getByText(/modeled outside the cove/)).toBeTruthy();
+    expect(screen.getByText(/Darker fill/)).toBeTruthy();
+    expect(screen.getByText(/Wave power unavailable/)).toBeTruthy();
+    expect(container.querySelector(".power b")?.textContent).toBe("—");
+  });
+
+  it("links the expanded power chart, keeps the hour and leaves a gap when its sample ends", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(now);
+    const day = fixture();
+    const rows = day.spots[0]!.windows;
+    for (const w of rows.slice(9, 12)) {
+      w.sourceClocks = { wave: { updatedAt: iso(-1), expectedCadenceMinutes: 360 } };
+      w.waveState = {
+        semantics: "direct_nearshore", calibrationStatus: "modeled_uncalibrated",
+        validFrom: iso(-2), validTo: iso(1), sourceResolutionHours: 3,
+        modeledNearshoreHeightFt: 4, breakingSurfHeightFt: null, periodSec: 10, directionDeg: 270,
+        pointPower: { modelPointId: "SF043", kwPerM: 24.18, longPeriodPct: 45.44 },
+      };
+    }
+    vi.stubGlobal("fetch", async (url: string) => Response.json(url.includes("spots") ? catalog : day));
+    history.replaceState(null, "", "/?spot=obsf-north&view=graph&at=" + iso(0));
+    const { container } = render(<SurfApp />);
+    const toggle = await screen.findByRole("button", { name: "Swell lines" });
+    expect(container.querySelectorAll(".trace")).toHaveLength(3);
+    expect(screen.queryByText("Wave power")).toBeNull();
+    fireEvent.click(toggle);
+    await waitFor(() => expect(readSelection(location.search, now).swell).toBe(true));
+    expect(screen.getByText("CDIP SF043")).toBeTruthy();
+    expect(container.querySelector(".power b")?.textContent).toBe("24.2 kW/m");
+    expect(screen.getByText("45% · 12s+")).toBeTruthy();
+    expect(screen.getByText(/Coastal Flood Warning/)).toBeTruthy();
+    expect(container.querySelectorAll(".trace")).toHaveLength(6);
+    const slider = screen.getByRole("slider", { name: "Forecast hour on charts" });
+    fireEvent.keyDown(slider, { key: "ArrowRight" });
+    expect(screen.getByText(/Wave power unavailable/)).toBeTruthy();
+    expect(container.querySelector(".power b")?.textContent).toBe("—");
+    expect(screen.queryByText("45% · 12s+")).toBeNull();
+    fireEvent.click(toggle);
+    await waitFor(() => expect(location.search).not.toContain("swell="));
+    expect(readSelection(location.search, now).at).toBe(at + 3600000);
+    expect(screen.queryByText(/Coastal Flood Warning/)).toBeNull();
+    expect(screen.getByText(/Beach Hazards Statement/)).toBeTruthy();
   });
 
   it("keeps the day warning and calls out only different hourly notice counts in the table", async () => {

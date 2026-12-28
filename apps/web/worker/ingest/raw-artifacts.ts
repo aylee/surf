@@ -1,4 +1,5 @@
 import type { SourceFetch } from "../adapters/types";
+import { POWER_QUERY_SUFFIX } from "../adapters/cdip-power";
 import { errorMessage } from "../adapters/types";
 import type {
   ArtifactPersistenceResult,
@@ -103,6 +104,12 @@ export function capturingFetcher(
           body
         });
       } catch (error) {
+        // Discard an unarchivable optional read. CDIP can retry the bulk
+        // request, whose own capture errors still reach the ingest summary.
+        if (requestUrl(input).endsWith(POWER_QUERY_SUFFIX)) {
+          void response.body?.cancel().catch(() => {});
+          throw error;
+        }
         captures.errors.push(`${requestUrl(input)} raw capture failed: ${errorMessage(error)}`);
       }
     }

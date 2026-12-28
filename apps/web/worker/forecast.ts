@@ -1,6 +1,7 @@
 import { msToKt } from "./wind-units";
 import {
   ForecastResponseSchema,
+  PointPowerSchema,
   NwsShoreZoneSchema,
   ageAlertCheck,
   ageRegionalSwell,
@@ -177,6 +178,8 @@ type ForecastSnapshotRow = {
 };
 
 type WavePayload = {
+  forecastAt?: unknown;
+  pointPower?: unknown;
   sourceUrl?: unknown;
   sourceUpdatedAt?: unknown;
   sourceIssuedAt?: unknown;
@@ -1781,8 +1784,16 @@ export async function buildForecastResponse(
         caveats.push("CDIP HTTP Last-Modified is the source-file update time, not an underlying model cycle.");
       }
 
+      const mapped = spot.sourceMap.cdipMop.modelPoint;
+      const power = payload.pointPower && waveProvenance?.sourceId === CDIP_MOP_SOURCE_ID &&
+        mapped && mapped.id === modelPointId && mapped.waterDepthM === modelPointWaterDepthM &&
+        mapped.relationship === pointRelationship && wave && payload.forecastAt === wave.forecast_at &&
+        sourceFreshness.some((s) => s.sourceId === CDIP_MOP_SOURCE_ID && s.status === "fresh")
+        ? PointPowerSchema.safeParse(payload.pointPower).data
+        : undefined;
       const waveState: WaveState | null = wave && waveClassification && waveSelection
         ? {
+            ...(power && power.modelPointId === modelPointId && { pointPower: power }),
             semantics: waveClassification.semantics,
             calibrationStatus: waveClassification.calibrationStatus,
             validFrom: waveSelection.validFrom,

@@ -1,4 +1,3 @@
-import { useState } from "react";
 import { ChevronDown, ChevronRight, Info, Sunrise, Sunset } from "lucide-react";
 import type { ForecastResponse } from "@surf/contracts";
 import { cardinalDirection } from "../forecast-view";
@@ -12,6 +11,8 @@ import { catalogPoint, samplePoint } from "./point";
 import { CoastView } from "./CoastView";
 
 type Props = {
+  expanded: boolean;
+  expand: (show: boolean) => void;
   current: Break;
   detail?: ForecastResponse | null;
   slots: number[];
@@ -21,9 +22,10 @@ type Props = {
   evidence: () => void;
   history: () => void;
 };
-export function Forecast({ current, detail, slots, at, now, setAt, evidence, history }: Props) {
+export function Forecast({ current, detail, slots, at, now, setAt, evidence, history, expanded, expand }: Props) {
   const { spot, window: w, day } = current;
-  const [expanded, expand] = useState(false);
+  const power = w?.waveState?.pointPower;
+  const powerSource = power ? w.waveState : day?.windows.find((r) => r.waveState?.pointPower)?.waveState;
   const sun = day?.sunPhases;
   const { ref, local, referenceTurns, localTurns } = tides(current);
   const station = local ?? ref;
@@ -59,10 +61,30 @@ export function Forecast({ current, detail, slots, at, now, setAt, evidence, his
               Unknown
             </span>
           )}
-          <button onClick={() => expand(!expanded)} aria-expanded={expanded}>
+          <button onClick={() => expand(!expanded)} aria-expanded={expanded} title="Swell components and wave power">
             Swell lines <ChevronDown size={16} />
           </button>
         </div>
+        {expanded && (
+          <p className="power-note">
+            {powerSource?.pointPower && (
+              <>
+                <b>CDIP {powerSource.pointPower.modelPointId}</b>
+                {powerSource.semantics === "cove_proxy" ? " modeled outside the cove" : " nearshore model"}
+                {power && held && " · " + held}
+                <span>Darker fill shows power from waves with periods of 12 seconds or longer.</span>
+              </>
+            )}
+            {!power && (
+              <span>
+                Wave power unavailable.{" "}
+                {!catalogPoint(spot) ? "This break has no CDIP model point."
+                  : w?.sourceStatus.wave === "stale" ? "The wave forecast is out of date."
+                  : "No verified CDIP spectrum for this hour."}
+              </span>
+            )}
+          </p>
+        )}
         {at < floored(now) && <p className="caption">{replayNote}</p>}
         <div className="turnhead">
           <h2>
