@@ -1,5 +1,5 @@
 import type { PointPower, SpotId } from "@surf/contracts";
-import { cdipPower, POWER_VARIABLES } from "./cdip-power";
+import { cdipPower, POWER_QUERY_SUFFIX } from "./cdip-power";
 import { estimateBreakingWaveHeight, type NorcalSpotProfile } from "@surf/forecast-core";
 import type { AdapterOutcome, AdapterStatus, SourceCaveat, SourceFetch } from "./types";
 import { combineStatus, errorMessage } from "./types";
@@ -323,11 +323,14 @@ async function fetchSpotForecast(
   horizonHours: number,
   horizonEndMs: number,
   windowStartMs: number,
-  retryRotation = true
+  withPower = true
 ): Promise<SpotFetchResult> {
   const point = spot.sourceMap.cdipMop.modelPoint;
   if (!point) throw new Error(`CDIP MOP fetch called for unmapped spot ${spot.id}.`);
-  let requestUrl = point.forecastAsciiUrl + "," + POWER_VARIABLES.join(",");
+  // A rotation and a rejected spectrum share one retry. Each attempt has its own
+  // metadata bracket, the same as-of cutoff and at most three external requests.
+  const retryBulk = () => fetchSpotForecast(fetcher, spot, now, horizonHours, horizonEndMs, windowStartMs, false);
+  const requestUrl = point.forecastAsciiUrl + (withPower ? POWER_QUERY_SUFFIX : "");
   const metadataUrl = point.forecastDasUrl;
   const sourceFileUrl = point.forecastFileUrl;
   const failed = (
@@ -357,19 +360,25 @@ async function fetchSpotForecast(
       return failed([`CDIP MOP ${point.id} DAS metadata returned HTTP ${dasResponse.status}`]);
     }
     const dasText = await readTextWithLimit(dasResponse, "CDIP DAS");
-    const readForecast = async () => {
-      const response = await fetcher(requestUrl, { headers });
+    let response: Response;
+    let parsed: ParsedCdipMopAscii;
+    try {
+      response = await fetcher(requestUrl, { headers, signal: AbortSignal.timeout(12_000) });
       if (!response.ok) {
         void response.body?.cancel().catch(() => {});
         throw new Error(`bulk forecast returned HTTP ${response.status}`);
       }
-      return { response, text: await readTextWithLimit(response, "CDIP ASCII") };
-    };
-    // The same DAS and final file clock bracket either complete read. Never splice two responses.
-    const { response, text } = await readForecast().catch(() => {
-      requestUrl = point.forecastAsciiUrl;
-      return readForecast();
-    });
+      const text = await readTextWithLimit(response, "CDIP ASCII");
+      // OPeNDAP can return an error document with HTTP 200.
+      const datasets = [...text.matchAll(/^\s*}\s+\/?([^\s;]+\.nc);\s*$/gm)];
+      if (datasets.length !== 1 || datasets[0]![1] !== `cdip/model/MOP_alongshore/${point.id}_forecast.nc`) {
+        throw new Error(`CDIP ASCII expected the forecast product for ${point.id}.`);
+      }
+      parsed = parseCdipMopAscii(text, withPower ? { das: dasText, point } : undefined);
+    } catch (error) {
+      if (withPower) return retryBulk();
+      throw error;
+    }
 
     let fileResponse = response;
     if (!response.headers.has("last-modified")) {
@@ -392,11 +401,6 @@ async function fetchSpotForecast(
     const { seriesStartAt: modelCycleAt, sourceIssuedAt } = parseCdipMetadata(
       dasText, point.id, sourceUpdatedAt, now.getTime()
     );
-    const datasets = [...text.matchAll(/^\s*}\s+\/?([^\s;]+\.nc);\s*$/gm)];
-    if (datasets.length !== 1 || datasets[0]![1] !== `cdip/model/MOP_alongshore/${point.id}_forecast.nc`) {
-      throw new Error(`CDIP ASCII expected the forecast product for ${point.id}.`);
-    }
-    const parsed = parseCdipMopAscii(text, requestUrl === point.forecastAsciiUrl ? undefined : { das: dasText, point });
     const startMs = windowStartMs - THREE_HOURS_MS;
     const endMs = horizonEndMs;
     const seriesStartMs = Date.parse(modelCycleAt);
@@ -532,9 +536,7 @@ async function fetchSpotForecast(
     };
   } catch (error) {
     // Discard both halves of a rotating file. Keep the same as-of cutoff.
-    if (retryRotation && error instanceof CdipVersionChanged) {
-      return fetchSpotForecast(fetcher, spot, now, horizonHours, horizonEndMs, windowStartMs, false);
-    }
+    if (withPower && error instanceof CdipVersionChanged) return retryBulk();
     return failed([`CDIP MOP ${point.id}: ${errorMessage(error)}`]);
   }
 }

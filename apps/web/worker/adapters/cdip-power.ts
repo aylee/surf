@@ -1,11 +1,11 @@
 import type { PointPower } from "@surf/contracts";
 import { wavePowerCalculator } from "@surf/forecast-core";
 
-export const POWER_VARIABLES = [
+export const POWER_QUERY_SUFFIX = "," + [
   "metaWaterDepth", "waveFrequency", "waveBandwidth", "waveFrequencyFlagPrimary",
   "waveFrequencyFlagSecondary", "waveFlagPrimary", "waveFlagSecondary",
   "waveEnergyDensity", "waveModelBinInputCoverage"
-];
+].join(",");
 
 const BANDS = 28;
 const numeric = (line: string) => line.split(",").map((token) =>
@@ -36,7 +36,20 @@ export function cdipPower(
           ? `Byte ${key} ${value}` : `String ${key} "${value}"`));
       }
       requireGrid(!/\b(scale_factor|add_offset)\b/.test(fields[0]![1]!));
+      // Every accepted value is nonnegative. Reject metadata that could turn
+      // a missing bin into a plausible reading, including a zero-energy bin.
+      for (const line of attributes) {
+        if (/\b(_FillValue|missing_value)\b/.test(line)) {
+          requireGrid(numeric(line.split(/\s+/).slice(2).join(" ")).every((v) => v < 0));
+        }
+      }
+      if (name === "waveModelBinInputCoverage") {
+        requireGrid(!attributes.some((line) => line.split(/\s+/)[1] === "units"));
+      }
     };
+    check("waveTime", { units: "seconds since 1970-01-01 00:00:00 UTC" });
+    check("waveHs", { units: "meter" });
+    check("waveModelBinInputCoverage", { long_name: "weighted frequency bin input data coverage" });
     check("waveFrequency", { units: "hertz" });
     check("waveBandwidth", { units: "hertz" });
     check("metaWaterDepth", { units: "meter" });

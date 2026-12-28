@@ -67,15 +67,21 @@ function countingWorstCaseFetcher(requests: ProviderRequest[], rejectSpectra = f
     }
     if (parsed.hostname.endsWith("cdip.ucsd.edu")) {
       if (rejectSpectra && url.includes("waveEnergyDensity")) return new Response(null, { status: 400 });
+      const point = parsed.pathname.match(/(\w{5})_forecast/)![1]!;
+      const modified = new Date("2026-08-03T00:50:00Z");
       const body =
         method === "HEAD"
           ? null
           : parsed.pathname.endsWith(".das")
-            ? 'Attributes { NC_GLOBAL { String history "Runtime arguments: model -s 202608030000"; } }'
-            : "";
+            ? `Attributes { NC_GLOBAL { String history "Runtime arguments: model -s 202608030000";
+                String MOP_output_site_definitions "${point}"; String MOP_initialization_file "WW3_forecast.INPUT";
+                String date_modified "${modified.toISOString()}"; } }`
+            : `Dataset {\n} cdip/model/MOP_alongshore/${point}_forecast.nc;\n` +
+              `waveTime[1]\n${Date.parse("2026-08-03T03:00:00Z") / 1000}\n\n` +
+              "waveHs[1]\n1.2\n\nwaveTp[1]\n10\n\nwaveDp[1]\n270\n\nwaveDm[1]\n270";
       return new Response(body, {
         status: 200,
-        headers: method === "HEAD" ? undefined : { "content-type": "text/plain" }
+        headers: method === "HEAD" ? { "Last-Modified": modified.toUTCString() } : { "content-type": "text/plain" }
       });
     }
 
@@ -404,19 +410,23 @@ describe("configured source batches", () => {
         horizonHours: HORIZON_HOURS,
         horizonEndAt: horizon.endAt
       });
-      await fetchCdipMopForecastsForSpots(spots, {
+      const cdip = await fetchCdipMopForecastsForSpots(spots, {
         fetcher,
         now: NOW,
         horizonHours: horizon.hours,
         horizonEndAt: horizon.endAt
       });
+      expect(cdip.status, cdip.errors.join(", ")).toBe("success");
       await fetchNdbcRealtimeObservationsForStations(stationIds, { fetcher, now: NOW });
 
       const expected = expectedRequestsForBatch(spots, new Date(horizon.endAt));
       if (fallback) {
         for (const { sourceMap } of spots) {
           const point = sourceMap.cdipMop.modelPoint;
-          if (point) expected.push({ method: "GET", url: point.forecastAsciiUrl });
+          if (point) expected.push(
+            { method: "GET", url: point.forecastDasUrl },
+            { method: "GET", url: point.forecastAsciiUrl }
+          );
         }
       }
       expect(requests.map(requestLabel).sort(), batch.batchKey).toEqual(
@@ -426,6 +436,6 @@ describe("configured source batches", () => {
       totals.push(requests.length);
     }
 
-    expect(totals).toEqual(fallback ? [42, 42, 29, 29] : [38, 39, 26, 26]);
+    expect(totals).toEqual(fallback ? [46, 45, 32, 32] : [38, 39, 26, 26]);
   });
 });
