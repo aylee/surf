@@ -15,6 +15,7 @@ export function stepPaths(
   y: (n: number) => number,
   end: (index: number) => number,
 ) {
+  const baseline = y(0);
   let fill = "",
     line = "",
     last = -Infinity;
@@ -23,7 +24,7 @@ export function stepPaths(
     const right = Math.min(left + step, end(i));
     if (!(right > left)) return;
     const top = y(v);
-    fill += `M${left} 100V${top}H${right}V100Z`;
+    fill += `M${left} ${baseline}V${top}H${right}V${baseline}Z`;
     line += (Math.abs(left - last) < 1e-8 ? "V" : `M${left} `) + top + "H" + right;
     last = right;
   });
@@ -337,7 +338,7 @@ export function Charts({ current, at, slots, onSelect, expanded }: Props) {
                       <path
                         d={stepPaths(rows.map((r, i) => {
                           const p = r?.waveState?.pointPower;
-                          return [i * step, p ? (p.kwPerM * p.longPeriodPct) / 100 : null];
+                          return [i * step, p?.longPeriodPct ? (p.kwPerM * p.longPeriodPct) / 100 : null];
                         }), step, y, end).fill}
                         fill={color}
                         opacity=".46"

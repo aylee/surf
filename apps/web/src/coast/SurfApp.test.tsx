@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { Sheet } from "./Evidence";
+import { Forecast } from "./Forecast";
 import { SharePanel } from "./SharePanel";
 import { postcard } from "./postcard";
 import { StrictMode } from "react";
@@ -271,6 +272,31 @@ describe("One clock across surfaces", () => {
     expect(document.activeElement).toBe(hour);
     expect(hour).toHaveProperty("value", String(at));
     expect(screen.queryByRole("button", { name: "Now" })).toBeNull();
+  });
+
+  it.each([
+    [0.024, 0, "<0.1 kW/m"],
+    [145.7, 50, "146 kW/m"],
+  ] as const)("shows %s kW/m outside Cowell’s and only shades the actual long-period share", (kwPerM, longPeriodPct, reading) => {
+    const spot = NORCAL_SPOTS.find((s) => s.id === "cowells")!;
+    const day = { ...fixture().spots[0]!, spotId: spot.id };
+    const window = day.windows[10]!;
+    window.waveState = {
+      semantics: "cove_proxy", calibrationStatus: "modeled_uncalibrated",
+      validFrom: iso(0), validTo: iso(3), sourceResolutionHours: 3,
+      modeledNearshoreHeightFt: 4, breakingSurfHeightFt: null, periodSec: 10, directionDeg: 270,
+      pointPower: { modelPointId: "SC149", kwPerM, longPeriodPct },
+    };
+    const { container } = render(
+      <Forecast current={{ spot, window, day }} slots={hoursOf(date)} at={at} now={now}
+        expanded expand={vi.fn()} setAt={vi.fn()} evidence={vi.fn()} history={vi.fn()} />,
+    );
+    expect(screen.getByText(/modeled outside the cove/)).toBeTruthy();
+    expect(container.querySelector(".power b")?.textContent).toBe(reading);
+    const path = (opacity: string) => container.querySelector(`.power path[opacity="${opacity}"]`)?.getAttribute("d");
+    expect(path("0.1")).toMatch(/ 92V.+V92Z$/);
+    if (longPeriodPct === 0) expect(path(".46")).toBe("");
+    else expect(path(".46")).toMatch(/ 92V.+V92Z$/);
   });
 
   it("links the expanded power chart, keeps the hour and leaves a gap when its sample ends", async () => {
