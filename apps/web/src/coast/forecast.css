@@ -348,7 +348,7 @@
   text-transform: none;
 }
 .power .trackReading b {
-  font-size: 1.8rem;
+  font-size: min(1.8rem, calc(var(--read) * 0.22));
   white-space: nowrap;
 }
 .power-note {
@@ -736,9 +736,6 @@
   }
   .trackReading b {
     font-size: 1.62rem;
-  }
-  .power .trackReading b {
-    font-size: 1.33rem;
   }
   .trackReading > span:first-child,
   .trackReading > small,
