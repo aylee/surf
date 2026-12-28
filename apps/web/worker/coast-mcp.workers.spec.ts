@@ -210,6 +210,37 @@ describe("coast and MCP public reads in workerd", () => {
     }
   });
 
+  it("isolates corrupt and nonstandard hourly JSON from healthy breaks", async ({ onTestFinished }) => {
+    const now = new Date();
+    const date = localDateForTime(now.toISOString(), "America/Los_Angeles");
+    const { hours } = coastDay(date);
+    const slot = [hours[8]!];
+    onTestFinished(async () => {
+      await env.DB.prepare(
+        "delete from forecast_read_models where spot_id in ('montara', 'jacks') and generated_at = ?"
+      ).bind(now.toISOString()).run();
+    });
+    await publishAt(now, slot, "montara");
+    const { hourly } = await publishAt(now, slot, "jacks");
+    // SQLite accepts a trailing comma when converting JSON5 to JSONB.
+    for (const document of ["{", JSON.stringify(hourly).slice(0, -1) + ",}"]) {
+      await env.DB.prepare(
+        "update forecast_read_models set forecast_json = ? where spot_id = 'jacks' and interval = '1h'"
+      ).bind(document).run();
+      const { spots } = await getCoast(date);
+      expect(spots.find(s => s.spotId === "jacks")).toMatchObject({
+        status: "invalid", windows: [], missingForecastAts: hours
+      });
+      expect(spots.find(s => s.spotId === "bolinas")).toMatchObject({
+        status: "missing", windows: [], missingForecastAts: hours
+      });
+      expect(spots.find(s => s.spotId === "montara")).toMatchObject({
+        status: "available",
+        windows: [{ forecastAt: slot[0], windSpeedKt: 0, regionalSwell: { primary: { directionDeg: 0 } } }]
+      });
+    }
+  });
+
   it("projects only the selected Pacific fall-back day, preserving both 1am slots and distinct gaps", async () => {
     const date = "2026-11-01";
     const { startAt, endAt, hours } = coastDay(date);
