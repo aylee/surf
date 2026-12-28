@@ -331,10 +331,12 @@ describe("One clock across surfaces", () => {
     vi.stubGlobal("fetch", async (url: string) =>
       Response.json(url.includes("spots") ? catalog : fixture()),
     );
-    history.replaceState(null, "", "/?view=graph&at=" + iso(1));
+    const query = "?view=graph&at=" + iso(1);
+    const before = selectionUrl(readSelection(query, now));
+    history.replaceState(null, "", "/" + query);
     render(<SurfApp />);
     const print = await screen.findByRole("button", { name: /Share an illustrated forecast for/ });
-    const before = location.search;
+    await waitFor(() => expect(location.search).toBe(before));
     fireEvent.click(print);
     await screen.findByRole("dialog", { name: "Share forecast" });
     expect(screen.getByRole("button", { name: "Copy forecast link" })).toBeDefined();
