@@ -8,6 +8,7 @@ const dateLabel = new Intl.DateTimeFormat("en-US", {
   month: "short",
   timeZone: zone,
 });
+const weekday = new Intl.DateTimeFormat("en-US", { weekday: "short", timeZone: zone });
 const minutes = new Intl.DateTimeFormat("en-US", {
   hour: "numeric",
   minute: "2-digit",
@@ -40,6 +41,9 @@ export function waveSpan(
   };
   const a = format(start),
     b = format(end);
+  // A full Pacific day can be 23 hours. Equal clock labels alone would
+  // make a long grid interval look empty.
+  if (end - start >= 23 * hourMs) return weekday.format(start) + " " + a + "–" + weekday.format(end) + " " + b;
   return (/[ap]m$/.test(a) && a.slice(-2) === b.slice(-2) ? a.slice(0, -2) : a) + "–" + b;
 }
 export const replayNote =
@@ -84,7 +88,4 @@ export function windRelation({ spot }: Break, row?: CoastWindow) {
   return relativeWind(spot.offshoreWindFromDeg, row);
 }
 
-export function firstLightSlot(slots: number[], firstLight?: string) {
-  return firstLight ? slots.find((t) => t >= Date.parse(firstLight)) : undefined;
-}
 export const hourName = (t: number, slots: number[]) => clock(t, slots.length > 24);

@@ -40,14 +40,14 @@ export function surfaceConditionForWind(
   const speed = window.windSpeedKt;
   const direction = window.windDirectionDeg;
   if (speed === null || direction === null) return "unknown";
+  if (speed > spot.maxOkWindKt) return "choppy";
   if (speed <= 3) return "clean";
   if (
     directionInCircularWindow(
       direction,
       spot.offshoreWindFromDeg.minDeg,
       spot.offshoreWindFromDeg.maxDeg
-    ) &&
-    speed <= spot.maxOkWindKt
+    )
   ) {
     return "clean";
   }

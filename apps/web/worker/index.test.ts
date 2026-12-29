@@ -912,11 +912,13 @@ describe("worker api", () => {
     expect(body.errors).toEqual([]);
     expect(body.status).toBe("success");
     const fixtureRowsPerSpot = 2;
+    // The first marine sample at 12Z is inside the 10Z–13Z storage block.
+    const firstWaveBlock = "2026-07-08T10:00:00.000Z";
     const expectedNwsWaveRows = NORCAL_SPOTS.reduce(
       (total, spot) =>
         total +
         stableThreeHourForecastTimes(now, 120, spot.timezone).filter(
-          (forecastAt) => Date.parse(forecastAt) >= Date.parse(nwsGridValidFrom)
+          (forecastAt) => forecastAt >= firstWaveBlock
         ).length,
       0
     );
@@ -1036,10 +1038,19 @@ describe("worker api", () => {
       modelCycleAt: "2026-07-08T18:30:00.000Z",
       leadHour: 1
     });
-    const bolinasWaveWrite = bulkRows("insert into wave_forecasts").find(
+    const bolinasWaveWrites = bulkRows("insert into wave_forecasts").filter(
       ({ spotId }) => spotId === "bolinas"
     );
-    expect(bolinasWaveWrite).toMatchObject({
+    expect(bolinasWaveWrites[0]).toMatchObject({
+      forecastAt: firstWaveBlock,
+      significantHeightM: null,
+      nearshoreHeightM: null
+    });
+    expect(JSON.parse(String(bolinasWaveWrites[0]?.payloadJson))).toMatchObject({
+      waveHeightLayer: { samples: [{ startMs: Date.parse(nwsGridValidFrom), value: 1.2 }] }
+    });
+    expect(bolinasWaveWrites[1]).toMatchObject({
+      forecastAt: "2026-07-08T13:00:00.000Z",
       modelCycleAt: "2026-07-08T12:00:00.000Z",
       nearshoreHeightM: 0.78,
       significantHeightM: 1.2,

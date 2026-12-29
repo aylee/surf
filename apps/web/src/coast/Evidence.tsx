@@ -6,7 +6,7 @@ import {
   ageForecastResponse,
   type ForecastResponse,
 } from "@surf/contracts";
-import { clock, number, stamp, checkDelayed, tides, type Break, type Notice } from "./model";
+import { number, stamp, checkDelayed, tides, type Break, type Notice } from "./model";
 
 // Optional panels load on demand. A failed import must leave the forecast and Close intact.
 class PanelBody extends Component<{ children: ReactNode }, { failed: boolean }> {
@@ -206,7 +206,7 @@ export function Evidence({
     prov = full?.waveProvenance,
     swell = w?.regionalSwell,
     sun = day?.sunPhases;
-  const cdip = prov?.sourceId === "cdip:mop-forecast";
+  const cdip = waves?.semantics !== "nws_fallback";
   const rows = (items: (readonly [string, ReactNode])[]) =>
     items.map(([name, value]) => (
       <div key={name} className="datum">
@@ -242,10 +242,10 @@ export function Evidence({
                 ] as const)
               : []),
             [
-              cdip ? "Sample shown" : "Valid",
-              stamp(waves.validFrom) + " – " + clock(Date.parse(waves.validTo), true),
+              cdip ? "Sample shown" : "Height valid",
+              stamp(waves.validFrom) + " – " + stamp(waves.validTo),
             ],
-            [cdip ? "Sample interval" : "Resolution", waves.sourceResolutionHours + "h"],
+            [cdip ? "Sample interval" : "Height interval", waves.sourceResolutionHours + "h"],
             ["Raw significant height", number(prov?.rawSignificantHeightFt, 1) + " ft"],
             [
               waves.semantics === "nws_fallback"
@@ -260,7 +260,7 @@ export function Evidence({
               : []),
             ["Confidence (heuristic)", w?.confidence + " / 100"],
           ])}
-          {cdip && (
+          {cdip && prov && (
             <p>
               {prov.sourceIssuedAt
                 ? "Confidence uses the time from CDIP publication to this hour."
@@ -276,7 +276,7 @@ export function Evidence({
               : "Surf bands use modeled significant height at a nearby point. Breaking face height is unmeasured."}{" "}
             {cdip
               ? "Surf repeats the sample at the start of each slot until the next slot. The display interval is not a measurement duration."
-              : "Values hold for the model interval."}{" "}
+              : "NWS groups hours with the same height. Period and direction can change during that interval."}{" "}
             Arrows point in the direction of travel.
           </p>
         </>

@@ -62,6 +62,7 @@ import {
   NWS_GRID_WAVE_EXPECTED_CADENCE_MINUTES,
   NWS_GRID_WAVE_GRACE_MINUTES,
   NWS_GRID_WAVE_SOURCE_ID,
+  nwsHeightAt,
   regionalSwellValuesAt
 } from "./adapters/nws-grid-wave";
 import type { Env } from "./index";
@@ -178,6 +179,8 @@ type ForecastSnapshotRow = {
 };
 
 type WavePayload = {
+  spotId?: unknown;
+  sourceId?: unknown;
   forecastAt?: unknown;
   pointPower?: unknown;
   sourceUrl?: unknown;
@@ -209,6 +212,7 @@ type WavePayload = {
   secondarySwellHeightM?: unknown;
   secondarySwellPeriodS?: unknown;
   secondarySwellDirectionDeg?: unknown;
+  waveHeightLayer?: Parameters<typeof nwsHeightAt>[0];
   regionalSwellLayers?: Parameters<typeof regionalSwellValuesAt>[0];
 };
 
@@ -300,6 +304,13 @@ function waveSourcePriority(sourceId: string): number {
   return 2;
 }
 
+// Native NWS rows are authoritative even when the block starts in a gap.
+// Legacy rows lacking a height still use the older usable-cycle fallback.
+function hasHeightData(row: WaveRow): boolean {
+  return row.nearshore_height_m !== null ||
+    (row.source_id === NWS_GRID_WAVE_SOURCE_ID && parseWavePayload(row.payload_json).waveHeightLayer !== undefined);
+}
+
 function preferredWaveRowsBySourceTime(rows: WaveRow[]): WaveRow[] {
   const preferred = new Map<string, { row: WaveRow; order: number }>();
   rows.forEach((row, order) => {
@@ -309,8 +320,8 @@ function preferredWaveRowsBySourceTime(rows: WaveRow[]): WaveRow[] {
       preferred.set(key, { row, order });
       return;
     }
-    const rowHasNearshore = row.nearshore_height_m !== null;
-    const currentHasNearshore = current.row.nearshore_height_m !== null;
+    const rowHasNearshore = hasHeightData(row);
+    const currentHasNearshore = hasHeightData(current.row);
     const preferredOverCurrent =
       rowHasNearshore !== currentHasNearshore
         ? rowHasNearshore
@@ -1142,7 +1153,7 @@ function waveFallbackRanges(options: {
     const selected = preferredWaveSelectionsAt(sourceRows, targets, options.timeZone);
     const missingTimes = targets.flatMap(({ timeMs }) => {
       const row = selected.get(timeMs)?.row;
-      return !row || row.nearshore_height_m === null ? [timeMs] : [];
+      return !row || !hasHeightData(row) ? [timeMs] : [];
     });
     if (missingTimes.length === 0) return [];
     // Wave rows are valid for about three hours. The extra hour keeps the
@@ -1516,20 +1527,41 @@ export async function buildForecastResponse(
       const regionalSelection = regionalSelections.get(timeMs);
       const missingCdipUpdate = preferred?.row.source_id === CDIP_MOP_SOURCE_ID &&
         !waveDetailsFor(preferred.row).sourceUpdatedAt;
-      const waveSelection = missingCdipUpdate ? regionalSelection : preferred;
+      const storageSelection = missingCdipUpdate ? regionalSelection : preferred;
       // Keep the excluded row's identity for missing-source diagnostics only.
-      const selectedWave = waveSelection?.row ?? preferred?.row ?? null;
+      const selectedWave = storageSelection?.row ?? preferred?.row ?? null;
       const hazards = hazardsByTime.get(timeMs) ?? [];
-      const waveDetails = waveSelection ? waveDetailsFor(waveSelection.row) : null;
+      const waveDetails = storageSelection ? waveDetailsFor(storageSelection.row) : null;
       const payload = waveDetails?.payload ?? {};
       const regionalPayload = regionalSelection ? waveDetailsFor(regionalSelection.row).payload : null;
       const regional = regionalSelection && regionalPayload
         ? regionalSwellAt(regionalSelection, regionalPayload, timeMs, spot.sourceMap.nwsWaveGrid.forecastGridData, now)
         : null;
+      // Regional period and direction are resolved independently at this
+      // instant. The public wave interval describes the modeled height.
+      let waveSelection = storageSelection;
+      if (storageSelection?.row.source_id === NWS_GRID_WAVE_SOURCE_ID && payload.waveHeightLayer !== undefined) {
+        const scale = spot.sourceMap.nwsWaveGrid.breakingHeightScale;
+        const height = regional && regionalSelection?.row === storageSelection.row &&
+          payload.spotId === spot.id && payload.sourceId === NWS_GRID_WAVE_SOURCE_ID &&
+          payload.forecastAt === storageSelection.row.forecast_at && payload.breakingHeightScale === scale
+          ? nwsHeightAt(payload.waveHeightLayer, timeMs, scale)
+          : null;
+        waveSelection = height ? {
+          row: {
+            ...storageSelection.row,
+            nearshore_height_m: height.estimatedBreakingHeightM,
+            significant_height_m: height.significantHeightM
+          },
+          validFrom: new Date(height.startMs).toISOString(),
+          validTo: new Date(height.endMs).toISOString(),
+          sourceResolutionMinutes: Math.round((height.endMs - height.startMs) / 60_000)
+        } : undefined;
+      }
       const waveClassification = waveDetails?.classification ?? null;
       // Unknown or malformed semantics fail closed: the raw row remains visible
       // through freshness/caveats, but it cannot produce a numeric surf call.
-      const wave = waveClassification ? selectedWave : null;
+      const wave = waveClassification ? waveSelection?.row ?? null : null;
       const pointRelationship =
         payload.pointRelationship === "direct_nearshore_point" ||
         payload.pointRelationship === "outside_cove_approach_proxy"
@@ -1538,7 +1570,7 @@ export async function buildForecastResponse(
       const waveSourceUpdatedAt = waveDetails?.sourceUpdatedAt ??
         (selectedWave?.source_id === CDIP_MOP_SOURCE_ID ? null : selectedWave?.model_cycle_at ?? null);
       const waveHeightFt = metersToFeet(wave?.nearshore_height_m ?? null);
-      const usesCurrentRegional = wave?.source_id === NWS_GRID_WAVE_SOURCE_ID && payload.regionalSwellLayers !== undefined;
+      const usesCurrentRegional = storageSelection?.row.source_id === NWS_GRID_WAVE_SOURCE_ID && payload.regionalSwellLayers !== undefined;
       const peakPeriodSec = usesCurrentRegional
         ? regional?.values.wavePeriod ?? null
         : wave?.swell_period_s ?? wave?.peak_period_s ?? null;
@@ -1556,6 +1588,10 @@ export async function buildForecastResponse(
         caveats.push("NWS regional swell issue or source cell did not match the forecast row.");
       }
 
+      const missingHeight = storageSelection && !waveSelection;
+      if (missingHeight) {
+        caveats.push("No matching NWS wave height covers this hour.");
+      }
       if (missingCdipUpdate) {
         caveats.push("CDIP file update time is missing or invalid. Its wave forecast was ignored.");
       }
@@ -1601,7 +1637,7 @@ export async function buildForecastResponse(
       const sourceFreshness: SourceFreshness[] = [
         cachedSourceFreshness({
           capability:
-            selectedWave && selectedWave.nearshore_height_m !== null
+            waveIsGridSource || (selectedWave && selectedWave.nearshore_height_m !== null)
               ? "forecast_wave_nearshore"
               : selectedWave
                 ? "forecast_wave_offshore"
@@ -1609,9 +1645,10 @@ export async function buildForecastResponse(
           sourceId: selectedWave?.source_id ?? "wave:unavailable",
           sourceRunId: selectedWave?.source_run_id,
           // A recent ingest cannot establish when a CDIP file was updated.
-          updatedAt: selectedWave?.source_id === CDIP_MOP_SOURCE_ID
-            ? waveSourceUpdatedAt
-            : waveSourceUpdatedAt ?? sourceRunUpdatedAt(sourceRunIndex, selectedWave?.source_run_id),
+          updatedAt: missingHeight ? null
+            : selectedWave?.source_id === CDIP_MOP_SOURCE_ID
+              ? waveSourceUpdatedAt
+              : waveSourceUpdatedAt ?? sourceRunUpdatedAt(sourceRunIndex, selectedWave?.source_run_id),
           expectedCadenceMinutes: waveIsGridSource
             ? NWS_GRID_WAVE_EXPECTED_CADENCE_MINUTES
             : CDIP_MOP_EXPECTED_CADENCE_MINUTES,

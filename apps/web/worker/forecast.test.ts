@@ -737,8 +737,9 @@ describe("forecast assembly", () => {
     const forecast = await read(issue);
     const target = requireWindow(forecast, at);
     // 90 coverage - 5 calibration - 157/120 freshness - 13.29/5 horizon = 81, vs 66 from -s.
+    // The 18.2 kt cross-shore wind exceeds the 15 kt limit. 70 − 3.2 × 8 rounds to 44.
     expect(target).toMatchObject({
-      score: 86, confidence: 81, sourceFreshnessMinutes: 157,
+      score: 44, surfaceCondition: "choppy", qualityLabel: "fair", confidence: 81, sourceFreshnessMinutes: 157,
       waveProvenance: { seriesStartAt: series, modelCycleAt: null, sourceIssuedAt: issue }
     });
     expect(target.sourceFreshness).toContainEqual(expect.objectContaining({
@@ -747,7 +748,7 @@ describe("forecast assembly", () => {
     expect(requireWindow(forecast, "2026-12-28T01:00:00.000Z").waveHeightFt).toBe(target.waveHeightFt);
     expect(forecast.recommendations?.map((r) => r.representative.forecastAt)).toEqual([at]);
     expect(requireWindow(await read(issue, "2026-12-24T00:00:00.000Z"), at).confidence).toBe(81);
-    expect(requireWindow(await read("2026-12-27T13:42:38.000Z"), at)).toMatchObject({ confidence: 79, score: 86 });
+    expect(requireWindow(await read("2026-12-27T13:42:38.000Z"), at)).toMatchObject({ confidence: 79, score: 44 });
     // Last-Modified can be much older. Falling back to that timestamp would produce 78.
     expect(requireWindow(await read(null, series, "2026-12-27T20:18:00.000Z"), at)).toMatchObject({
       sourceFreshnessMinutes: 360, confidence: 79

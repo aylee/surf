@@ -283,6 +283,8 @@ it("shows the wave sample hold across Pacific noon, midnight and repeated clocks
   expect(span(iso(0), iso(3))).toBe("7–10am");
   expect(span(iso(3), iso(6))).toBe("10am–1pm");
   expect(span(iso(15), iso(18))).toBe("10pm–1am");
+  expect(span(iso(0), iso(24))).toBe("Mon 7am–Tue 7am");
+  expect(span("2026-03-08T08:00:00Z", "2026-03-09T07:00:00Z")).toBe("Sun 12am PST–Mon 12am PDT");
   expect(span("2026-11-01T08:00:00Z", "2026-11-01T09:00:00Z")).toBe("1am PDT–1am PST");
   expect(span(iso(1), iso(1))).toBeUndefined();
   expect(span("bad", iso(1))).toBeUndefined();
