@@ -411,7 +411,8 @@ export async function runNorcalIngest(
     ndbcRun.id,
     ndbc.rows,
     fetchedAt,
-    spots
+    spots,
+    ndbc.winds
   );
   const artifactPersistence = [
     await persistRawArtifacts(env.RAW_ARTIFACTS, env.DB, coopsRun, captures[0], idSuffix, fetchedAt),

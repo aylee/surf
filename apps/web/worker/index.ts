@@ -26,6 +26,7 @@ import {
 } from "./analysis";
 import { bearerTokenMatches } from "./auth";
 import { readCoast } from "./coast-read";
+import { readBuoys } from "./buoys";
 import {
   getActiveMaterializedForecastFactBundlesForGeneration,
   getMaterializedForecastFactBundle,
@@ -174,6 +175,15 @@ app.get("/api/spots", (c) =>
 app.get("/api/cowells/:view", (c) => {
   const url = new URL(c.req.url);
   return cowellsPhoto(url.pathname + url.search);
+});
+
+app.get("/api/buoys", async (c) => {
+  try {
+    return c.json(await readBuoys(c.env.DB, new Date()));
+  } catch (error) {
+    console.error(JSON.stringify({ event: "buoy_lookup_failed", errorName: boundedPipelineErrorName(error) }));
+    return c.json({ error: "buoys_unavailable", retryable: true }, 503, { "Retry-After": "30" });
+  }
 });
 
 app.get("/api/coast", async (c) => {

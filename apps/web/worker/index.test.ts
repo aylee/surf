@@ -250,7 +250,7 @@ describe("worker api", () => {
     const result = await pruneRetainedData(db, now);
 
     expect(result.errors).toEqual([]);
-    expect(sqls).toHaveLength(18);
+    expect(sqls).toHaveLength(19);
     const fallbackLedgerIndex = sqls.findIndex((sql) =>
       sql.includes("delete from narrative_fallback_attempts")
     );
@@ -294,6 +294,7 @@ describe("worker api", () => {
       "forecast_issues",
       "wind_forecast_issues",
       "wave_observations",
+      "wind_observations",
       "hazard_events",
       "source_artifacts",
       "source_runs"

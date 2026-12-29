@@ -109,7 +109,7 @@ function adapterOutcome<Row>(
 }
 
 describe("source-batch persistence in real Workerd D1", () => {
-  it("persists production-shaped 120/121-hour rows within 34 source D1 statements", async () => {
+  it("persists production-shaped 120/121-hour rows with buoy winds in 36 source D1 statements", async () => {
     const configured = NORCAL_SOURCE_BATCHES[0]!;
     const spots = configured.spotIds.map((spotId) =>
       NORCAL_SPOTS.find(({ id }) => id === spotId)!
@@ -276,7 +276,10 @@ describe("source-batch persistence in real Workerd D1", () => {
       counted.db, sourceRuns[3]!.id, cdipRows, GENERATED_AT
     );
     const observationPersistence = await persistWaveObservations(
-      counted.db, sourceRuns[4]!.id, ndbcRows, GENERATED_AT, spots
+      counted.db, sourceRuns[4]!.id, ndbcRows, GENERATED_AT, spots,
+      ndbcRows.map(({ stationId, observedAt }) => ({
+        stationId, observedAt, speedMs: 5, directionDeg: 290, gustMs: 9
+      }))
     );
     const normalized: PersistenceResult[] = [
       {
@@ -334,7 +337,10 @@ describe("source-batch persistence in real Workerd D1", () => {
     expect(normalized.flatMap(({ errors }) => errors)).toEqual([]);
     expect(artifactResults.flatMap(({ errors }) => errors)).toEqual([]);
     expect(retention.errors).toEqual([]);
-    expect(counted.count()).toBe(34);
+    // The wind bulk insert and its retention query each add one statement per batch.
+    expect(counted.count()).toBe(36);
+    expect(await env.DB.prepare("select count(*) as count from wind_observations").first())
+      .toEqual({ count: spots.flatMap(getOperationalObservedWaveSources).length });
     expect(bucketKeys).toHaveLength(SOURCE_IDS.length * 2);
     expect(
       await env.DB.prepare("select count(*) as count from tide_forecasts").first<{ count: number }>()

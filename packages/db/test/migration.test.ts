@@ -41,7 +41,7 @@ const migrationFiles = readdirSync(migrationsUrl).filter((file) => file.endsWith
 // have already run these exact bytes. Add a new file and its hash; never edit
 // an old one. `shasum -a 256 packages/db/migrations/<file>` prints the hash.
 //
-// 0000 also creates spot_source_map, tide_observations, wind_observations,
+// 0000 also creates spot_source_map, tide_observations,
 // spot_scores, session_feedback, backtest_runs, backtest_metrics and
 // forecast_reports. Nothing reads or writes them; they are not a contract.
 const appliedMigrationHashes: Record<string, string> = {
@@ -77,6 +77,7 @@ describe("D1 migration", () => {
     wave_forecasts: ["source_run_id text", "model_cycle_at text not null", "forecast_at text not null", "lead_hour integer not null", "nearshore_height_m real"],
     tide_forecasts: ["station_id text not null", "forecast_at text not null", "tide_ft_mllw real not null", "tide_trend text"],
     wind_forecasts: ["forecast_at text not null", "wind_speed_ms real", "wind_direction_deg integer", "gust_ms real"],
+    wind_observations: ["observed_at text not null", "wind_speed_ms real", "wind_direction_deg integer", "gust_ms real"],
     wave_observations: ["observed_at text not null", "wave_height_m real", "peak_period_s real", "water_temp_c real"],
     hazard_events: ["event_id text not null", "headline text not null", "severity text", "starts_at text"],
     wind_forecast_issues: [

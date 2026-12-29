@@ -672,3 +672,4 @@ export type SurfAnalysisResponseV3 = z.infer<typeof SurfAnalysisResponseV3Schema
 
 export * from "./freshness.ts";
 export * from "./coast.ts";
+export * from "./buoys.ts";
