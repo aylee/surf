@@ -46,7 +46,14 @@ import {
   type Break,
 } from "./model";
 
-const Atlas = lazy(() => import("./Atlas").then(({ Atlas }) => ({ default: Atlas })));
+const Atlas = lazy(() => import("./Atlas").then(({ Atlas }) => ({ default: Atlas })).catch(() => ({
+  default: () => (
+    <div role="alert" className="shell">
+      <p>Map couldn’t load. Check your connection and reload to try again.</p>
+      <button onClick={() => window.location.reload()}>Reload Surf</button>
+    </div>
+  ),
+})));
 const Cam = lazy(() => import("./Cam"));
 
 const tabs = [
