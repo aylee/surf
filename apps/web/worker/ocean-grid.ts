@@ -45,9 +45,12 @@ async function refreshLayer(
     const { url, csv, grid } = await fetchOceanGrid(layer, now, fetcher);
     const stored = await storedGrid(env.DB, layer);
     const previous = decodeGrid(stored, layer);
+    // Preserve a complete result within the same request cycle. A newer
+    // cycle may have a shorter usable horizon while the next day rolls in.
     if (previous && (previous.fetchedAt >= grid.fetchedAt ||
-      previous.frames.at(-1)!.validAt > grid.frames.at(-1)!.validAt ||
-      JSON.stringify(previous.frames) === JSON.stringify(grid.frames))) return "unchanged";
+      (previous.frames[0]!.validAt === grid.frames[0]!.validAt &&
+        (previous.frames.length > grid.frames.length ||
+          JSON.stringify(previous.frames) === JSON.stringify(grid.frames))))) return "unchanged";
 
     // Only one diagnostic raw response per layer. Don't overwrite another
     // request's artifact if its upload completed while ours was in flight.

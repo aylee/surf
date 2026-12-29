@@ -12,7 +12,7 @@ import { oceanCsv } from "./test/ocean-grid";
 const start = new Date("2026-12-29T18:00:00.000Z");
 const later = (minutes: number) => new Date(start.getTime() + minutes * 60_000);
 const sources = (from: Date, frames = 17): SourceFetch => async (url) =>
-  new Response(oceanCsv(String(url).includes("NWW3") ? "waves" : "wind", from, frames));
+  new Response(oceanCsv(String(url).includes("ww3_global") ? "waves" : "wind", from, frames));
 
 describe("independent regional ocean cache", () => {
   beforeEach(async () => {
@@ -49,7 +49,7 @@ describe("independent regional ocean cache", () => {
     for (const layer of ["wind", "waves"] as const) {
       const raw = await env.RAW_ARTIFACTS.get(`raw/ocean/${layer}/latest.csv`);
       expect(raw?.customMetadata).toMatchObject({
-        sourceUrl: expect.stringContaining(layer === "waves" ? "NWW3_Global_Best" : "NCEP_Global_Best"),
+        sourceUrl: expect.stringContaining(layer === "waves" ? "ww3_global" : "ncep_global"),
         fetchedAt: start.toISOString()
       });
       expect(await raw?.text()).toBe(oceanCsv(layer, start, 41));
@@ -68,12 +68,21 @@ describe("independent regional ocean cache", () => {
     expect(await refreshOceanGrids(env, later(3), sources(start, 17))).toEqual(neither);
     expect(await refreshOceanGrids(env, start, sources(start, 41))).toEqual(neither);
     expect(await refreshOceanGrids(env, later(360), async (url) =>
-      String(url).includes("NWW3") ? new Response("invalid data") : sources(later(360), 41)(url)
+      String(url).includes("ww3_global") ? new Response("invalid data") : sources(later(360), 41)(url)
     )).toEqual({ waves: "failed", wind: "updated" });
     expect((await readOceanGrid(env.DB, "waves", later(360)))?.fetchedAt).toBe(later(1).toISOString());
     expect((await readOceanGrid(env.DB, "wind", later(360)))?.fetchedAt).toBe(later(360).toISOString());
     expect((await env.RAW_ARTIFACTS.list({ prefix: "raw/ocean/" })).objects).toHaveLength(2);
     expect((await env.DB.prepare("select count(*) as n from ocean_grids").first())?.n).toBe(2);
+  });
+
+  it("accepts the next cycle even when the fifth day is not yet published", async () => {
+    await refreshOceanGrids(env, start, sources(start, 41));
+    const now = later(780);
+    expect(await readOceanGrid(env.DB, "waves", now)).toBeNull();
+    const updated = await refreshDueOceanGrids(env, now, sources(later(720), 33));
+    expect(updated).toEqual({ waves: "updated", wind: "updated" });
+    expect((await readOceanGrid(env.DB, "waves", now))?.frames).toHaveLength(33);
   });
 
   it("ignores malformed or mismatched cached layers and never publishes from a failed archive", async () => {
@@ -121,7 +130,7 @@ describe("independent regional ocean cache", () => {
   it("retries only the stale or missing layer until the next six-hour UTC cycle", async () => {
     const requests: string[] = [];
     const fetcher: SourceFetch = async (url) => {
-      const waves = String(url).includes("NWW3");
+      const waves = String(url).includes("ww3_global");
       requests.push(waves ? "waves" : "wind");
       if (!waves && requests.length === 2) throw new Error("wind offline");
       const cycle = String(url).includes("2026-12-30T00:00:00Z") ? later(360) : start;

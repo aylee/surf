@@ -4,17 +4,18 @@ import {
 import { msToKt } from "../wind-units";
 import type { SourceFetch } from "./types";
 
-// NOAA ERDDAP exposes Best composites. Rows carry valid times only. The
+// Query PacIOOS directly. The NOAA aliases redirect to these products.
+// ERDDAP Best composites carry valid times only. The
 // request boundary and HTTP headers do not identify the model's issue time.
 const PRODUCTS = {
   waves: {
-    base: "https://coastwatch.pfeg.noaa.gov/erddap/griddap/NWW3_Global_Best.csv",
+    base: "https://pae-paha.pacioos.hawaii.edu/erddap/griddap/ww3_global.csv",
     fields: "time,depth,latitude,longitude,Thgt,Tdir",
     units: "UTC,m,degrees_north,degrees_east,meters,degrees",
     stride: 3
   },
   wind: {
-    base: "https://upwell.pfeg.noaa.gov/erddap/griddap/NCEP_Global_Best.csv",
+    base: "https://pae-paha.pacioos.hawaii.edu/erddap/griddap/ncep_global.csv",
     fields: "time,latitude,longitude,ugrd10m,vgrd10m",
     units: "UTC,degrees_north,degrees_east,m s-1,m s-1",
     stride: 1
@@ -28,11 +29,11 @@ const MAX_BYTES = 1_048_576;
 export const oceanGridStartMs = (now: Date) => Math.floor(now.getTime() / REFRESH) * REFRESH;
 const utc = (ms: number) => new Date(ms).toISOString().replace(".000Z", "Z");
 
-function gridUrl(layer: OceanLayer, now: Date) {
+function gridUrl(layer: OceanLayer, now: Date, hours: number) {
   const { base, fields, stride } = PRODUCTS[layer];
   const start = oceanGridStartMs(now);
   const axis = (from: number, to: number) => `[(${from.toFixed(1)}):1:(${to.toFixed(1)})]`;
-  const bounds = (`[(${utc(start)}):${stride}:(${utc(start + 120 * HOUR)})]` +
+  const bounds = (`[(${utc(start)}):${stride}:(${utc(start + hours * HOUR)})]` +
     (layer === "waves" ? "[0]" : "") +
     axis(north - (rows - 1) * step, north) + axis(west + 360, west + 360 + (cols - 1) * step))
     .replaceAll("[", "%5B").replaceAll("]", "%5D");
@@ -95,10 +96,20 @@ export function parseOceanGrid(layer: OceanLayer, now: Date, csv: string): Ocean
 }
 
 export async function fetchOceanGrid(layer: OceanLayer, now: Date, fetcher: SourceFetch) {
-  const url = gridUrl(layer, now);
-  const response = await fetcher(url, {
-    headers: { Accept: "text/csv" }, redirect: "error", signal: AbortSignal.timeout(45_000)
+  // The deployed compatibility date predates redirect:error. Reject every
+  // redirect explicitly and keep both attempts on the fixed provider host.
+  const signal = AbortSignal.timeout(45_000);
+  const request = (url: string) => fetcher(url, {
+    headers: { Accept: "text/csv" }, redirect: "manual", signal
   });
+  let url = gridUrl(layer, now, 120);
+  let response = await request(url);
+  if (response.status === 400 || response.status === 404) {
+    // ERDDAP can reject an entire time slice before the fifth day arrives.
+    void response.body?.cancel().catch(() => {});
+    url = gridUrl(layer, now, 96);
+    response = await request(url);
+  }
   if (response.status !== 200 || !response.body || Number(response.headers.get("content-length")) > MAX_BYTES) {
     void response.body?.cancel().catch(() => {});
     throw new Error("Ocean grid unavailable or oversized");

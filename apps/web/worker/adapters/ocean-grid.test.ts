@@ -13,14 +13,13 @@ describe("ERDDAP Best ocean charts", () => {
       const fetcher = vi.fn(async () => new Response(oceanCsv(layer, start, 41)));
       const { grid, url } = await fetchOceanGrid(layer, now, fetcher);
       expect(fetcher).toHaveBeenCalledOnce();
-      expect(fetcher).toHaveBeenCalledWith(url, expect.objectContaining({ redirect: "error", signal: expect.any(AbortSignal) }));
-      const domain = layer === "waves" ? "coastwatch" : "upwell";
-      const dataset = layer === "waves" ? "NWW3" : "NCEP";
+      expect(fetcher).toHaveBeenCalledWith(url, expect.objectContaining({ redirect: "manual", signal: expect.any(AbortSignal) }));
+      const dataset = layer === "waves" ? "ww3" : "ncep";
       const [first, second] = layer === "waves" ? ["Thgt", "Tdir"] : ["ugrd10m", "vgrd10m"];
       const bounds = "[(2026-12-29T18:00:00Z):" + (layer === "waves" ? 3 : 1) +
         ":(2027-01-03T18:00:00Z)]" + (layer === "waves" ? "[0]" : "") + "[(34.0):1:(41.0)][(231.0):1:(239.5)]";
       expect(decodeURIComponent(url)).toBe(
-        "https://" + domain + ".pfeg.noaa.gov/erddap/griddap/" + dataset + "_Global_Best.csv?" +
+        "https://pae-paha.pacioos.hawaii.edu/erddap/griddap/" + dataset + "_global.csv?" +
         first + bounds + "," + second + bounds
       );
       expect(grid.frames).toHaveLength(41);
@@ -78,6 +77,18 @@ describe("ERDDAP Best ocean charts", () => {
       oceanCsv("waves", start, 42),
       waveCsv.replaceAll(/,\d+,3\d\d\n/g, ",NaN,NaN\n")
     ]) expect(() => parseOceanGrid("waves", now, invalid)).toThrow();
+  });
+
+  it("uses a shorter bounded range on a lagging horizon and never follows redirects", async () => {
+    const fetcher = vi.fn(async () => new Response(oceanCsv("waves", start, 33)))
+      .mockResolvedValueOnce(new Response("out of range", { status: 404 }));
+    const { grid, url } = await fetchOceanGrid("waves", now, fetcher);
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    expect(grid.frames).toHaveLength(33);
+    expect(url).toContain("2027-01-02T18:00:00Z");
+    const redirect = vi.fn(async () => Response.redirect("https://example.invalid"));
+    await expect(fetchOceanGrid("wind", now, redirect)).rejects.toThrow();
+    expect(redirect).toHaveBeenCalledOnce();
   });
 
   it("rejects failed and oversized provider responses, including missing Content-Length", async () => {

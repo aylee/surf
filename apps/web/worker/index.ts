@@ -717,6 +717,10 @@ async function queueRemoteIngest(
     forecastGeneratedAt: requestedAt,
     region: c.env.SURF_REGION
   });
+  // A new installation has no offshore data yet. Warm it after the
+  // authenticated dispatch. The cron retries any layer that misses this
+  // request's background deadline, independently of forecast publication.
+  c.executionCtx?.waitUntil?.(refreshDueOceanGrids(c.env, new Date(requestedAt)));
   return c.json(
     {
       status: "accepted",
