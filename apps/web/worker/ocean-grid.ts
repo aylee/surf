@@ -67,7 +67,7 @@ async function refreshLayer(
     const result = await env.DB.prepare(
       `insert into ocean_grids (layer, fetched_at, grid_json) values (?, ?, ?)
        on conflict(layer) do update set fetched_at = excluded.fetched_at, grid_json = excluded.grid_json
-       where ocean_grids.fetched_at = ? and ocean_grids.fetched_at < excluded.fetched_at`
+       where ocean_grids.fetched_at = ?`
     ).bind(layer, grid.fetchedAt, JSON.stringify(grid), stored?.fetched_at ?? null).run();
     if (!result.success) return "failed";
     return result.meta.changes === 1 ? "updated" : "unchanged";
@@ -92,11 +92,12 @@ export async function refreshOceanGrids(
 export async function refreshDueOceanGrids(env: GridEnv, now: Date, fetcher?: SourceFetch): Promise<RefreshResult> {
   try {
     const result = await env.DB.prepare(
-      "select layer, fetched_at from ocean_grids where layer in ('waves', 'wind')"
-    ).all<{ layer: OceanLayer; fetched_at: string }>();
+      "select layer, fetched_at, grid_json from ocean_grids where layer in ('waves', 'wind')"
+    ).all<StoredGrid & { layer: OceanLayer }>();
     if (!result.success) return { waves: "failed", wind: "failed" };
     const due = (["waves", "wind"] as const).filter((layer) =>
-      !result.results.some((row) => row.layer === layer && Date.parse(row.fetched_at) >= oceanGridStartMs(now))
+      !result.results.some((row) => row.layer === layer &&
+        Date.parse(row.fetched_at) >= oceanGridStartMs(now) && decodeGrid(row, layer))
     );
     return await refreshOceanGrids(env, now, fetcher, due);
   } catch {

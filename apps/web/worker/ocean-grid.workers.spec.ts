@@ -94,6 +94,11 @@ describe("independent regional ocean cache", () => {
       case when layer = 'wind' then json_set(grid_json, '$.layer', 'waves') else 'invalid' end`).run();
     expect(await readOceanGrid(env.DB, "wind", start)).toBeNull();
     expect(await readOceanGrid(env.DB, "waves", start)).toBeNull();
+    await env.DB.prepare("update ocean_grids set fetched_at='malformed' where layer='waves'").run();
+    expect(await refreshDueOceanGrids(env, later(1), sources(start)))
+      .toEqual({ waves: "updated", wind: "updated" });
+    expect(await readOceanGrid(env.DB, "waves", later(1))).not.toBeNull();
+    expect(await readOceanGrid(env.DB, "wind", later(1))).not.toBeNull();
   });
 
   it("guards the first-write race when older requests finish after the newer publication", async () => {
