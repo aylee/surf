@@ -68,6 +68,15 @@ describe("browser intake", () => {
   });
 });
 
+it("keeps feedback reproducible while removing copied request credentials", () => {
+  const link = "https://surf.example.com/?spot=bolinas&wind=12";
+  recordFeedback({ tool_name: "find_windows", blocked: false,
+    what_happened: "Authorization: Bearer example.abc-123 " + link + "&access_token=example-secret&surface=fair" });
+  expect(harness.setAttributes).toHaveBeenLastCalledWith(expect.objectContaining({
+    "surf.feedback.what_happened": "Authorization: Bearer [redacted] " + link + "&access_token=[redacted]&surface=fair",
+  }));
+});
+
 it("classifies partial reads and isolates trace failures without rerunning work", async () => {
   expect(queueJob({ job: mark })).toBe("other");
   await measure("coast", {}, async (fields) => annotateCoast(fields, {

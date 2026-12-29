@@ -24,7 +24,11 @@ export const recordFeedback: FeedbackSink = (report) =>
     if (!span.isTraced) return false;
     span.setAttributes({
       ...surfaceFields("feedback"),
-      "surf.feedback.what_happened": report.what_happened,
+      // Preserve reproduction links, filters and descriptions. Mask only
+      // obvious inline credentials a caller might paste with a failed request.
+      "surf.feedback.what_happened": report.what_happened
+        .replace(/\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]+/gi, "$1 [redacted]")
+        .replace(/([?&](?:access_token|api_key|token|key|password)=)[^&#\s]+/gi, "$1[redacted]"),
       "surf.feedback.tool_name": report.tool_name,
       "surf.feedback.blocked": report.blocked,
     });
