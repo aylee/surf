@@ -21,6 +21,28 @@ This includes county and zone products for that land point. Both point checks
 must succeed. An event's `shoreZone` identifies the shore lookup.
 Check NWS for actual warning boundaries. A failed check can retain earlier notices.
 
+## Buoys and offshore forecasts
+
+`GET /api/buoys` returns the catalog's NOAA NDBC stations and the latest
+usable observations. Read `observedAt` and `status` for waves, and
+`windObservedAt` and `windStatus` for wind. A wave-only station can have
+fresh waves and no wind. Heights are in feet, periods in seconds and wind
+in knots. The station link identifies the source.
+
+`GET /api/ocean/waves` serves significant wave height in feet and the peak
+wave direction from [PacIOOS WaveWatch III](https://pae-paha.pacioos.hawaii.edu/erddap/griddap/ww3_global.html).
+`GET /api/ocean/wind` serves wind speed in knots and direction at 10 m from
+[NOAA GFS via PacIOOS](https://pae-paha.pacioos.hawaii.edu/erddap/griddap/ncep_global.html).
+These fields describe the region. They never feed the break ratings.
+
+Each three-hour frame has a UTC `validAt` and parallel `values` and
+`directions` arrays. Read 18 columns from west to east, then 15 rows from
+north to south, starting at 41° N, 129° W with a 0.5° step. Directions give
+the true bearing the waves or wind come **from**. The map arrows point the
+way they travel. A null cell has no reading. `fetchedAt` records retrieval.
+The composite series has no single issue time. An unavailable or expired
+layer returns HTTP 503 with `Retry-After`.
+
 ## Cowell’s Beach camera
 
 `GET /api/cowells/snapshot` and `GET /api/cowells/exposure` serve the latest

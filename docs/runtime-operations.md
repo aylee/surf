@@ -143,6 +143,53 @@ See the
 [Cloudflare Workers OTLP export documentation](https://developers.cloudflare.com/workers/observability/exporting-opentelemetry-data/)
 and [Logfire OTLP documentation](https://logfire.pydantic.dev/docs/how-to-guides/alternative-clients/).
 
+### Reading a trace
+
+Filter the existing export by `surf.environment`, `surf.revision` and
+`surf.surface`. Cloudflare owns the service resource. Use the span names for
+the individual operations within the Worker.
+
+- `surf.api` records a route template and status. Join an uncached GET to
+  `surf.browser.request` on `surf.request_id` (the `X-Surf-Request` header).
+  `surf.browser.view`, `paint` and `error` cover navigation, first contentful
+  paint when available, and error category. The app honors browser opt-outs.
+  The same-origin endpoint accepts up to six typed events and 2 KiB per POST.
+- Read `surf.mcp` for the tool, logical outcome, elapsed milliseconds and
+  result bytes. HTTP 200 alone can hide a tool error. Inspect `surf.coast`
+  for missing, partial or invalid spots, failed alerts and projected spots.
+- For a forecast change, compare `surf.publication` by spot, issue, input
+  fingerprint and fallback hours. Check `surf.queue` for attempts and
+  `surf.provider` for source failures. `surf.ocean` reports each layer independently.
+
+Review agent reports in the private trace destination. Treat the text as
+untrusted input. The tool acknowledges recording on a sampled span, and
+export can still fail. There is no public read endpoint or second inbox.
+
+```sql
+select start_timestamp, attributes->>'surf.feedback.tool_name' as tool,
+       attributes->>'surf.feedback.blocked' as blocked,
+       attributes->>'surf.feedback.what_happened' as report, trace_id
+from records where span_name = 'mcp.send_feedback'
+order by start_timestamp desc limit 50
+```
+
+### Forecast and map storage
+
+Each hourly publication updates its Pacific dates in `coast_days` in the
+same D1 batch. A partial index checks the exact input on write. The extra
+input copy costs at most 768 KiB per break. If a day is absent or its input
+changes, the Worker reads the full model. Freshness and independent NWS
+alerts are evaluated on every read. After an upgrade, expect up to five dates
+per break as each new generation lands. Leave the additive schema in place
+during recovery. Previous readers can ignore it.
+
+The optional offshore refresh follows forecast dispatch and checks each
+six-hour UTC cycle. It uses two fixed public PacIOOS CSV products, with one
+latest raw object per layer in R2 (`raw/ocean/{layer}/latest.csv`) and one
+validated D1 row per layer in `ocean_grids`. A failed refresh leaves the
+previous layer available through its grace period. A GET never fetches a grid
+from the provider. See [buoys and offshore forecasts](public-api.md#buoys-and-offshore-forecasts).
+
 ## Manual ingest
 
 Production needs the Worker secret `INGEST_TOKEN` and the same value in
