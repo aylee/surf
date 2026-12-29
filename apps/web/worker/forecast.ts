@@ -458,38 +458,42 @@ function worstWindInWindowFromIndex(
   if (!Number.isFinite(startMs)) return null;
   const first = lowerBoundByTime(index.rows, startMs);
   const severity = { unknown: -1, clean: 0, fair: 1, choppy: 2 } as const;
-  let worstComplete: { timedRow: TimedRow<WindRow>; severity: number; speedMs: number } | null = null;
-  let fastest: { timedRow: TimedRow<WindRow>; speedMs: number } | null = null;
+  let worstComplete: { timedRow: TimedRow<WindRow>; severity: number; speedKt: number } | null = null;
+  let fastest: { timedRow: TimedRow<WindRow>; speedKt: number } | null = null;
 
   for (let rowIndex = first; rowIndex < index.rows.length; rowIndex += 1) {
     const timedRow = index.rows[rowIndex]!;
     if (timedRow.timeMs >= endMs) break;
-    const speedMs = timedRow.row.wind_speed_ms ?? Number.NEGATIVE_INFINITY;
+    const speedKt = msToKt(timedRow.row.wind_speed_ms, timedRow.row.original_speed_kt) ?? Number.NEGATIVE_INFINITY;
     if (
       !fastest ||
-      speedMs > fastest.speedMs ||
-      (speedMs === fastest.speedMs && timedRow.order < fastest.timedRow.order)
+      speedKt > fastest.speedKt ||
+      (speedKt === fastest.speedKt && timedRow.order < fastest.timedRow.order)
     ) {
-      fastest = { timedRow, speedMs };
+      fastest = { timedRow, speedKt };
     }
     if (timedRow.row.wind_speed_ms === null || timedRow.row.wind_direction_deg === null) continue;
     const surface = surfaceConditionForWind(spot, {
-      windSpeedKt: msToKt(timedRow.row.wind_speed_ms, timedRow.row.original_speed_kt),
+      windSpeedKt: speedKt,
       windDirectionDeg: timedRow.row.wind_direction_deg
     });
     const surfaceSeverity = severity[surface];
     if (
       !worstComplete ||
       surfaceSeverity > worstComplete.severity ||
-      (surfaceSeverity === worstComplete.severity && speedMs > worstComplete.speedMs) ||
+      (surfaceSeverity === worstComplete.severity && speedKt > worstComplete.speedKt) ||
       (surfaceSeverity === worstComplete.severity &&
-        speedMs === worstComplete.speedMs &&
+        speedKt === worstComplete.speedKt &&
         timedRow.order < worstComplete.timedRow.order)
     ) {
-      worstComplete = { timedRow, severity: surfaceSeverity, speedMs };
+      worstComplete = { timedRow, severity: surfaceSeverity, speedKt };
     }
   }
 
+  // A variable or omitted bearing cannot hide excessive wind. On a speed
+  // tie keep the complete reading, including its own gust and validity.
+  if (fastest && fastest.speedKt > spot.maxOkWindKt &&
+      (!worstComplete || fastest.speedKt > worstComplete.speedKt)) return fastest.timedRow.row;
   return worstComplete?.timedRow.row ?? fastest?.timedRow.row ?? null;
 }
 
@@ -1848,7 +1852,8 @@ export async function buildForecastResponse(
         windSpeedKt,
         windDirectionDeg
       });
-      const windAvailable = Boolean(wind && windSpeedKt !== null && windDirectionDeg !== null);
+      // A measured speed retains its source interval even when NWS reports VRB.
+      const windAvailable = Boolean(wind && windSpeedKt !== null);
       const tideAvailable = Boolean(tide);
       const waveAvailable = Boolean(waveState);
       const primarySwell = usesCurrentRegional ? regional?.swell.primary ?? null : wave?.source_id === CDIP_MOP_SOURCE_ID

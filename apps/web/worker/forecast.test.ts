@@ -7,6 +7,7 @@ import {
 } from "@surf/contracts";
 import { estimateBreakingWaveHeight } from "@surf/forecast-core";
 import { buildForecastResponse, buildSynchronizedForecastResponses } from "./forecast";
+import { ktToMs } from "./wind-units";
 import type { Env } from "./index";
 import {
   forecastDisplayHorizonEnd,
@@ -937,6 +938,27 @@ describe("forecast assembly", () => {
     const roughestWindow = requireWindow(response);
     expect(roughestWindow.windDirectionDeg).toBe(145);
     expect(roughestWindow.windSpeedKt).toBeCloseTo(12, 8);
+  });
+
+  it.each([
+    { variable: 38, known: 20, expected: 38, direction: null },
+    { variable: 20, known: 38, expected: 38, direction: 90 },
+    { variable: 38, known: 38, expected: 38, direction: 90 },
+    // Both readings persist as 7.717 m/s. Compare the original knots.
+    { variable: 15.0001, known: 15, expected: 15.0001, direction: null },
+    { variable: 15, known: 6, expected: 6, direction: 90 }
+  ])("compares $variable kt variable and $known kt offshore in one OB block", async ({
+    variable, known, expected, direction
+  }) => {
+    const rows = liveRows();
+    rows.wind = [variable, known, null].map((kt, i) => ({
+      forecast_at: new Date(Date.parse(forecastAt) + i * 3_600_000).toISOString(),
+      wind_speed_ms: ktToMs(kt), original_speed_kt: kt, wind_direction_deg: i === 1 ? 90 : null
+    }));
+    const response = await buildForecastResponse(
+      env(queryDb(rows)), "obsf-north", new Date("2026-07-10T02:53:07Z"), "3h"
+    );
+    expect(requireWindow(response)).toMatchObject({ windSpeedKt: expected, windDirectionDeg: direction });
   });
 
   it("preserves first-row tie behavior while using indexed tide, wind, wave, hazard, and source-run lookups", async () => {

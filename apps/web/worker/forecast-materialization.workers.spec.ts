@@ -637,10 +637,12 @@ describe("production-shaped forecast materialization in Workerd D1", () => {
     expect(aged.recommendations?.[0]?.representative.regionalSwell).toMatchObject({ freshness: "late", freshnessMinutes: 26 * 60 });
   });
 
-  it("preserves wind filter boundaries, valid zeros and missing gusts through D1", async () => {
+  it("publishes wind boundaries, valid zeros and storms with variable bearings through D1", async () => {
+    await seedDstFallbackRows(GENERATED_AT);
     const times = stableHourlyForecastTimes(GENERATED_AT);
-    const speeds = [7, 8, 10, 0, 6];
-    const gusts = [18, 19, null, 0, 14];
+    const speeds = [7, 8, 10, 0, 6, null, 38, 6, 5, 17, 38, 21];
+    const gusts = [18, 19, null, 0, 14, null, 45, 9, 7, 24, 49, 28];
+    const directions = ["SSE", "SSE", "SSE", "E", "E", null, "VRB", "E", "E", "SW", "E", "N"];
     const created = GENERATED_AT.toISOString();
     const wind = (kt: number | null) => ({ value: kt === null ? null : kt * 1.852, unitCode: "wmoUnit:km_h-1" });
     const result = await fetchNwsContextForSpots([getSpotProfile("stinson")], {
@@ -653,7 +655,7 @@ describe("production-shaped forecast materialization in Workerd D1", () => {
         return Response.json({ properties: {
           updateTime: created, periods: speeds.map((kt, i) => ({
             startTime: times[12+i], endTime: times[13+i], windSpeed: wind(kt),
-            windGust: wind(gusts[i]!), windDirection: "SSE"
+            windGust: wind(gusts[i]!), windDirection: directions[i]
           }))
         } });
       }
@@ -664,19 +666,31 @@ describe("production-shaped forecast materialization in Workerd D1", () => {
     expect(run.recorded).toBe(true);
     const rows = await persistNwsRows(env.DB, run.id, result.rows, created, true);
     expect(rows.errors).toEqual([]);
-    const forecast = await buildForecastResponse({ DB: env.DB } as Env, "stinson", GENERATED_AT, "1h", {
-      failOnReadError: true
-    });
-    const windows = forecast.windows.slice(12, 17);
+    const published = await materializeForecastReadModelForSpot({ DB: env.DB } as Env, "stinson", GENERATED_AT);
+    expect(published).toMatchObject({ forecastRowsWritten: 2, errors: [] });
+    const models = await readModels("stinson");
+    const windows = models.get("1h")!.windows.slice(12, 24);
+    const three = models.get("3h")!;
     expect(windows.map(w => w.windSpeedKt)).toEqual(speeds);
     expect(windows.map(w => w.windGustKt)).toEqual(gusts);
-    expect(windows.map(w => w.resolution?.wind.validFrom)).toEqual(times.slice(12, 17));
-    const three = await buildForecastResponse({ DB: env.DB } as Env, "stinson", GENERATED_AT, "3h", {
-      failOnReadError: true
-    });
+    expect(windows.map(w => w.resolution?.wind.validFrom)).toEqual(
+      times.slice(12, 24).map((at, i) => speeds[i] === null ? null : at)
+    );
     expect(three.windows[4]).toMatchObject({
       windSpeedKt: 10, windGustKt: null, resolution: { wind: { validFrom: times[14] } }
     });
+    expect(windows[7]).toMatchObject({ windSpeedKt: 6, surfaceCondition: "clean", score: 100 });
+    for (const [hour, block, direction, gust, surface] of [
+      [6, 6, null, 45, "unknown"], [10, 7, 90, 49, "choppy"]
+    ] as const) {
+      for (const window of [windows[hour], three.windows[block]]) {
+        expect(window).toMatchObject({
+          windSpeedKt: 38, windGustKt: gust, windDirectionDeg: direction,
+          score: 0, qualityLabel: "poor", surfaceCondition: surface,
+          resolution: { wind: { validFrom: times[12 + hour] } }
+        });
+      }
+    }
   });
 
   it("keeps elapsed exact wind from the previous issue while preserving current-issue gaps", async () => {
