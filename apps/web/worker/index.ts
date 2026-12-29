@@ -4,7 +4,7 @@ import {
   isNorcalSpotId,
   NORCAL_SPOTS
 } from "@surf/forecast-core";
-import { CoastDateSchema, ForecastIntervalSchema, SpotIdSchema, SpotsResponseSchema } from "@surf/contracts";
+import { CoastDateSchema, ForecastIntervalSchema, OceanLayerSchema, SpotIdSchema, SpotsResponseSchema } from "@surf/contracts";
 import {
   NARRATIVE_PROTOCOL_FINGERPRINT,
   NARRATIVE_RESULT_MAX_BYTES,
@@ -27,6 +27,7 @@ import {
 import { bearerTokenMatches } from "./auth";
 import { readCoast } from "./coast-read";
 import { readBuoys } from "./buoys";
+import { readOceanGrid, refreshDueOceanGrids } from "./ocean-grid";
 import {
   getActiveMaterializedForecastFactBundlesForGeneration,
   getMaterializedForecastFactBundle,
@@ -175,6 +176,14 @@ app.get("/api/spots", (c) =>
 app.get("/api/cowells/:view", (c) => {
   const url = new URL(c.req.url);
   return cowellsPhoto(url.pathname + url.search);
+});
+
+app.get("/api/ocean/:layer", async (c) => {
+  const layer = OceanLayerSchema.safeParse(c.req.param("layer"));
+  if (!layer.success) return c.json({ error: "invalid_ocean_layer" }, 400);
+  const grid = await readOceanGrid(c.env.DB, layer.data, new Date());
+  if (!grid) return c.json({ error: "ocean_unavailable", retryable: true }, 503, { "Retry-After": "300" });
+  return c.json(grid);
 });
 
 app.get("/api/buoys", async (c) => {
@@ -810,6 +819,8 @@ app.post("/api/ingest/once", async (c) => {
   const briefSignals = logInlineIngestTerminalOutcomes(summary);
   await signalInlineForecastBriefs(c.env, briefSignals, dispatchSurfAnalysisSignal);
 
+  // Also populate the optional overlays for a local one-shot ingest.
+  await refreshDueOceanGrids(c.env, new Date());
   return c.json(summary);
 });
 
@@ -860,6 +871,10 @@ export default {
       forecastGeneratedAt: requestedAt,
       region: env.SURF_REGION
     });
+    // Always dispatch normal ingestion first. A missing or late regional
+    // chart cannot stop spot forecasts or turn a GET into a provider fetch.
+    const layers = await refreshDueOceanGrids(env, new Date(requestedAt));
+    console.log(JSON.stringify({ event: "ocean_grid_refresh", ...layers }));
   },
   async queue(batch, env) {
     if (batch.queue.endsWith("-narrative-fallback")) {
