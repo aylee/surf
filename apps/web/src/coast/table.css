@@ -267,31 +267,8 @@ tr:last-child > * {
   }
 }
 @media (max-height: 480px) and (min-width: 700px) {
-  .page-table .topline {
-    padding-top: 0;
-    flex-direction: row;
-    align-items: center;
-    gap: 12px;
-  }
-  .page-table .topline .dates {
-    width: auto;
-  }
-  .page-table .dates button {
-    white-space: nowrap;
-    padding-inline: 5px;
-  }
-  .page-table .selectspot {
-    font-size: 1.15rem;
-  }
-  .page-table .eyebrow {
-    display: none;
-  }
-  .page-table .when,
   .page-compare .when {
     min-height: 48px;
-  }
-  .page-table .timecontrols {
-    margin-top: 0;
   }
   .page-table .rowdetail {
     display: grid;
@@ -308,18 +285,9 @@ tr:last-child > * {
 }
 
 @media (max-width: 699px) {
-  .page-table .topline {
-    padding-top: 1px;
-    gap: 2px;
-  }
-  .page-table .topline .eyebrow {
-    display: none;
-  }
-  .page-table .timecontrols,
   .page-compare .timecontrols {
     margin: 0 0 6px;
   }
-  .page-table .timecontrols .when,
   .page-compare .timecontrols .when {
     min-height: 50px;
   }

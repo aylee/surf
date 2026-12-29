@@ -7,26 +7,30 @@ import {
   Table2,
   Info,
   Share,
-  Sunrise,
+  ChevronDown,
+  Undo2,
   BookOpen,
   Camera,
   ChevronRight,
 } from "lucide-react";
+import { trackView } from "../telemetry";
 import { useCoast } from "./useCoast";
 import { Atlas } from "./Atlas";
 import { Table } from "./Table";
 import { Compare } from "./Compare";
-import { defaultFilters } from "./windows";
+import { defaultFilters, recheckAt } from "./windows";
+import { powerReading } from "./Charts";
+import { WindowSummary } from "./WindowSummary";
 import { Forecast } from "./Forecast";
 import { Outlook } from "./Outlook";
 import { artFor } from "./field";
 import { clock } from "./model";
-import { dayLabel, firstLightSlot, floored } from "./timetable";
+import { dayLabel, floored } from "./timetable";
 import { SharePanel } from "./SharePanel";
 import { BreakList } from "./BreakList";
 import { Guide } from "./Guide";
 import { Alerts, Evidence, Sheet, useDetail } from "./Evidence";
-import { BreakPicker, Dates, Favorite, HourPicker, NoticeButton } from "./Controls";
+import { BreakPicker, Dates, Favorite, NoticeButton } from "./Controls";
 import {
   area,
   resolveBreak,
@@ -47,9 +51,8 @@ const Cam = lazy(() => import("./Cam"));
 
 const tabs = [
   ["Forecast", "graph", ChartSpline],
-  ["Table", "table", Table2],
   ["Compare", "compare", Columns3],
-  ["Atlas", "atlas", Map],
+  ["Map", "atlas", Map],
 ] as const;
 const checkedAt = new Intl.DateTimeFormat("en-US", {
   timeZone: "America/Los_Angeles",
@@ -112,7 +115,7 @@ export function SurfApp() {
   const [choice, choose] = useState(initial);
   const [live, followClock] = useState(() => followsClock(choice));
   const [only, setOnly] = useState(false);
-  const [filters, setFilters] = useState(defaultFilters);
+  const [filters, setFilters] = useState(choice.session?.filters ?? defaultFilters);
   const [favorites, setFavorites] = useState<string[]>(saved);
   const [now, setNow] = useState(() => new Date());
   const [refresh, request] = useState(0);
@@ -121,12 +124,7 @@ export function SurfApp() {
   const [reset, recenter] = useState(0);
   const { view, date, at, compare, stride } = choice;
   const days = useMemo(() => forecastDates(now), [now]);
-  const prefetch = view === "table" && compare && date === days[0] ? days[1] : undefined;
-  const { catalog, data, loaded, error, pending, replacing, prefetched, readDay } = useCoast(
-    date,
-    refresh,
-    prefetch,
-  );
+  const { catalog, data, loaded, error, pending, replacing, readDay } = useCoast(date, refresh);
   const slots = hoursOf(date);
   const comparison = useRef<{ entry: string; anchor?: number } | null>(null);
   const queued = useRef<(() => void) | null>(null);
@@ -135,7 +133,10 @@ export function SurfApp() {
     const s = { ...choice, ...change };
     if (change.at != null) followClock(false);
     if (s.at !== choice.at) s.unavailable = false;
-    if (s.spot !== choice.spot || s.date !== choice.date) delete s.issue;
+    if ((s.spot !== choice.spot || s.date !== choice.date) && !change.session) {
+      delete s.issue;
+      delete s.session;
+    }
     setInvalid(false);
     if (push) queued.current?.();
     if (push && location.search !== selectionUrl(s)) {
@@ -163,6 +164,7 @@ export function SurfApp() {
       followClock(followsClock(entry));
       setInvalid(false);
       setNow(new Date());
+      if (entry.session) setFilters(entry.session.filters);
       choose(entry);
       show(null);
       recenter((n) => n + 1);
@@ -185,10 +187,23 @@ export function SurfApp() {
   }, []);
   useEffect(() => {
     if (live && at !== floored(now)) {
-      choose((c) => ({ ...c, date: days[0]!, at: floored(now), issue: undefined }));
+      choose((c) => ({
+        ...c,
+        date: days[0]!,
+        at: floored(now),
+        issue: undefined,
+        session: undefined,
+      }));
     } else if (!days.includes(date)) {
       const { at, date: today } = readSelection("", now);
-      choose((c) => ({ ...c, date: today, at, unavailable: true, issue: undefined }));
+      choose((c) => ({
+        ...c,
+        date: today,
+        at,
+        unavailable: true,
+        issue: undefined,
+        session: undefined,
+      }));
       show(null);
     }
   }, [days[0], date, now, at, live]);
@@ -200,6 +215,7 @@ export function SurfApp() {
       choose((c) => ({
         ...c,
         issue: match ? c.issue : undefined,
+        session: match ? c.session : undefined,
         spot: match?.id ?? catalog.find((s) => s.id === "obsf-north")?.id ?? catalog[0]!.id,
       }));
     } else if (catalog.length || choice.unavailable) {
@@ -250,9 +266,16 @@ export function SurfApp() {
   const list = useMemo(() => dayAt(at), [dayAt, at]);
   const current = list.find((b) => b.spot.id === choice.spot) ?? list[0];
   const tab = view === "table" && compare ? "compare" : view;
+  const forecast = tab === "graph" || tab === "table";
+  const activeTab = forecast ? "graph" : tab;
+  // Once mounted, Atlas reports its own mode (breaks, buoys or ocean).
+  const surface = tab !== "atlas" ? tab : current ? undefined : "map";
+  useEffect(() => {
+    if (surface) trackView(surface);
+  }, [surface]);
   const { detail, previous, lastOutlook } = useDetail(
     current,
-    view === "graph" || modal === "evidence" || modal === "guide",
+    forecast || modal === "evidence" || modal === "guide",
     refresh,
   );
   const changeTab = (name: (typeof tabs)[number][1]) => {
@@ -286,8 +309,8 @@ export function SurfApp() {
         {tabs.map(([label, name, Icon]) => (
           <button
             key={name}
-            aria-current={tab === name ? "page" : undefined}
-            className={tab === name ? "active" : ""}
+            aria-current={activeTab === name ? "page" : undefined}
+            className={activeTab === name ? "active" : ""}
             onClick={() => changeTab(name)}
           >
             <Icon size={20} aria-hidden="true" />
@@ -322,10 +345,12 @@ export function SurfApp() {
           <Info size={20} />
           <span>Sources</span>
         </button>
-        <button aria-label="Share forecast" onClick={() => show("share")} disabled={!current}>
-          <Share size={20} />
-          <span>Share</span>
-        </button>
+        {!forecast && (
+          <button aria-label="Share forecast" onClick={() => show("share")} disabled={!current}>
+            <Share size={20} />
+            <span>Share</span>
+          </button>
+        )}
       </div>
     </header>
   );
@@ -390,7 +415,9 @@ export function SurfApp() {
         ? list.filter((b) => favorites.includes(b.spot.id))
         : list
       : [current];
-  const start = tab === "table" ? slots[0]! : at;
+  const fullDay = tab === "table" || (tab === "graph" && !!choice.session);
+  const power = current.window?.waveState?.pointPower;
+  const start = fullDay ? slots[0]! : at;
   const end = tab === "table" || tab === "graph" ? slots.at(-1)! + 3600000 : at + 3600000;
   const count = notices(scope, start, end);
   const delayed = !!data && scope.some(checkDelayed);
@@ -430,7 +457,7 @@ export function SurfApp() {
           Updating forecast and alerts… Previous forecast shown.
         </p>
       )}
-      {loadingDay && tab !== "graph" && (
+      {loadingDay && !forecast && (
         <p role="status" className="day-load">
           Loading forecast…
         </p>
@@ -440,7 +467,7 @@ export function SurfApp() {
           Unknown break. Showing {spot.name}. Dismiss
         </button>
       )}
-      {changedIssue && (
+      {changedIssue && !choice.session && (
         <button className="retry" onClick={() => go({ issue: undefined })}>
           Forecast changed since this link was created. Showing {stamp(day.generatedAt)}. Dismiss
         </button>
@@ -458,64 +485,44 @@ export function SurfApp() {
     </>
   );
   const today = days[0]!;
-  const todayDawn = firstLightSlot(slots, day?.sunPhases?.firstLight);
-  const next = date === today && todayDawn != null && floored(now) > todayDawn;
-  const dawnDate = next ? days[1]! : date;
-  const tomorrowLight =
-    detail?.sunPhases?.find((day) => day.localDate === dawnDate) ??
-    prefetched?.spots.find((s) => s.spotId === spot.id && s.sunPhases?.localDate === dawnDate)
-      ?.sunPhases;
-  const dawn = next ? firstLightSlot(hoursOf(dawnDate), tomorrowLight?.firstLight) : todayDawn;
   const guide = () => show("guide");
   const evidence = () => show("evidence");
+  const returnNow = !live && (
+    <button
+      className="return-now"
+      title="Follow the current hour"
+      onClick={(e) => {
+        if (e.detail === 0) {
+          const control =
+            tab === "atlas"
+              ? ".dock input"
+              : tab === "graph" && data && date === today
+                ? ".scrubber"
+                : ".display-modes [aria-pressed=true], .compare .scope button";
+          document.querySelector<HTMLElement>(control)?.focus({ preventScroll: true });
+        }
+        go({
+          date: today,
+          at: floored(now),
+          unavailable: false,
+          issue: undefined,
+          session: undefined,
+        });
+        followClock(true);
+      }}
+    >
+      <Undo2 size={15} /> Now
+    </button>
+  );
   const time = (
     <div className="when">
-      {tab === "graph" && <span className="outlook-label">Surf at</span>}
-      <HourPicker slots={slots} at={at} setAt={setAt} />
+      {forecast && <span className="outlook-label">Surf at</span>}
+      <time dateTime={new Date(at).toISOString()}>{clock(at, slots.length > 24)}</time>
       <span className="whenDate">
         {at < floored(now) ? "Replay" : date === today ? "Today" : dayLabel(at)}
-        <span className="ptsep"> · </span>
-        <span className="pt">PT</span>
+        {slots.length <= 24 && <span> · PT</span>}
       </span>
-      <div className="jumps">
-        {!live && (
-          <button
-            onClick={(e) => {
-              if (e.detail === 0)
-                e.currentTarget
-                  .closest(".when")
-                  ?.querySelector("select")
-                  ?.focus({ preventScroll: true });
-              go({ date: today, at: floored(now), unavailable: false, issue: undefined });
-              followClock(true);
-            }}
-          >
-            Now
-          </button>
-        )}
-        {(dawn != null || next) && tab !== "table" && (
-          <button
-            disabled={dawn == null}
-            title={
-              dawn == null
-                ? "Next first light unavailable"
-                : "First hourly forecast at or after first light · " + clock(dawn)
-            }
-            onClick={() => dawn != null && go({ date: dawnDate, at: dawn })}
-          >
-            <Sunrise size={17} /> {next ? "Next dawn" : "Dawn"}
-          </button>
-        )}
-        {tab === "table" && (
-          <div className="seg">
-            {([1, 3] as const).map((s) => (
-              <button key={s} aria-pressed={stride === s} onClick={() => go({ stride: s })}>
-                {s}h
-              </button>
-            ))}
-          </div>
-        )}
-      </div>
+      {returnNow}
     </div>
   );
   const alerts = (b: Break, t: number) => show({ id: b.spot.id, t });
@@ -529,13 +536,26 @@ export function SurfApp() {
         {view === "atlas" ? (
           <Atlas
             key={reset}
-            {...{ list, current, slots, at, setAt, pick, favorites, toggle, dates, picker, flags }}
-            switchView={changeTab}
-            evidence={() => show("evidence")}
+            {...{
+              list,
+              current,
+              slots,
+              at,
+              setAt,
+              pick,
+              favorites,
+              toggle,
+              dates,
+              picker,
+              flags,
+              refresh,
+              now,
+              returnNow,
+            }}
           />
         ) : (
           <div className={"shell page-" + tab}>
-            {tab === "graph" ? (
+            {forecast ? (
               <>
                 <div className="mast">
                   <button
@@ -548,6 +568,7 @@ export function SurfApp() {
                     <span>
                       <img key={spot.id} src={artFor(spot)} alt="" fetchPriority="high" />
                     </span>
+                    <Share size={16} className="print-share" aria-hidden="true" />
                     <svg viewBox="0 0 150 96" className="postmark" aria-hidden="true">
                       <defs>
                         <path id="stamp-place" d="M13 48a35 35 0 0 1 70 0" />
@@ -617,67 +638,106 @@ export function SurfApp() {
                         </button>
                       )}
                     </div>
+                    <div className="forecast-tools">
+                      <div className="display-modes" role="group" aria-label="Forecast display">
+                        <button
+                          aria-pressed={tab === "graph"}
+                          onClick={() => go({ view: "graph", compare: false }, true)}
+                        >
+                          <ChartSpline size={17} /> Graph
+                        </button>
+                        <button
+                          aria-pressed={tab === "table"}
+                          onClick={() => go({ view: "table", compare: false }, true)}
+                        >
+                          <Table2 size={16} /> Table
+                        </button>
+                      </div>
+                      {tab === "graph" ? (
+                        <button
+                          className="swell-toggle"
+                          onClick={() => go({ swell: !choice.swell })}
+                          aria-expanded={!!choice.swell}
+                          disabled={!data}
+                          title="Regional swell, wave power and long-period share"
+                        >
+                          Swell &amp; energy
+                          {power && !choice.swell && <span>{powerReading(power.kwPerM)} kW/m</span>}
+                          <ChevronDown size={16} />
+                        </button>
+                      ) : (
+                        <div className="seg" role="group" aria-label="Table interval">
+                          {([1, 3] as const).map((s) => (
+                            <button
+                              key={s}
+                              aria-pressed={stride === s}
+                              onClick={() => go({ stride: s })}
+                            >
+                              {s}h
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                    {choice.session && (
+                      <WindowSummary
+                        {...{ current, choice, now }}
+                        pending={pending || replacing}
+                        offline={error || +now >= recheckAt(data)}
+                        clear={() => go({ session: undefined, issue: undefined })}
+                      />
+                    )}
                   </div>
-                  {data && (
+                  {data && tab === "graph" && (
                     <Forecast
                       expanded={!!choice.swell}
-                      expand={(swell) => go({ swell })}
+                      session={choice.session}
                       history={() => show("history")}
                       {...{ current, detail, now, slots, at, setAt, evidence }}
                     />
                   )}
                 </div>
+                {data && tab === "table" && (
+                  <Table
+                    {...{ current, slots, choice, now }}
+                    select={go}
+                    alerts={alerts}
+                    hourNoticeCount={
+                      hourNotices.length !== count.length ? hourNotices.length : undefined
+                    }
+                  />
+                )}
               </>
             ) : (
               <>
                 <div className="topline">
-                  {compare ? (
-                    <h2>Compare breaks</h2>
-                  ) : (
-                    <div>
-                      <div className="eyebrow">{area(spot)}</div>
-                      {picker}
-                    </div>
-                  )}
+                  <h2>Compare breaks</h2>
                   {dates}
                 </div>
                 <div className="timecontrols">
                   {time}
                   <div className="tableflags">{flags}</div>
                 </div>
-                {compare ? (
-                  <Compare
-                    memory={comparison}
-                    readDay={readDay}
-                    {...{
-                      list,
-                      current,
-                      choice,
-                      slots,
-                      favorites,
-                      toggle,
-                      alerts,
-                      days,
-                      now,
-                      only,
-                      setOnly,
-                      filters,
-                      setFilters,
-                    }}
-                    select={go}
-                  />
-                ) : (
-                  data && (
-                    <Table
-                      {...{ current, slots, choice, now }}
-                      select={go}
-                      alerts={alerts}
-                      hourNoticeCount={
-                        hourNotices.length !== count.length ? hourNotices.length : undefined
-                      }
-                    />
-                  )
-                )}
+                <Compare
+                  memory={comparison}
+                  readDay={readDay}
+                  {...{
+                    list,
+                    current,
+                    choice,
+                    slots,
+                    favorites,
+                    toggle,
+                    alerts,
+                    days,
+                    now,
+                    only,
+                    setOnly,
+                    filters,
+                    setFilters,
+                  }}
+                  select={go}
+                />
               </>
             )}
           </div>
@@ -737,10 +797,10 @@ export function SurfApp() {
           ) : (
             <>
               <div className="eyebrow">
-                {!row && tab === "table"
+                {!row && fullDay
                   ? dayLabel(at) + " · Full day"
                   : stamp(new Date(row?.t ?? at).toISOString())}
-                {!row && tab === "graph" && " · Rest of day"}
+                {!row && tab === "graph" && !fullDay && " · Rest of day"}
                 {!row && tab === "compare" && (favoritesScope ? " · Favorites" : " · Coast")}
               </div>
               <Alerts items={items} list={subject} />

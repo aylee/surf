@@ -122,17 +122,8 @@
   font-size: clamp(11.5px, 3.4cqw, 13px);
   min-height: 33px;
 }
-.compare .keyline span {
-  text-transform: capitalize;
-}
 .compare .keyline .key-stale {
   margin-left: auto;
-  text-transform: none;
-}
-@container (max-width:374px) {
-  .compare .keyline:has(.key-stale) b span {
-    display: none;
-  }
 }
 .compare .keyline b {
   margin-right: auto;
@@ -221,9 +212,6 @@
 .compare [data-surface="choppy"] {
   --sea: #f5e5dc;
   --surface: #7f4938;
-}
-.compare .keyline svg {
-  color: var(--surface);
 }
 .compare .cell {
   position: relative;

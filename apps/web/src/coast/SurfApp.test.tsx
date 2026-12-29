@@ -193,7 +193,7 @@ describe("One clock across surfaces", () => {
     const original = { state: history.state, url: location.search };
     expect(original.url).not.toContain("issue=");
     expect(screen.queryByText(/Forecast changed/)).toBeNull();
-    fireEvent.click(within(screen.getByRole("navigation")).getByText("Atlas"));
+    fireEvent.click(within(screen.getByRole("navigation")).getByText("Map"));
     fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
     expect(sessionStorage.getItem(original.state.surfNotice)).toBe("1");
     view.unmount();
@@ -209,9 +209,8 @@ describe("One clock across surfaces", () => {
     expect(screen.queryByText(notice)).toBeNull();
     pop(null, bad);
     await screen.findByText(notice);
-    fireEvent.change(await screen.findByRole("combobox", { name: "Forecast hour" }), {
-      target: { value: String(at + 3600000) },
-    });
+    fireEvent.click(await screen.findByRole("button", { name: "1h" }));
+    fireEvent.click(screen.getByRole("button", { name: "11am" }));
     expect(screen.queryByText(notice)).toBeNull();
     expect(readSelection(location.search, now).at).toBe(at + 3600000);
   });
@@ -262,15 +261,54 @@ describe("One clock across surfaces", () => {
     history.replaceState(null, "", "/?view=graph");
     render(<SurfApp />);
     expect(await screen.findByRole("button", { name: "Field guide" })).toBeDefined();
-    expect(screen.getAllByText("Atlas")).toHaveLength(1);
+    expect(screen.getAllByText("Map")).toHaveLength(1);
     expect(screen.queryByRole("button", { name: "Now" })).toBeNull();
-    const hour = screen.getByRole("combobox", { name: "Forecast hour" });
-    fireEvent.change(hour, { target: { value: String(at + 3600000) } });
+    const nav = within(screen.getByRole("navigation"));
+    expect(nav.getAllByRole("button").map((button) => button.textContent)).toEqual([
+      "Forecast",
+      "Compare",
+      "Map",
+    ]);
+    expect(screen.queryByRole("combobox", { name: "Forecast hour" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /dawn/i })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Share forecast" })).toBeNull();
+    const hour = screen.getByRole("slider", { name: "Forecast hour on charts" });
+    fireEvent.keyDown(hour, { key: "ArrowRight" });
+    expect(hour.getAttribute("aria-valuetext")).toBe("11am PST");
     const reset = screen.getByRole("button", { name: "Now" });
     reset.focus();
     fireEvent.click(reset);
     expect(document.activeElement).toBe(hour);
-    expect(hour).toHaveProperty("value", String(at));
+    expect(hour.getAttribute("aria-valuetext")).toBe("10am PST");
+    expect(screen.queryByRole("button", { name: "Now" })).toBeNull();
+  });
+
+  it("shows three real surface samples on a break card and returns the map to the live hour", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(now);
+    const day = fixture();
+    const rows = day.spots[0]!.windows;
+    rows[12]!.surfaceCondition = "fair";
+    rows[16]!.sourceStatus.wind = "stale";
+    vi.stubGlobal("fetch", async (url: string) =>
+      Response.json(url.includes("spots") ? catalog : day),
+    );
+    history.replaceState(null, "", "/?view=map&at=" + iso(1));
+    const { container } = render(<SurfApp />);
+    const hour = await screen.findByRole("slider", { name: "Forecast hour" });
+    expect(hour.getAttribute("aria-valuetext")).toBe("11am PST");
+    const card = container.querySelector(".loc.current .loc-pick")!;
+    expect(card.querySelector("img")?.getAttribute("src")).toContain("/prints/");
+    expect(
+      [...card.querySelectorAll(".day-samples span[title]")].map((e) => e.getAttribute("title")),
+    ).toEqual(["8am · clean", "12pm · fair", "4pm · unknown"]);
+    expect(card.textContent).toContain("3–4 ft @ 10 s");
+    expect(card.textContent).toContain("0 kt Calm");
+    expect(card.querySelector(".condition")?.textContent).toBe("clean");
+    expect(container.querySelector(".legend")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Now" }));
+    expect(hour.getAttribute("aria-valuetext")).toBe("10am PST");
+    expect(document.activeElement).toBe(hour);
     expect(screen.queryByRole("button", { name: "Now" })).toBeNull();
   });
 
@@ -289,7 +327,7 @@ describe("One clock across surfaces", () => {
     };
     const forecast = (index: number) => (
       <Forecast current={{ spot, window: day.windows[index], day }} slots={hoursOf(date)} at={hoursOf(date)[index]!} now={now}
-        expanded expand={vi.fn()} setAt={vi.fn()} evidence={vi.fn()} history={vi.fn()} />
+        expanded setAt={vi.fn()} evidence={vi.fn()} history={vi.fn()} />
     );
     const { container, rerender } = render(forecast(10));
     expect(screen.getByText(/modeled outside the cove/)).toBeTruthy();
@@ -323,9 +361,10 @@ describe("One clock across surfaces", () => {
     vi.stubGlobal("fetch", async (url: string) => Response.json(url.includes("spots") ? catalog : day));
     history.replaceState(null, "", "/?spot=obsf-north&view=graph&at=" + iso(0));
     const { container } = render(<SurfApp />);
-    const toggle = await screen.findByRole("button", { name: "Swell lines" });
+    const toggle = await screen.findByRole("button", { name: /Swell & energy/ });
     expect(container.querySelectorAll(".trace")).toHaveLength(3);
     expect(screen.queryByText("Wave power")).toBeNull();
+    expect(toggle.textContent).toContain("24.2 kW/m");
     fireEvent.click(toggle);
     await waitFor(() => expect(readSelection(location.search, now).swell).toBe(true));
     expect(screen.getByText("CDIP SF043")).toBeTruthy();
@@ -356,9 +395,8 @@ describe("One clock across surfaces", () => {
     const banner = await screen.findByText(/Coastal Flood Warning/);
     expect(banner.textContent).not.toContain("10am");
     expect(screen.queryByRole("button", { name: /notices at/ })).toBeNull();
-    fireEvent.change(screen.getByRole("combobox", { name: "Forecast hour" }), {
-      target: { value: String(at + 3600000) },
-    });
+    fireEvent.click(screen.getByRole("button", { name: "1h" }));
+    fireEvent.click(screen.getByRole("button", { name: "11am" }));
     expect(screen.getByText(/Coastal Flood Warning/)).toBeDefined();
     fireEvent.click(screen.getByRole("button", { name: "6 notices at 11am" }));
     const alerts = await screen.findByRole("dialog", { name: "NWS alerts" });
@@ -382,13 +420,13 @@ describe("One clock across surfaces", () => {
     );
     history.replaceState(null, "", "/?view=graph&interval=3h");
     render(<SurfApp />);
-    await screen.findByRole("combobox", { name: "Forecast hour" });
+    await screen.findByRole("slider", { name: "Forecast hour on charts" });
     const arrows = document.querySelectorAll(".winddir");
     for (const [hour, , toward] of directions)
       expect(arrows[hour / 3]?.querySelector("svg")?.style.transform).toBe(
         "rotate(" + toward + "deg)",
       );
-    fireEvent.click(within(screen.getByRole("navigation")).getByText("Table"));
+    fireEvent.click(screen.getByRole("button", { name: "Table" }));
     for (const [hour, , toward] of directions) {
       const cell = screen.getByRole("button", { name: clock(Date.parse(iso(hour - 10))) });
       expect(
@@ -412,6 +450,14 @@ describe("One clock across surfaces", () => {
     fireEvent.click(print);
     await screen.findByRole("dialog", { name: "Share forecast" });
     expect(screen.getByRole("button", { name: "Copy forecast link" })).toBeDefined();
+    fireEvent.click(screen.getByText("Connect an agent"));
+    expect(screen.getByText(/Forecast tools are read-only/)).toBeDefined();
+    expect(screen.getByText("send_feedback").parentElement?.textContent).toContain(
+      "missing or misleading",
+    );
+    expect(screen.getByRole("button", { name: "Copy MCP address" })).toBeDefined();
+    expect(screen.getByRole("button", { name: "Copy question" })).toBeDefined();
+    expect(screen.getByRole("button", { name: "Copy session search" })).toBeDefined();
     fireEvent.click(screen.getByRole("button", { name: "Close" }));
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(location.search).toBe(before);
@@ -431,6 +477,49 @@ describe("One clock across surfaces", () => {
     expect(link.searchParams.get("at")).toBe(iso(0));
     expect(link.searchParams.has("issue")).toBe(false);
   });
+  it.each([
+    ["Map", "graph"],
+    ["Compare", "graph"],
+    ["Graph", "graph"],
+    ["Table", "table"],
+  ] as const)(
+    "shares a visible window from %s without changing the sender’s view",
+    async (via, view) => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(now);
+      vi.stubGlobal("scrollTo", vi.fn());
+      vi.stubGlobal("fetch", async (url: string) =>
+        Response.json(url.includes("spots") ? catalog : fixture()),
+      );
+      const writeText = vi.fn();
+      vi.stubGlobal("navigator", { clipboard: { writeText } });
+      const linked = {
+        ...readSelection("?view=graph&at=" + iso(1) + "&issue=" + iso(-2), now),
+        session: {
+          start: Date.parse(iso(1)),
+          end: Date.parse(iso(3)),
+          filters: { ...defaultFilters, wind: 12 },
+        },
+      };
+      history.replaceState(null, "", "/" + selectionUrl(linked));
+      render(<SurfApp />);
+      await screen.findByRole("button", { name: "Clear shared window" });
+      const other = via === "Map" || via === "Compare";
+      fireEvent.click(screen.getByRole("button", { name: via }));
+      const before = location.search;
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: other ? "Share forecast" : /Share an illustrated forecast/,
+        }),
+      );
+      expect(screen.getByRole("dialog").textContent).toContain("Wed, Dec 23 · 11am–1pm PT");
+      fireEvent.click(screen.getByRole("button", { name: "Copy forecast link" }));
+      await screen.findByText("Copied");
+      const url = new URL(writeText.mock.calls[0]![0]);
+      expect(readSelection(url.search, now)).toMatchObject({ ...linked, view, compare: false });
+      expect(location.search).toBe(before);
+    },
+  );
   it("labels elapsed selections as model replays and clears the label on Now", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(now);
@@ -486,7 +575,7 @@ describe("One clock across surfaces", () => {
     const refreshed = render(<SurfApp />);
     const hour = () => new URLSearchParams(location.search).get("at");
     await waitFor(() => expect(hour()).toBe(iso(3)));
-    fireEvent.click(within(screen.getByRole("navigation")).getByText("Table"));
+    fireEvent.click(within(screen.getByRole("navigation")).getByText("Forecast"));
     vi.setSystemTime(new Date(iso(4)));
     act(() => {
       history.replaceState(original.state, "", original.url);
@@ -758,15 +847,23 @@ describe("One clock across surfaces", () => {
       spot: "obsf-central",
       stride: 1,
     });
-    fireEvent.click(nav.getByText("Forecast"));
+    expect(nav.getByText("Forecast").getAttribute("aria-current")).toBe("page");
+    expect(screen.queryByRole("button", { name: "Share forecast" })).toBeNull();
+    const outlook = screen.getByRole("region", { name: /Five-day surf estimates/ });
+    const card = screen.getByRole("button", { name: /Share an illustrated forecast for/ });
+    fireEvent.click(screen.getByRole("button", { name: "Graph" }));
     expect(screen.getByRole("slider").getAttribute("aria-valuetext")).toBe("10am PST");
-    fireEvent.click(nav.getByText("Atlas"));
+    expect(screen.getByRole("region", { name: /Five-day surf estimates/ })).toBe(outlook);
+    expect(screen.getByRole("button", { name: /Share an illustrated forecast for/ })).toBe(card);
+    expect(readSelection(location.search, now).view).toBe("graph");
+    fireEvent.click(nav.getByText("Map"));
     expect(screen.getByRole("slider").getAttribute("aria-valuetext")).toBe("10am PST");
     expect(fetch.mock.calls.map(([url]) => url)).toEqual([
       "/api/spots",
       "/api/coast?date=" + date,
-      "/surf/relief/obsf-central.bin",
+      "/api/forecast/obsf-north?interval=1h",
       "/api/forecast/obsf-central?interval=1h",
+      "/surf/relief/obsf-central.bin",
     ]);
   });
   it("shows sources only from the same forecast issue as the page", async () => {
@@ -799,7 +896,7 @@ describe("One clock across surfaces", () => {
     await waitFor(() => expect(screen.queryByText("Checking sources…")).toBeNull());
     expect(screen.queryByText(/Matching issue unavailable/)).toBeNull();
   });
-  it("waits for tomorrow’s first light on cold Compare, even when switching breaks", async () => {
+  it("only loads future dates on demand and reuses a completed window search in Compare", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(now);
     const today = fixture(),
@@ -832,24 +929,23 @@ describe("One clock across surfaces", () => {
     );
     vi.stubGlobal("fetch", fetch);
     const { container } = render(<SurfApp />);
-    const button = await screen.findByRole("button", { name: "Next dawn" });
-    expect(button.hasAttribute("disabled")).toBe(true);
-    expect(screen.queryByRole("button", { name: "Dawn" })).toBeNull();
+    const open = await screen.findByRole("button", { name: "Find windows" });
+    expect(screen.queryByRole("button", { name: /dawn/i })).toBeNull();
+    expect(fetch.mock.calls.filter(([url]) => url.includes("/api/coast"))).toHaveLength(1);
     fireEvent.click(container.querySelectorAll(".breakname")[1]!);
-    fireEvent.click(screen.getByRole("button", { name: "Find windows" }));
+    fireEvent.click(open);
     await waitFor(() =>
       expect(fetch.mock.calls.some(([url]) => url.includes("2026-12-25"))).toBe(true),
     );
     expect(fetch.mock.calls.filter(([url]) => url.includes(tomorrow.date))).toHaveLength(1);
+    await act(() => finish(Response.json(tomorrow)));
+    await waitFor(() => expect(document.querySelector(".total")?.textContent).not.toMatch(/Checking/));
     fireEvent.click(screen.getByRole("button", { name: "Close" }));
-    // Closing the search must not cancel the shared dawn request.
-    finish(Response.json(tomorrow));
-    await waitFor(() => expect(button.hasAttribute("disabled")).toBe(false));
-    fireEvent.click(button);
+    fireEvent.click(screen.getByRole("button", { name: /Thu 24/ }));
     await waitFor(() =>
       expect(readSelection(location.search, now)).toMatchObject({
         date: tomorrow.date,
-        at: Date.parse(iso(21)),
+        at: Date.parse(iso(24)),
         spot: "obsf-central",
       }),
     );
@@ -907,7 +1003,7 @@ describe("One clock across surfaces", () => {
     vi.stubGlobal("fetch", fetch);
     render(<SurfApp />);
     const open = await screen.findByRole("button", { name: "Find windows" });
-    await waitFor(() => expect(reads.size).toBe(2));
+    expect(reads.size).toBe(1);
     fireEvent.click(open);
     const retry = await screen.findByRole("button", { name: "Retry" });
     expect(Array.from(reads.values())).toEqual([1, 1, 1, 1, 1]);
@@ -1150,7 +1246,7 @@ describe("One clock across surfaces", () => {
       expect(result.current.data?.date).toBe(date);
     },
   );
-  it("asks only once for a failed prefetch while the catalog is delayed", async () => {
+  it("shares a failed search read while the catalog is delayed and never prefetches", async () => {
     const tomorrow = "2026-12-24";
     let updating = false,
       reads = 0;
@@ -1165,19 +1261,26 @@ describe("One clock across surfaces", () => {
       if (++reads > 1) return new Promise<Response>(() => {});
       return new Response(null, { status: 503 });
     });
-    const { result, rerender } = renderHook((n: number) => useCoast(date, n, tomorrow), {
+    const { result, rerender } = renderHook((n: number) => useCoast(date, n), {
       initialProps: 0,
     });
-    await waitFor(() => expect(result.current.prefetched?.date).toBe(tomorrow));
+    await waitFor(() => expect(result.current.data?.date).toBe(date));
+    const search = () => result.current.readDay(tomorrow, new AbortController().signal);
+    await act(async () => {
+      expect((await search()).date).toBe(tomorrow);
+    });
     updating = true;
     rerender(1);
     await act(async () => {
       await result.current.readDay(date, new AbortController().signal);
     });
-    await waitFor(() => expect(reads).toBe(1));
-    expect(result.current.prefetched).toBeUndefined();
+    expect(reads).toBe(0);
+    await act(async () => {
+      const results = await Promise.allSettled([search(), search()]);
+      expect(results.map((r) => r.status)).toEqual(["rejected", "rejected"]);
+      deliver(Response.json(catalog));
+    });
     expect(reads).toBe(1);
-    deliver(Response.json(catalog));
   });
   it("keeps a checked day when the finder times out before reaching it", async () => {
     vi.stubGlobal("fetch", async (url: string) =>
@@ -1274,7 +1377,7 @@ describe("Optional Apple basemap", () => {
     expect(script()).toBeNull();
     vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
     vi.setSystemTime(now);
-    fireEvent.click(screen.getByText("Atlas"));
+    fireEvent.click(screen.getByText("Map"));
     expect(view.container.querySelector(".geo")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Satellite" })).toBeNull();
     return view;
@@ -1342,7 +1445,7 @@ describe("Optional Apple basemap", () => {
   it("ignores a stale mount and frames a warm map at the actual mobile size", async () => {
     await openAtlas();
     const nav = within(screen.getByRole("navigation"));
-    fireEvent.click(nav.getByText("Table"));
+    fireEvent.click(nav.getByText("Compare"));
     const created = vi.fn(),
       destroy = vi.fn();
     const sdk = Object.assign(new EventTarget(), {
@@ -1366,12 +1469,12 @@ describe("Optional Apple basemap", () => {
       new DOMRect(0, 0, 390, 530),
     );
     await act(async () => {
-      fireEvent.click(nav.getByText("Atlas"));
+      fireEvent.click(nav.getByText("Map"));
     });
     expect(created).toHaveBeenCalledOnce();
     expect(created.mock.calls[0]![0].region.span.latitudeDelta).toBeCloseTo(0.597);
     expect(sdk.init).toHaveBeenCalledOnce();
-    fireEvent.click(nav.getByText("Table"));
+    fireEvent.click(nav.getByText("Compare"));
     expect(destroy).toHaveBeenCalledOnce();
   });
 
@@ -1477,6 +1580,40 @@ describe("Optional Apple basemap", () => {
     expect(selected()).toContain("Central, Wind 12 knots");
     expect(container.querySelectorAll(".pin")).toHaveLength(1);
     fireEvent.click(satellite);
+    vi.mocked(fetch).mockResolvedValueOnce(
+      Response.json({
+        asOf: now,
+        stations: [
+          {
+            stationId: "46026",
+            name: "San Francisco",
+            lat: 37.75,
+            lon: -122.838,
+            sourceUrl: "https://www.ndbc.noaa.gov/station_page.php?station=46026",
+            status: "fresh",
+            observedAt: iso(0),
+            waveHeightFt: 6,
+            dominantPeriodSec: 12,
+            meanWaveDirectionDeg: 280,
+            windStatus: "missing",
+            windObservedAt: null,
+            windSpeedKt: null,
+            windDirectionDeg: null,
+            windGustKt: null,
+          },
+        ],
+      }),
+    );
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Buoys" }));
+    });
+    expect(project).toHaveBeenCalledWith({ latitude: 37.75, longitude: -122.838 });
+    expect(selected()).toContain("46026, Waves 6 ft");
+    expect(circle()?.getAttribute("cx")).toBe("450");
+    expect(map.mapType).toBe("satellite");
+    fireEvent.click(screen.getByRole("button", { name: "Breaks" }));
+    expect(selected()).toContain("Central, Wind 12 knots");
+    expect(screen.getByRole("slider").getAttribute("aria-valuetext")).toBe("11am PST");
     expect(maps).toHaveLength(1);
     act(() => {
       sdk.dispatchEvent(new Event("error"));
@@ -1488,9 +1625,9 @@ describe("Optional Apple basemap", () => {
     expect(screen.getByRole("slider").getAttribute("aria-valuetext")).toBe("11am PST");
     expect(destroy).toHaveBeenCalledOnce();
     const nav = within(screen.getByRole("navigation"));
-    fireEvent.click(nav.getByText("Table"));
+    fireEvent.click(nav.getByText("Compare"));
     await act(async () => {
-      fireEvent.click(nav.getByText("Atlas"));
+      fireEvent.click(nav.getByText("Map"));
     });
     expect(maps).toHaveLength(1);
     expect(screen.getByText(/Illustrative map/)).toBeTruthy();

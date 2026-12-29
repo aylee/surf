@@ -1,7 +1,7 @@
-import { ChevronDown, Clock3, Flag, Star } from "lucide-react";
+import { ChevronDown, Flag, Star } from "lucide-react";
 import type { ApiSpot, CoastWindow } from "@surf/contracts";
 import { cardinalDirection, surfHeightRange } from "../forecast-view";
-import { clock, noticeLabel, windArrow, zone, type Notice } from "./model";
+import { noticeLabel, windArrow, zone, type Notice } from "./model";
 
 export function Arrow({ from }: { from?: number | null }) {
   if (from == null) return null;
@@ -86,30 +86,6 @@ export function Dates({
         </button>
       ))}
     </div>
-  );
-}
-export function HourPicker({
-  slots,
-  at,
-  setAt,
-}: {
-  slots: number[];
-  at: number;
-  setAt: (n: number) => void;
-}) {
-  return (
-    <label className="timeselect">
-      <Clock3 size={16} />
-      {clock(at, slots.length > 24)}
-      <ChevronDown size={16} />
-      <select aria-label="Forecast hour" value={at} onChange={(e) => setAt(Number(e.target.value))}>
-        {slots.map((t) => (
-          <option key={t} value={t}>
-            {clock(t, slots.length > 24)} {slots.length === 24 ? "PT" : ""}
-          </option>
-        ))}
-      </select>
-    </label>
   );
 }
 export function NoticeButton({

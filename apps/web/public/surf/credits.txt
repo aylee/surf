@@ -8,6 +8,12 @@ Coastal polygons adapted from the California Department of Technology / NOAA CUS
 https://services3.arcgis.com/uknczv4rpevve42E/ArcGIS/rest/services/California_Cartographic_Coastal_Polygons/FeatureServer
 Roads, parks and labels are illustrative. This map is unsuitable for navigation.
 
+Regional ocean charts use PacIOOS WaveWatch III and NCEP GFS 10 m wind.
+https://pae-paha.pacioos.hawaii.edu/erddap/griddap/ww3_global.html
+https://pae-paha.pacioos.hawaii.edu/erddap/griddap/ncep_global.html
+Regional coastline simplified from Natural Earth 1:10m land, v5.1.1 (public domain).
+https://www.naturalearthdata.com/downloads/10m-physical-vectors/10m-land/
+
 The fourteen break illustrations were made for Surf with OpenAI ImageGen.
 They interpret local landscapes.
 

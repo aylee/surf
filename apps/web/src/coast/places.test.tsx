@@ -2,11 +2,11 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { useState } from "react";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { webcrypto } from "node:crypto";
 import { morningPath, NORCAL_SPOTS } from "@surf/forecast-core";
-import type { CoastWindow } from "@surf/contracts";
+import type { BuoyStation, CoastWindow, OceanGrid, OceanLayer } from "@surf/contracts";
 import { Atlas, pinLabel, pinLayout } from "./Atlas";
 import { CoastView } from "./CoastView";
 import { Sheet } from "./Evidence";
@@ -91,6 +91,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
@@ -302,7 +303,7 @@ describe("CDIP markers on the bundled NOAA terrain", () => {
   });
 });
 
-function MapTest() {
+function MapTest({ now = new Date(at) }: { now?: Date }) {
   const [id, pick] = useState("obsf-central");
   return (
     <>
@@ -316,8 +317,8 @@ function MapTest() {
         favorites={["bolinas", "linda-mar", "jacks"]}
         setAt={noop}
         toggle={noop}
-        switchView={noop}
-        evidence={noop}
+        now={now}
+        refresh={0}
         dates={null}
         flags={null}
         picker={null}
@@ -325,6 +326,189 @@ function MapTest() {
     </>
   );
 }
+const station: BuoyStation = {
+  stationId: "46026",
+  name: "San Francisco",
+  lat: 37.75,
+  lon: -122.838,
+  sourceUrl: "https://www.ndbc.noaa.gov/station_page.php?station=46026",
+  status: "fresh",
+  observedAt: new Date(at - 60 * 60_000).toISOString(),
+  waveHeightFt: 7.2,
+  dominantPeriodSec: 13,
+  meanWaveDirectionDeg: 270,
+  windStatus: "fresh",
+  windObservedAt: new Date(at).toISOString(),
+  windSpeedKt: 14,
+  windGustKt: 19,
+  windDirectionDeg: 180,
+};
+it("keeps real-time offshore waves and wind separate from forecasts and ages each clock", async () => {
+  const bar = {
+    ...station,
+    stationId: "46237",
+    name: "Bar",
+    lon: -122.6318,
+    sourceUrl: "https://www.ndbc.noaa.gov/station_page.php?station=46237",
+    windStatus: "missing",
+    windObservedAt: null,
+    windSpeedKt: null,
+    windDirectionDeg: null,
+    windGustKt: null,
+  };
+  const read = vi.fn(async () => Response.json({ asOf: new Date(at), stations: [station, bar] }));
+  vi.stubGlobal("fetch", read);
+  const { rerender } = render(<MapTest />);
+  expect(read).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Buoys" }));
+  fireEvent.click(await screen.findByRole("button", { name: /46026, Waves 7.2 ft/ }));
+  expect(screen.getByRole("link", { name: /San Francisco · NOAA 46026/ })).toBeTruthy();
+  expect(read).toHaveBeenCalledWith("/api/buoys", expect.objectContaining({ cache: "no-store" }));
+  expect(screen.queryByRole("slider")).toBeNull();
+  expect(screen.queryByLabelText("Coastal forecast map")).toBeNull();
+  const chart = within(screen.getByLabelText("Coastal buoy map"));
+  expect(
+    chart.getByRole("button", { name: /46026, Waves 7.2 ft, observed Dec 23, 6:00 AM PST/ }),
+  ).toBeTruthy();
+  expect(screen.getByRole("status").textContent).toContain("7.2 ft @ 13 s W");
+  fireEvent.click(screen.getByRole("button", { name: "Wind" }));
+  fireEvent.click(chart.getByRole("button", { name: /46237, Wind unavailable/ }));
+  expect(screen.getByRole("link").getAttribute("href")).toBe(bar.sourceUrl);
+  expect(screen.getByRole("status").textContent).toContain("WindUnavailable");
+  fireEvent.click(
+    chart.getByRole("button", { name: /46026, Wind 14 kt, observed Dec 23, 7:00 AM PST/ }),
+  );
+  rerender(<MapTest now={new Date(at + 61 * 60_000)} />);
+  expect(screen.getByRole("status").textContent).toContain("WavesLate");
+  expect(screen.getByRole("status").textContent).toContain("14 kt S, gust 19 kt");
+  rerender(<MapTest now={new Date(at + 121 * 60_000)} />);
+  expect(chart.getByRole("button", { name: /46026, Wind Late/ })).toBeTruthy();
+  expect(screen.getByRole("status").textContent).not.toContain("14 kt");
+  expect(read).toHaveBeenCalledOnce();
+  fireEvent.click(screen.getByRole("button", { name: "Breaks" }));
+  expect(screen.getByRole("slider").getAttribute("aria-valuetext")).toBe("7am PST");
+  expect(screen.getByLabelText("Coastal forecast map")).toBeTruthy();
+});
+
+it("rejects a mismatched station URL and retries the buoy feed without disturbing breaks", async () => {
+  const read = vi
+    .fn()
+    .mockResolvedValueOnce(
+      Response.json({
+        asOf: new Date(at),
+        stations: [{ ...station, sourceUrl: "https://example.org" }],
+      }),
+    )
+    .mockResolvedValueOnce(Response.json({ asOf: new Date(at), stations: [station] }));
+  vi.stubGlobal("fetch", read);
+  render(<MapTest />);
+  fireEvent.click(screen.getByRole("button", { name: "Buoys" }));
+  const retry = await screen.findByRole("button", { name: "Retry" });
+  expect(screen.queryByRole("link")).toBeNull();
+  fireEvent.click(retry);
+  expect((await screen.findByRole("link")).getAttribute("href")).toBe(station.sourceUrl);
+  expect(read).toHaveBeenCalledTimes(2);
+});
+
+function grid(layer: OceanLayer): OceanGrid {
+  return {
+    layer,
+    fetchedAt: new Date(at - 3 * 3600_000).toISOString(),
+    frames: Array.from({ length: 17 }, (_, i) => ({
+      validAt: new Date(at + (i - 1) * 3 * 3600_000).toISOString(),
+      values: Array.from({ length: 270 }, (_, n) => (n === 0 && i === 2 ? null : i * 2.5)),
+      directions: Array.from({ length: 270 }, (_, n) =>
+        n === 0 && i === 2 ? null : layer === "wind" ? 180 : 270,
+      ),
+    })),
+  };
+}
+
+it("inspects actual grid cells and steps through forecast frames without changing the break time", async () => {
+  const read = vi.fn(async (path: string) =>
+    Response.json(grid(path.endsWith("/wind") ? "wind" : "waves")),
+  );
+  vi.stubGlobal("fetch", read);
+  const { container } = render(<MapTest />);
+  fireEvent.click(screen.getByRole("button", { name: "Ocean" }));
+  const field = await screen.findByRole("grid");
+  const time = screen.getByRole("slider", { name: "Ocean forecast time" }) as HTMLInputElement;
+  expect(read.mock.calls.map(([path]) => path)).toEqual(["/api/ocean/waves"]);
+  expect(time.max).toBe("16");
+  expect(time.value).toBe("1");
+  expect(time.getAttribute("aria-valuetext")).toContain("7:00 AM PST");
+  expect(screen.getByRole("button", { name: "Play ocean forecast" })).toBeTruthy();
+  const corner = container.querySelector("#ocean-cell-0")!;
+  expect(corner.getAttribute("aria-label")).toBe("41.0°N 129.0°W, 2.5 ft from W");
+  expect(corner.querySelector("path")?.getAttribute("transform")).toBe("rotate(90)");
+  fireEvent.click(corner);
+  expect(field.getAttribute("aria-activedescendant")).toBe(corner.id);
+  fireEvent.keyDown(field, { key: "ArrowLeft" });
+  expect(field.getAttribute("aria-activedescendant")).toBe(corner.id);
+  fireEvent.click(screen.getByRole("button", { name: "Next 3 hours" }));
+  expect(time.value).toBe("2");
+  expect(corner.querySelector("path")).toBeNull();
+  expect(screen.getByText("Unavailable")).toBeTruthy();
+  fireEvent.keyDown(field, { key: "ArrowDown" });
+  expect(field.getAttribute("aria-activedescendant")).toBe("ocean-cell-18");
+  expect(screen.getByText("40.5°N 129.0°W")).toBeTruthy();
+  fireEvent.change(time, { target: { value: "14" } });
+  fireEvent.click(screen.getByRole("button", { name: "Wind" }));
+  await screen.findByRole("grid", { name: /Wind at 10 m/ });
+  const windTime = screen.getByRole("slider") as HTMLInputElement;
+  expect(windTime.value).toBe("14");
+  expect(container.querySelector("#ocean-cell-18 path")?.getAttribute("transform")).toBe(
+    "rotate(0)",
+  );
+  expect(read.mock.calls.map(([path]) => path)).toEqual(["/api/ocean/waves", "/api/ocean/wind"]);
+  vi.useFakeTimers();
+  fireEvent.click(screen.getByRole("button", { name: "Play ocean forecast" }));
+  act(() => vi.advanceTimersByTime(800));
+  expect(windTime.value).toBe("15");
+  fireEvent.click(screen.getByRole("button", { name: "Pause ocean forecast" }));
+  act(() => vi.advanceTimersByTime(1600));
+  expect(windTime.value).toBe("15");
+  fireEvent.click(screen.getByRole("button", { name: "Play ocean forecast" }));
+  act(() => vi.advanceTimersByTime(800));
+  expect(windTime.value).toBe("16");
+  expect(screen.getByRole("button", { name: "Play ocean forecast" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Breaks" }));
+  expect(screen.getByRole("slider").getAttribute("aria-valuetext")).toBe("7am PST");
+});
+
+it("accepts a new ocean field that arrived between minute ticks", async () => {
+  const fresh = { ...grid("waves"), fetchedAt: new Date(at + 10_000).toISOString() };
+  vi.spyOn(Date, "now").mockReturnValue(at + 15_000);
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json(fresh)));
+  render(<MapTest />);
+  fireEvent.click(screen.getByRole("button", { name: "Ocean" }));
+  expect(await screen.findByRole("grid")).toBeTruthy();
+});
+
+it("keeps other modes reachable when an ocean layer fails and expires old data in an open tab", async () => {
+  const read = vi
+    .fn()
+    .mockResolvedValueOnce(new Response(null, { status: 503 }))
+    .mockResolvedValueOnce(Response.json(grid("wind")))
+    .mockResolvedValueOnce(Response.json(grid("waves")));
+  vi.stubGlobal("fetch", read);
+  const { rerender } = render(<MapTest />);
+  fireEvent.click(screen.getByRole("button", { name: "Ocean" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
+  const retry = await screen.findByRole("button", { name: "Retry" });
+  expect(screen.queryByRole("grid")).toBeNull();
+  fireEvent.click(retry);
+  await screen.findByRole("grid");
+  expect(read).toHaveBeenCalledTimes(3);
+  rerender(<MapTest now={new Date(at + 4 * 3600_000)} />);
+  expect(screen.getByText(/Update delayed/)).toBeTruthy();
+  rerender(<MapTest now={new Date(at + 10 * 3600_000)} />);
+  expect(screen.queryByRole("grid")).toBeNull();
+  expect(screen.getByRole("status").textContent).toContain("expired");
+  fireEvent.click(screen.getByRole("button", { name: "Breaks" }));
+  expect(screen.getByLabelText("Coastal forecast map")).toBeTruthy();
+});
+
 it("keeps map labels apart even with all breaks in view and satellite attribution", () => {
   for (const [width, height, minTop, bottom] of [
     [320, 418, 78, 217],
@@ -437,7 +621,6 @@ it.each([
   render(
     <Forecast
       expanded
-      expand={noop}
       current={{ ...site(id), window: w }}
       slots={slots}
       at={at}

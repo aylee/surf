@@ -14,20 +14,12 @@
   font-weight: 200 800;
   font-display: swap;
 }
-.selectspot,
-.timeselect {
+.selectspot {
   position: relative;
   display: inline-flex;
   align-items: center;
   gap: 9px;
   min-width: 0;
-}
-.timeselect select {
-  position: absolute;
-  opacity: 0;
-  inset: 0;
-  width: 100%;
-  height: 100%;
 }
 
 * {
@@ -113,8 +105,7 @@ a {
   -webkit-tap-highlight-color: transparent;
 }
 :focus-visible,
-.selectspot:focus-within,
-.timeselect:focus-within {
+.selectspot:focus-within {
   outline: 3px solid #188980;
   outline-offset: 3px;
 }
@@ -154,17 +145,14 @@ a {
 .navend,
 nav,
 .spotname,
-.actionline,
 .lochead,
 .topline,
 .dates,
 .seg,
 .layers,
-.legend,
 .under,
 .modalhead,
 .when,
-.jumps,
 .timecontrols,
 .mapactions {
   display: flex;
@@ -284,41 +272,23 @@ nav button.active {
   min-height: 72px;
   gap: 13px;
 }
-.timeselect {
-  min-height: 44px;
-  letter-spacing: -0.045em;
+.when time {
+  letter-spacing: -0.04em;
   line-height: 1;
-  gap: 4px;
   font-size: 1.42rem;
   font-weight: 610;
-}
-.timeselect svg:first-child {
-  display: none;
-}
-.timeselect svg {
-  height: 17px;
-  width: 17px;
-  stroke-width: 1.9;
-  color: inherit;
+  white-space: nowrap;
 }
 .whenDate,
-.jumps {
+.return-now {
   color: var(--muted);
   font-size: 0.86rem;
 }
-.jumps {
+.return-now {
   margin-left: auto;
-  font-weight: 600;
-  gap: 18px;
-}
-.jumps button {
+  color: var(--blue);
   min-height: 44px;
   min-width: 44px;
-  border-radius: 4px;
-}
-.jumps > button {
-  color: var(--blue);
-  padding: 0;
   font-weight: 540;
 }
 .seg {
@@ -332,7 +302,7 @@ nav button.active {
 .timecontrols .when {
   gap: 16px;
 }
-.timecontrols .jumps {
+.timecontrols .return-now {
   margin-left: 12px;
 }
 .empty {
@@ -369,7 +339,7 @@ nav button.active {
   .timecontrols {
     margin-top: 10px;
   }
-  .timecontrols .jumps {
+  .timecontrols .return-now {
     margin: 0 0 0 auto;
   }
   .timecontrols .when {
@@ -406,7 +376,7 @@ nav button.active {
     position: fixed;
     inset: auto 0 0;
     display: grid;
-    grid-template-columns: repeat(4, 1fr);
+    grid-template-columns: repeat(3, 1fr);
     width: 100%;
     height: var(--bottom);
     padding-bottom: env(safe-area-inset-bottom);
@@ -441,13 +411,6 @@ nav button.active {
   .selectspot {
     gap: 4px;
   }
-  .jumps {
-    font-size: 0.86rem;
-    gap: 12px;
-  }
-  .timeselect select {
-    font-size: 1rem;
-  }
   .when {
     min-height: 58px;
     gap: 7px;
@@ -479,15 +442,6 @@ nav button.active {
 @media (max-width: 370px) {
   :root {
     --gutter: 14px;
-  }
-  .page-table .whenDate {
-    line-height: 1.15;
-  }
-  .page-table .whenDate .ptsep {
-    display: none;
-  }
-  .page-table .whenDate .pt {
-    display: block;
   }
   .topline .dates button {
     font-size: 0.75rem;
@@ -597,8 +551,7 @@ nav button.active {
   .shell {
     padding-top: 6px;
   }
-  .page-compare .timecontrols,
-  .page-table .timecontrols {
+  .page-compare .timecontrols {
     display: flex;
     margin: 0;
     gap: 8px;
@@ -606,8 +559,7 @@ nav button.active {
   .timecontrols .when {
     min-height: 46px;
   }
-  .page-compare .topline .dates button,
-  .page-table .topline .dates button {
+  .page-compare .topline .dates button {
     min-height: 44px;
   }
   .page-compare .topline h2 {
@@ -625,20 +577,13 @@ nav button.active {
   .page-compare .timecontrols .when {
     flex: 1;
   }
-  .page-compare .warn,
-  .page-table .warn {
+  .page-compare .warn {
     font-size: 0.78rem;
     padding: 0 5px;
   }
   .page-compare .whenDate {
     font-size: 0.8rem;
     white-space: nowrap;
-  }
-  .page-compare .jumps {
-    gap: 6px;
-  }
-  .page-compare .jumps button {
-    padding-inline: 3px;
   }
 }
 
@@ -879,7 +824,6 @@ button svg {
 }
 button:focus-visible,
 a:focus-visible,
-.timeselect:focus-within,
 .selectspot:focus-visible {
   outline: 2px solid #188980;
 }
@@ -908,7 +852,8 @@ a:focus-visible,
 .brand:focus-visible {
   outline-offset: 1px;
 }
-.page-graph {
+.page-graph,
+.page-table {
   padding-top: 0;
 }
 .eyebrow {
@@ -1029,6 +974,19 @@ a:focus-visible,
   display: block;
   object-fit: cover;
 }
+.print-share {
+  position: absolute;
+  right: 13px;
+  bottom: 13px;
+  padding: 5px;
+  width: 27px;
+  height: 27px;
+  color: var(--ink);
+  background: var(--paper);
+  border-radius: 50%;
+  box-shadow: 0 1px 5px #152e302c;
+  transform: rotate(-2.5deg);
+}
 .postmark {
   position: absolute;
   left: -85px;
@@ -1132,6 +1090,13 @@ a:focus-visible,
       linear-gradient(#000 0 0) center / calc(100% - 6px) calc(100% - 6px) no-repeat,
       radial-gradient(circle at 3px 3px, transparent 1px, black 1.6px) -3px -3px /6px 6px;
   }
+  .print-share {
+    width: 23px;
+    height: 23px;
+    padding: 4px;
+    bottom: -3px;
+    right: -4px;
+  }
   .postmark {
     display: none;
   }
@@ -1141,10 +1106,10 @@ a:focus-visible,
     max-width: calc(100% - 88px);
   }
   .mastactions .eyebrow {
-    font-size: .77rem;
+    font-size: 0.77rem;
   }
   .mastactions button {
-    font-size: .8rem;
+    font-size: 0.8rem;
   }
   .topline .selectspot {
     font-size: clamp(1.55rem, 7.75vw, 2.2rem);
@@ -1195,16 +1160,16 @@ a:focus-visible,
 }
 @media (max-width: 699px) {
   .whenDate,
-  .jumps {
+  .return-now {
     font-size: 0.8rem;
   }
-  .timeselect {
+  .when time {
     font-size: 1.25rem;
   }
 }
 @media (max-width: 370px) {
   .whenDate,
-  .jumps {
+  .return-now {
     font-size: 0.74rem;
   }
 }

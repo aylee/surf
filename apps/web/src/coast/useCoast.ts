@@ -49,7 +49,7 @@ function trackIssues() {
   };
 }
 
-// Compare asks for the next dawn while Find windows reads all five days.
+// A date change can overlap with a five-day window search.
 // Share each in-flight read within one refresh, including its cancellation.
 function makeReader(refresh: number, check: ReturnType<typeof trackIssues>) {
   async function load(date: string, signal: AbortSignal): Promise<Page> {
@@ -88,7 +88,7 @@ function makeReader(refresh: number, check: ReturnType<typeof trackIssues>) {
   };
 }
 
-export function useCoast(date: string, refresh: number, prefetch?: string) {
+export function useCoast(date: string, refresh: number) {
   const check = useMemo(trackIssues, []);
   const read = useMemo(() => makeReader(refresh, check), [refresh, check]);
   const [catalog, setCatalog] = useState<ApiSpot[]>([]);
@@ -166,28 +166,10 @@ export function useCoast(date: string, refresh: number, prefetch?: string) {
     },
     [read, refresh, revision],
   );
-  const extra = prefetch ? pages[prefetch] : undefined;
-  // Changing a warning on an older cached page must not requeue the same read.
-  const prefetched = extra?.refresh === refresh && extra.revision === revision;
-  // One coast request gives every break's first light for Compare. Opening
-  // tomorrow will reuse this page, including its actual last-check time.
-  useEffect(() => {
-    if (!ready || !prefetch || prefetched) return;
-    const request = new AbortController();
-    const timer = setTimeout(() => request.abort(), 15000);
-    void readDay(prefetch, request.signal)
-      .catch(() => {})
-      .finally(() => clearTimeout(timer));
-    return () => {
-      clearTimeout(timer);
-      request.abort();
-    };
-  }, [prefetch, ready, prefetched, readDay]);
   const unsuccessful = !ready && failed === key;
   return {
     catalog,
     readDay,
-    prefetched: prefetched && !extra.failed ? extra.data : undefined,
     data: page?.data,
     loaded: page?.loaded,
     error: ready ? !!page.failed : unsuccessful,

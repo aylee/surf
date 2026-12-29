@@ -6,6 +6,9 @@
   margin-top: 16px;
   column-gap: clamp(30px, 4.3vw, 76px);
 }
+.page-table .forecastlayout {
+  display: block;
+}
 .overview,
 .signals,
 .context {
@@ -82,9 +85,46 @@
 }
 .advisory {
   display: flex;
-  height: 44px;
+  min-height: 44px;
   align-items: center;
-  margin: 14px 0 16px;
+  margin: 14px 0 6px;
+}
+.forecast-tools,
+.display-modes {
+  display: flex;
+  align-items: center;
+}
+.forecast-tools {
+  justify-content: space-between;
+  margin-bottom: 12px;
+  font-size: 0.865rem;
+}
+.display-modes {
+  gap: 20px;
+}
+.forecast-tools button {
+  min-height: 44px;
+  min-width: 44px;
+}
+.display-modes button {
+  color: var(--muted);
+}
+.display-modes button[aria-pressed="true"] {
+  color: var(--blue);
+  font-weight: 630;
+  box-shadow: inset 0 -2px var(--blue);
+}
+.swell-toggle {
+  color: var(--blue);
+  gap: 3px;
+}
+.swell-toggle span {
+  color: var(--muted);
+  font-weight: 470;
+  margin-inline: 5px;
+}
+.swell-toggle[aria-expanded="true"] svg {
+  transform: rotate(180deg);
 }
 .day-load {
   font-size: 0.9rem;
@@ -327,20 +367,10 @@
 .legendrow {
   font-size: 0.84rem;
   color: var(--muted);
-  gap: 18px;
-  margin: 2px 0 0;
+  margin: 8px 0;
 }
 .legendrow span {
   gap: 5px;
-}
-.legendrow button {
-  color: var(--blue);
-  min-height: 44px;
-  margin-left: auto;
-  gap: 3px;
-}
-.legendrow button[aria-expanded="true"] svg {
-  transform: rotate(180deg);
 }
 .power .trackReading > small,
 .long-power {
@@ -670,7 +700,7 @@
   padding-left: 12px;
   font-size: 0.9rem;
 }
-.sharepanel code {
+.sharepanel .copy code {
   display: block;
   padding: 12px 16px;
   border-radius: 8px;
@@ -1138,10 +1168,6 @@
   .whenDate {
     font-size: 0.82rem;
   }
-  .jumps {
-    gap: 4px;
-    font-size: 0.9rem;
-  }
   .traces {
     --read: 98px;
     --pad: 8px;
@@ -1200,9 +1226,6 @@
   }
   .timeaxis .minor {
     display: none;
-  }
-  .legendrow {
-    gap: 10px;
   }
   .splitfacts h2 {
     font-size: 0.875rem;
@@ -1428,7 +1451,6 @@
 .context .heading button,
 .turnhead span,
 .mapcredit,
-.legendrow button,
 .textlink {
   font-size: 0.84rem;
   font-weight: 520;
@@ -1457,9 +1479,6 @@
   .legendrow {
     font-size: 0.74rem;
   }
-  .legendrow button {
-    font-size: 0.76rem;
-  }
   .heading .perspective {
     gap: 12px;
   }
@@ -1480,9 +1499,6 @@
   .trackReading > small,
   .trackReading .condition {
     font-size: 0.72rem;
-  }
-  .legendrow button {
-    font-size: 0.7rem;
   }
 }
 .trace:nth-child(n + 3) .plot {
@@ -1532,16 +1548,30 @@
   .overview .when {
     gap: 11px;
   }
-  .legendrow {
-    gap: clamp(6px, 2.2vw, 11px);
-  }
 }
 @media (max-width: 699px) {
   .forecastlayout {
     margin-top: 4px;
   }
   .overview .advisory {
-    margin: 12px 0;
+    margin: 10px 0 2px;
+  }
+  .forecast-tools {
+    font-size: 0.8rem;
+    margin-bottom: 8px;
+  }
+  .display-modes {
+    gap: 16px;
+  }
+  .swell-toggle {
+    gap: 1px;
+  }
+  .swell-toggle span {
+    margin-inline: 5px 0;
+    white-space: nowrap;
+  }
+  .forecast-tools .seg button {
+    font-size: inherit;
   }
   .overview .when {
     gap: 11px;
@@ -1565,28 +1595,19 @@
   .overview .when {
     gap: 8px;
   }
-  .overview .jumps {
-    gap: 5px;
-  }
-  .overview .whenDate .ptsep,
-  .overview .whenDate .pt {
+  .overview .return-now svg,
+  .display-modes svg {
     display: none;
   }
-  .overview .jumps svg {
-    display: none;
-  }
-  .legendrow {
-    gap: 6px;
+  .display-modes {
+    gap: 12px;
   }
   .legendrow span {
     gap: 3px;
   }
-  .legendrow button svg {
-    display: none;
-  }
 }
 @media (max-height: 740px) and (max-width: 699px) {
   .overview .advisory {
-    margin: 8px 0;
+    margin: 7px 0 0;
   }
 }
