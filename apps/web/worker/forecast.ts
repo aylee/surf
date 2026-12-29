@@ -1912,9 +1912,10 @@ export async function buildForecastResponse(
             sourceIntervalMinutes: waveSelection?.sourceResolutionMinutes ?? null,
             displayIntervalMinutes,
             method:
-              interval === "1h" || waveSelection?.validFrom !== forecastAt
-                ? "held"
-                : "exact",
+              waveSelection?.validFrom === forecastAt &&
+              waveSelection.sourceResolutionMinutes === displayIntervalMinutes
+                ? "exact"
+                : "held",
             validFrom: waveSelection?.validFrom ?? forecastAt,
             validTo: waveSelection?.validTo ?? displayValidTo
           }),

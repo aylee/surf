@@ -535,7 +535,7 @@ describe("production-shaped forecast materialization in Workerd D1", () => {
     await store("2026-08-10T06:00:00.000Z", [valueAt(0, 12, 3)]);
     await store("2026-08-10T07:00:00.000Z", [
       valueAt(0, 3, 1), valueAt(1, 1, 9), valueAt(3, 1, null),
-      valueAt(5, 3, 2), valueAt(7, 1, null)
+      valueAt(5, 3, 2), valueAt(7, 1, null), valueAt(8, 1, 2.5)
     ]);
     await env.DB.prepare(`insert into wind_forecasts (
       spot_id, source_id, model_cycle_at, forecast_at, wind_speed_ms, wind_direction_deg, created_at
@@ -556,6 +556,10 @@ describe("production-shaped forecast materialization in Workerd D1", () => {
       capability: "forecast_wave_nearshore", status: "missing"
     }));
     expect(windows[5]?.waveState?.validTo).toBe(times[7]);
+    expect(windows[5]?.resolution?.wave.method).toBe("held");
+    expect(windows[8]?.resolution?.wave).toMatchObject({
+      method: "exact", sourceIntervalMinutes: 60, displayIntervalMinutes: 60, validFrom: times[8]
+    });
     expect(windows[5]).toMatchObject({ surfaceCondition: "choppy", qualityLabel: "poor" });
 
     await env.DB.prepare(`update wave_forecasts set payload_json = json_set(payload_json, '$.sourceUpdatedAt', ?)
