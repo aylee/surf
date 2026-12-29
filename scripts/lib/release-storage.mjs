@@ -1047,7 +1047,8 @@ function readMigrationFileEvidence(fs, path, name) {
     }
     let sql;
     try {
-      sql = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+      // Preserve a leading BOM so the scanner hashes the exact migration bytes.
+      sql = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
     } catch {
       throw new Error(`Migration must be valid UTF-8: ${name}`);
     }

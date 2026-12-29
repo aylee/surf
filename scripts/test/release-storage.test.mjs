@@ -743,6 +743,19 @@ test("inspection fails closed on missing applied history, gaps, malformed JSON a
     );
   }));
 
+test("a leading BOM changes the enrolled trigger migration bytes", () =>
+  withTemporaryDirectory(async (directory) => {
+    const name = "0010_coast_projection_guard.sql";
+    const changed = migration(directory, name, "\uFEFF" + readFileSync(join("packages/db/migrations", name), "utf8"));
+    await assert.rejects(
+      createReleaseStorage({ commandContext: commandContext({ tableExists: false }) }).inspectPendingMigrations({
+        databaseName: "surf",
+        migrationPaths: [changed]
+      }),
+      /Routine release blocked.*statement-not-allowlisted/
+    );
+  }));
+
 test("destructive pending migration blocks routine release before any mutation", () =>
   withTemporaryDirectory(async (directory) => {
     const destructive = migration(
