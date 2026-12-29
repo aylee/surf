@@ -1002,7 +1002,7 @@ describe("One clock across surfaces", () => {
     expect(fetch.mock.calls.filter(([url]) => url.includes(tomorrow.date))).toHaveLength(1);
     expect(fetch.mock.calls.some(([url]) => url.includes("/api/forecast"))).toBe(false);
   });
-  it.each([200, 503])("rechecks only the incomplete day after a %i response", async (status) => {
+  it.each([200, 503, "invalid", "missing"])("rechecks only the incomplete day after a %s response", async (status) => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(now);
     window.history.replaceState(null, "", "/?view=compare");
@@ -1046,6 +1046,11 @@ describe("One clock across surfaces", () => {
           for (const w of s.windows) w.waveHeightFt = 8.1;
         }
       }
+      if (typeof status === "string" && d === "2026-12-28" && reads.get(d) === 1) {
+        Object.assign(data.spots[0]!, {
+          status, generationId: null, generatedAt: null, windows: [], missingForecastAts: slots.map((_, i) => time(i)),
+        });
+      }
       if (d === "2026-12-29") {
         const last = data.spots[0]!.windows[14]!;
         last.sourceStatus.wave = "missing";
@@ -1063,19 +1068,20 @@ describe("One clock across surfaces", () => {
     const retry = await screen.findByRole("button", { name: "Retry" });
     expect(Array.from(reads.values())).toEqual([1, 1, 1, 1, 1, 1, 1]);
     expect(peak).toBeLessThanOrEqual(2);
-    const target = status === 503 ? "2026-12-25" : date;
+    const target = status === 503 ? "2026-12-25" : typeof status === "string" ? "2026-12-28" : date;
+    const expectedReads = () => [...reads.keys()].map((d) => (d === target ? 2 : 1));
     fireEvent.click(retry);
     await waitFor(() => expect(reads.get(target)).toBe(2));
     await waitFor(() =>
       expect(document.querySelector(".total")?.textContent).not.toMatch(/Incomplete|Checking/),
     );
-    expect(Array.from(reads.values())).toEqual(status === 503 ? [1, 1, 2, 1, 1, 1, 1] : [2, 1, 1, 1, 1, 1, 1]);
+    expect(Array.from(reads.values())).toEqual(expectedReads());
     fireEvent.click(screen.getByRole("button", { name: "Close" }));
     fireEvent.click(open);
     await waitFor(() =>
       expect(document.querySelector(".total")?.textContent).not.toMatch(/Incomplete|Checking/),
     );
-    expect(Array.from(reads.values())).toEqual(status === 503 ? [1, 1, 2, 1, 1, 1, 1] : [2, 1, 1, 1, 1, 1, 1]);
+    expect(Array.from(reads.values())).toEqual(expectedReads());
 
     expect(document.querySelector(".total")?.textContent).toContain("Limited coverage on tentative days");
     expect(document.querySelector(".total button")).toBeNull();

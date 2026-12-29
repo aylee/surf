@@ -608,7 +608,12 @@ function Finder({
     const status = results[date]?.status;
     // A provider may only cover part of a tentative date. Keep its gap
     // counts below, and offer retries for failed requests on any date.
-    return status === "failed" || (!tentative(i) && (day?.gaps || day?.unavailable));
+    const data = results[date]?.data;
+    const unpublished = data && spots.some((spot) => {
+      const row = data.spots.find((s) => s.spotId === spot.id);
+      return !row || row.status === "invalid" || (row.status === "missing" && !row.generationId);
+    });
+    return status === "failed" || unpublished || (!tentative(i) && (day?.gaps || day?.unavailable));
   });
   const partial = incomplete.length > 0;
   const limited = dates.some((day, i) => tentative(i) && (day?.gaps || day?.unavailable));
