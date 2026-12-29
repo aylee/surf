@@ -111,16 +111,22 @@ describe("raw evidence with real workerd R2 and D1", () => {
       (id, name, type, provider, format, parser_runtime, attribution, refresh_minutes)
       values ('expiry-test', 'expiry', 'test', 'test', 'json', 'typescript', 'test', 60)`).run();
     await env.DB.prepare(`insert into source_runs
-        (id, run_key, source_id, run_kind, started_at, status, artifact_manifest_json)
+        (id, run_key, source_id, run_kind, started_at, status, completed_at, raw_r2_key, artifact_manifest_json)
       select 'run-' || key, 'run-' || key, 'expiry-test', 'test', ?, 'success',
+        case when key = 3 then '2026-09-01T00:00:00.000Z' else ? end,
+        case key when 1 then 'raw/coops-tide-predictions/recent' when 3 then 'raw/unknown/old' end,
         case when key % 2 = 0 then
           json_object('schemaVersion', 2, 'metadataExpiresAt', case when key = 0 then ? else ? end)
         end
-      from json_each(?)`).bind(AT, AT, "2026-12-01T00:00:00.000Z", JSON.stringify(Array(513).fill(0))).run();
+      from json_each(?)`).bind(AT, AT, AT, "2026-12-01T00:00:00.000Z", JSON.stringify(Array(513).fill(0))).run();
 
+    const sqls: string[] = [];
     const reads: number[] = [];
     const db = {
-      prepare: (sql: string) => env.DB.prepare(sql),
+      prepare(sql: string) {
+        sqls.push(sql);
+        return env.DB.prepare(sql);
+      },
       async batch(statements: D1PreparedStatement[]) {
         const results = await env.DB.batch(statements);
         reads.push(...results.map(({ meta }) => meta.rows_read));
@@ -130,10 +136,11 @@ describe("raw evidence with real workerd R2 and D1", () => {
     expect((await pruneRetainedData(db, new Date(AT))).errors).toEqual([]);
     expect(await env.DB.prepare("select artifact_manifest_json from source_runs where id = 'run-0'").first())
       .toEqual({ artifact_manifest_json: null });
-    expect(await env.DB.prepare(`select count(artifact_manifest_json) as n from source_runs
-      where source_id = 'expiry-test'`).first()).toEqual({ n: 256 });
-    expect(Math.max(...reads)).toBeGreaterThan(0);
-    expect(Math.max(...reads)).toBeLessThan(50);
+    expect(await env.DB.prepare(`select count(artifact_manifest_json) as manifests, count(raw_r2_key) as pointers
+      from source_runs where source_id = 'expiry-test'`).first()).toEqual({ manifests: 256, pointers: 2 });
+    const expiryReads = reads[sqls.findIndex((sql) => sql.startsWith("update source_runs"))];
+    expect(expiryReads).toBeGreaterThan(0);
+    expect(expiryReads).toBeLessThan(50);
   });
 
   it("does not stall the Workerd tee when an oversized capture is cancelled", async () => {
