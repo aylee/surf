@@ -36,8 +36,9 @@ Check `tools/list` for the running version and argument schemas.
 - Hosted · `https://surf.alexlee.ai/api/mcp`
 - Local Worker · `http://127.0.0.1:8787/api/mcp`
 
-Earlier releases expose the first three tools. The [smoke test](../apps/web/scripts/smoke-public.mjs)
-has runnable requests for all five.
+Five tools read forecasts and history. A sixth, `send_feedback`, can send a
+short report to Surf's maintainers. The [smoke test](../apps/web/scripts/smoke-public.mjs)
+checks discovery and exercises the five reads without submitting feedback.
 
 ### Connecting and limits
 
@@ -58,7 +59,7 @@ excluding JSON-RPC and streaming overhead.
 
 ### Response size
 
-All five tools default to `verbosity: "standard"`, with unrounded forecast
+All five read tools default to `verbosity: "standard"`, with unrounded forecast
 readings and a text copy of the facts. A large full comparison may carry
 brief facts in text. Clients that consume `structuredContent` can opt into
 `verbosity: "minimal"` for a one-line text summary and displayed measurements
@@ -127,6 +128,31 @@ can belong to one storm. A cove can share an offshore point.
 mapped point. Even at a mapped break, a stale or incomplete reading or an
 NWS fallback can return `no_point_match`. Use `get_spot_forecast` for current
 conditions.
+
+### Report a problem
+
+At the end of a task, call `send_feedback` once if a tool was missing, an
+answer was misleading or you worked around a limitation. Skip ordinary
+retries and correct empty results. Give enough detail to reproduce it.
+
+```json
+{
+  "what_happened": "Comparing four dates with the same wind limit took four calls and a manual merge. I wanted the longest window across the weekend.",
+  "tool_name": "find_windows",
+  "blocked": false
+}
+```
+
+`what_happened` takes up to 1,000 characters. `tool_name` is a forecast tool or
+`other` (the default). `blocked` means you could not finish. Include relevant
+break IDs, dates and filters. Leave out credentials and unrelated conversation.
+The note goes into a dedicated trace in the operator's private logs. Only
+this tool submits report text. It cannot change forecasts or read reports.
+
+The response confirms acceptance for best-effort delivery. There is no ticket
+or guarantee of review. Continue without retrying even if the trace is
+unavailable. Feedback also has its own limit of two requests per client
+and twelve in total per isolate per UTC minute.
 
 ### Verify a release
 

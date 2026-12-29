@@ -67,8 +67,12 @@ version = initialized.result.protocolVersion;
 assert.equal((await post({ method: "notifications/initialized" })).status, 202);
 const discovery = await rpc("tools/list");
 assert.deepEqual(discovery.result.tools.map(({ name }) => name).sort(), [
-  "compare_spots", "find_windows", "get_spot_forecast", "list_spots", "similar_mornings"
+  "compare_spots", "find_windows", "get_spot_forecast", "list_spots", "send_feedback", "similar_mornings"
 ]);
+assert.match(initialized.result.instructions, /send_feedback/);
+for (const { name, annotations } of discovery.result.tools) {
+  assert.equal(annotations.readOnlyHint, name !== "send_feedback");
+}
 const spots = (await tool("list_spots", {})).spots;
 assert.ok(spots.length > 1);
 assert.equal(spots.find(s => s.spotId === "bolinas")?.similarMornings, false);

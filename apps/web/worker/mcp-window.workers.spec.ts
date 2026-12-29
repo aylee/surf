@@ -76,6 +76,21 @@ async function call(
   return { response, result, error, event: events[0]! };
 }
 
+it("counts point and fallback intervals separately even when they begin together", async () => {
+  const mixed: ForecastReader = async (query) => {
+    const result = await reader(query);
+    for (const [i, sample] of result.coast.spots[0]!.windows.entries()) {
+      sample.waveState = {
+        ...sample.waveState!, validFrom: hours[10]!, validTo: hours[i < 13 ? 13 : 22]!,
+        semantics: i < 13 ? "direct_nearshore" : "nws_fallback",
+      };
+    }
+    return result;
+  };
+  const reply = await call("find_windows", { ...body, ...minimal, spotIds: ["obsf-north"] }, mixed);
+  expect(reply.result.structuredContent.spots[0].windows[0].waveSamples).toBe(2);
+});
+
 it("links an exact half-open 12 kt search and resolves shared notices across different spot orders", async () => {
   const standard = await call("find_windows", body);
   const compact = await call("find_windows", { ...body, ...minimal });

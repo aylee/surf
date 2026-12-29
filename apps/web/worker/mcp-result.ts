@@ -10,7 +10,7 @@ export type Verbosity = z.output<typeof verbosityInput>;
 type Refusal =
   | "forecast_result_too_large" | "outside_forecast_dates" | "too_many_samples"
   | "crosses_pacific_midnight" | "forecast_unavailable" | "no_point_match"
-  | "history_unavailable" | "invalid_height_range";
+  | "history_unavailable" | "invalid_height_range" | "feedback_unavailable";
 export type ToolOutcome = Refusal | "ok" | "degraded";
 export type ResultObserver = (outcome: ToolOutcome, resultBytes: number) => void;
 type Facts = Record<string, unknown>;
@@ -21,6 +21,7 @@ const readings = new Set([
   "waveHeightFt", "peakPeriodSec", "primaryDirectionDeg", "periodSec", "directionDeg",
   "powerKwPerM", "power12sPct", "kwPerM", "longPeriodPct", "windSpeedKt", "windGustKt",
   "windDirectionDeg", "tideFt", "heightFt", "heightFtMllw", "maxKt", "min", "max",
+  "dominantPeriodSec", "averagePeriodSec", "meanWaveDirectionDeg", "waterTempF",
   "modeledNearshoreHeightFt", "breakingSurfHeightFt", "fromDeg",
 ]);
 function presentation(content: Facts): Facts {

@@ -29,6 +29,10 @@ import { z } from "zod";
 import { coastalRange, coastDay, type readCoast } from "./coast-read";
 import { localDateForTime } from "./time";
 import { boundedBody } from "./mcp-body";
+import { minuteBudget } from "./request-limit";
+import {
+  feedbackHint, feedbackInput, feedbackLimit, forecastTools, recordFeedback, type FeedbackSink
+} from "./mcp-feedback";
 import { limits, writeSession, type LinkedSession } from "../src/coast/window-link";
 import { toolResults, verbosityInput, type ResultObserver, type ToolOutcome, type Verbosity } from "./mcp-result";
 
@@ -211,14 +215,14 @@ async function archive(asset: Fetcher, origin: string) {
   return (cached = readMornings(bytes, await crypto.subtle.digest("SHA-256", bytes)));
 }
 
-function createSurfServer(read: ForecastReader, origin: string, now: Date, asset: Fetcher, observe: ResultObserver) {
+function createSurfServer(read: ForecastReader, origin: string, now: Date, asset: Fetcher, observe: ResultObserver, submit: FeedbackSink) {
   const { success, refusal } = toolResults(observe);
   const replayBefore = new Date(Math.floor(now.getTime() / HOUR_MS) * HOUR_MS).toISOString();
   const server = new McpServer(
-    { name: "surf", version: "3.4.0" },
+    { name: "surf", version: "3.5.0" },
     {
       instructions:
-        "Use public deterministic forecast samples for surf planning. Missing samples and stale checks indicate uncertainty. Use brief for planning. Use verbosity minimal only if you read structuredContent. It rounds displayed measurements after filtering. Use find_windows for strict limits. Hours before replayBefore are model estimates and can differ from observations and the original forecast. Nearshore and proxy heights are significant wave heights. A null alert end is unknown. A shoreZone marks the adjacent land point. Its alert check covers that point and the marine point. Check official NWS coverage for warning boundaries.",
+        "Use public deterministic forecast samples for surf planning. Missing samples and stale checks indicate uncertainty. Use brief for planning. Use verbosity minimal only if you read structuredContent. It rounds displayed measurements after filtering. Use find_windows for strict limits. Hours before replayBefore are model estimates and can differ from observations and the original forecast. Nearshore and proxy heights are significant wave heights. A null alert end is unknown. A shoreZone marks the adjacent land point. Its alert check covers that point and the marine point. Check official NWS coverage for warning boundaries. " + feedbackHint,
     },
   );
   server.registerTool(
@@ -427,7 +431,7 @@ function createSurfServer(read: ForecastReader, origin: string, now: Date, asset
     } catch {
       return refusal(
         "forecast_unavailable",
-        "Forecast storage is temporarily unavailable. Try again shortly.",
+        "Forecast storage is temporarily unavailable. Try again shortly. If this blocked you, report it with send_feedback.",
       );
     }
   }
@@ -554,7 +558,7 @@ function createSurfServer(read: ForecastReader, origin: string, now: Date, asset
       } catch {
         return refusal(
           "history_unavailable",
-          "Could not verify both the forecast and historical archive.",
+          "Could not verify both the forecast and historical archive. If this blocked you, report it with send_feedback.",
         );
       }
     },
@@ -660,7 +664,8 @@ function createSurfServer(read: ForecastReader, origin: string, now: Date, asset
                   surface: [...new Set(samples.map((w) => w.surfaceCondition))],
                   waveBasis: [...new Set(samples.map((w) => w.waveState?.semantics ?? null))],
                   waveSamples: samples.every((w) => w.waveState?.validFrom)
-                    ? new Set(samples.map((w) => w.waveState!.validFrom)).size
+                    ? new Set(samples.map(({ waveState: state }) =>
+                        [state!.validFrom, state!.validTo, state!.semantics].join("|"))).size
                     : null,
                   calibration: [
                     ...new Set(samples.map((w) => w.waveState?.calibrationStatus ?? null)),
@@ -692,9 +697,27 @@ function createSurfServer(read: ForecastReader, origin: string, now: Date, asset
       } catch {
         return refusal(
           "forecast_unavailable",
-          "Forecast storage is temporarily unavailable. Try again shortly.",
+          "Forecast storage is temporarily unavailable. Try again shortly. If this blocked you, report it with send_feedback.",
         );
       }
+    },
+  );
+  server.registerTool(
+    "send_feedback",
+    {
+      title: "Send feedback to Surf maintainers",
+      description: feedbackHint + " Sends a note to Surf’s private operational logs. Do not retry.",
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+      inputSchema: feedbackInput,
+    },
+    async (report) => {
+      try {
+        if (submit(report)) return success(
+          { accepted: true },
+          { verbosity: "minimal", summary: "Thanks. Surf accepted the report for best-effort delivery" },
+        );
+      } catch { /* Do not retry or expose the report on exporter failures. */ }
+      return refusal("feedback_unavailable", "Surf could not accept feedback. Continue without retrying.");
     },
   );
   return server;
@@ -702,7 +725,7 @@ function createSurfServer(read: ForecastReader, origin: string, now: Date, asset
 
 // A request label must never come from arbitrary caller text, including SDK errors.
 const methods = z.enum(["initialize", "notifications/initialized", "tools/call", "tools/list", "ping", "server/discover", "unknown"]);
-const tools = z.enum(["list_spots", "get_spot_forecast", "compare_spots", "find_windows", "similar_mornings", "unknown"]);
+const tools = z.enum([...forecastTools, "send_feedback", "unknown"]);
 export type McpObservation = {
   method: z.infer<typeof methods>;
   tool?: z.infer<typeof tools>;
@@ -712,43 +735,14 @@ export type McpObservation = {
   durationMs: number;
 };
 
-// Bound repeat work in one isolate. A global quota at the Cloudflare edge would
-// have a separate deployment boundary.
-const requestsByPeer = new Map<string, number>();
-const PEER_LIMIT = 60;
-const TOTAL_LIMIT = 600;
-let requestMinute = 0;
-let totalRequests = 0;
-
-function rateLimit(request: Request, now: Date) {
-  const minute = Math.floor(now.getTime() / 60_000);
-  if (minute !== requestMinute) {
-    requestMinute = minute;
-    totalRequests = 0;
-    requestsByPeer.clear();
-  }
-  const peer = request.headers.get("CF-Connecting-IP")?.slice(0, 64) ?? "local";
-  const peerRequests = requestsByPeer.get(peer) ?? 0;
-  const allowed = peerRequests < PEER_LIMIT && totalRequests < TOTAL_LIMIT;
-  if (allowed) {
-    totalRequests++;
-    requestsByPeer.set(peer, peerRequests + 1);
-  }
-  return {
-    allowed,
-    headers: {
-      "RateLimit-Limit": String(PEER_LIMIT),
-      "RateLimit-Remaining": String(allowed ? PEER_LIMIT - peerRequests - 1 : 0),
-      "RateLimit-Reset": String(60 - now.getUTCSeconds()),
-    },
-  };
-}
+const rateLimit = minuteBudget(60, 600);
 
 export async function serveSurfMcp(
   request: Request,
   read: ForecastReader,
   asset: Fetcher,
   observe?: (event: McpObservation) => void,
+  submit: FeedbackSink = recordFeedback,
 ): Promise<Response> {
   const now = new Date();
   let method: McpObservation["method"] = "unknown";
@@ -807,6 +801,13 @@ export async function serveSurfMcp(
     const params = "params" in parsedBody && parsedBody.params;
     const name = params && typeof params === "object" && "name" in params && params.name;
     tool = tools.safeParse(name).data ?? "unknown";
+    if (tool === "send_feedback") {
+      const budget = feedbackLimit(request, now);
+      quota = budget.headers;
+      if (!budget.allowed) return wireError(429, -32000, "Feedback limit reached. Do not retry.", {
+        "Retry-After": quota["RateLimit-Reset"]!,
+      });
+    }
   }
   // Legacy SSE can return HTTP 200 before tool evaluation. Cooperate with the
   // SDK's per-request lifecycle rather than buffering or parsing its stream.
@@ -825,7 +826,7 @@ export async function serveSurfMcp(
     const server = createSurfServer(read, url.origin, now, asset, (outcome, size) => {
       result = { outcome, size };
       report();
-    });
+    }, submit);
     server.server.onclose = () => {
       closed = true;
       report();

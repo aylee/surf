@@ -430,7 +430,7 @@ describe("coast and MCP public reads in workerd", () => {
     expect(initialize.result.instructions).toContain("Hours before replayBefore are model estimates");
     const discovery = await rpcMessage(await rpc("tools/list"));
     expect(discovery.result.tools.map(({ name }: { name: string }) => name).sort()).toEqual([
-      "compare_spots", "find_windows", "get_spot_forecast", "list_spots", "similar_mornings"
+      "compare_spots", "find_windows", "get_spot_forecast", "list_spots", "send_feedback", "similar_mornings"
     ]);
     const search = await rpcMessage(await rpc("tools/call", {
       name: "list_spots",
