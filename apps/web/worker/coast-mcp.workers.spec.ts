@@ -222,6 +222,7 @@ describe("coast and MCP public reads in workerd", () => {
       expect(payload.units.pointPower).toMatch(/CDIP.*kW\/m.*cove_proxy/);
       expect(payload.units.powerEnergy).toMatch(/kJ.*1 m.*Te.*periodSec/);
       expect(payload.units.powerSeasonal).toMatch(/2000–2024.*≤.*forecastAt.*00\/06\/12\/18.*<1%.*>99%/);
+      expect(payload.units.powerSeasonal).toContain("Model differences can shift the rank");
       for (const [i, { sample }] of payload.spots[0].samples.entries()) {
         const state = format === "full" ? sample.waveState : sample;
         const source = expected[i];
