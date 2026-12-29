@@ -1,3 +1,4 @@
+import { fetchSurf } from "../telemetry";
 import { Component, useEffect, useRef, useState, type ReactNode } from "react";
 import { stations } from "./Buoys";
 import { X } from "lucide-react";
@@ -145,7 +146,7 @@ export function useDetail(current: Break | undefined, enabled: boolean, refresh:
     const timer = setTimeout(() => request.abort("timeout"), 15000);
     async function read() {
       for (let attempt = 0; attempt < 2; attempt++) {
-        const response = await fetch(`/api/forecast/${encodeURIComponent(spotId!)}?interval=1h`, {
+        const response = await fetchSurf("forecast", `/api/forecast/${encodeURIComponent(spotId!)}?interval=1h`, {
           signal: request.signal,
           cache: "no-store",
         });

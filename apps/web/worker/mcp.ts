@@ -28,7 +28,7 @@ import { createMcpHandler } from "agents/mcp/server";
 import { z } from "zod";
 import { coastalRange, coastDay, type readCoast } from "./coast-read";
 import { localDateForTime } from "./time";
-import { boundedBody } from "./mcp-body";
+import { boundedBody } from "./request-body";
 import { minuteBudget } from "./request-limit";
 import {
   feedbackHint, feedbackInput, feedbackLimit, forecastTools, recordFeedback, type FeedbackSink

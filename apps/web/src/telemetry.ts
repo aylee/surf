@@ -16,7 +16,9 @@ function flush() {
   try {
     void fetch("/api/events", {
       method: "POST", body, headers: { "Content-Type": "application/json" },
-      keepalive: true, referrerPolicy: "no-referrer", credentials: "omit",
+      // WebKit also suppresses the Origin header with no-referrer. Send only
+      // the site origin so the Worker can check the browser origin.
+      keepalive: true, referrerPolicy: "origin", credentials: "omit",
       mode: "same-origin", redirect: "error",
     }).catch(() => {});
   } catch { /* Best effort, including when offline. */ }

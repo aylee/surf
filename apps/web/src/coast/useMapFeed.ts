@@ -1,3 +1,4 @@
+import { fetchSurf } from "../telemetry";
 import { useEffect, useState } from "react";
 
 // Observation and ocean overlays are opt-in. Never show one layer's values
@@ -15,7 +16,7 @@ export function useMapFeed<T>(
     const timeout = setTimeout(() => controller.abort("timeout"), 15_000);
     const { signal } = controller;
     set((previous) => (previous?.path === path && previous.feed ? previous : undefined));
-    void fetch(path, { signal, cache: "no-store" })
+    void fetchSurf(path === "/api/buoys" ? "buoys" : path.endsWith("/wind") ? "wind" : "waves", path, { signal, cache: "no-store" })
       .then(async (response) => {
         if (!response.ok) throw new Error("Map data unavailable");
         const feed = parse(await response.json());

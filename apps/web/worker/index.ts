@@ -14,6 +14,7 @@ import {
   assertNarrativeResultSize
 } from "@surf/narrative-contracts";
 import { Hono, type Context } from "hono";
+import { routePath } from "hono/route";
 import { cors } from "hono/cors";
 import { cowellsPhoto } from "./cowells";
 import { z } from "zod";
@@ -26,6 +27,8 @@ import {
 } from "./analysis";
 import { bearerTokenMatches } from "./auth";
 import { readCoast } from "./coast-read";
+import { receiveEvents } from "./browser-events";
+import { annotateCoast, measure, observeMcp, queueJob } from "./telemetry";
 import { readBuoys } from "./buoys";
 import { readOceanGrid, refreshDueOceanGrids } from "./ocean-grid";
 import {
@@ -137,11 +140,21 @@ const spotsResponse = SpotsResponseSchema.parse({
     "NorCal spot registry with verified NWS MTR coastal-wave grids and transparent cold-start breaking-height scales."
 });
 
-app.use("/api/*", async (c, next) => {
-  await next();
-  const versionId = c.env.CF_VERSION_METADATA?.id;
-  if (versionId) c.res.headers.set("X-Surf-Worker-Version", versionId);
-});
+app.use("/api/*", (c, next) =>
+  measure("api", {}, async (fields) => {
+    await next();
+    const versionId = c.env.CF_VERSION_METADATA?.id;
+    if (versionId) c.res.headers.set("X-Surf-Worker-Version", versionId);
+    // Only a registered template, never the path or its query parameters.
+    fields["surf.route"] = routePath(c, -1) ?? "other";
+    fields["surf.status"] = c.res.status;
+    if (c.req.method === "GET" && c.res.headers.get("Cache-Control") === "no-store" && crypto.randomUUID) {
+      const id = crypto.randomUUID();
+      c.res.headers.set("X-Surf-Request", id);
+      fields["surf.request_id"] = id;
+    }
+  })
+);
 app.use("/api/*", cors());
 app.use("/api/*", async (c, next) => {
   await next();
@@ -195,6 +208,12 @@ app.get("/api/buoys", async (c) => {
   }
 });
 
+function measuredCoast(options: Parameters<typeof readCoast>[0], via: "api" | "mcp") {
+  return measure("coast", { "surf.via": via, "surf.spots": options.spotIds.length }, (fields) =>
+    readCoast({ ...options, observe: (health) => annotateCoast(fields, health) })
+  );
+}
+
 app.get("/api/coast", async (c) => {
   const dates = c.req.queries("date");
   const date = CoastDateSchema.safeParse(dates?.length === 1 ? dates[0] : undefined);
@@ -202,12 +221,12 @@ app.get("/api/coast", async (c) => {
     return c.json({ error: "invalid_coast_date", message: "Supply one valid Pacific date as YYYY-MM-DD." }, 400);
   }
   try {
-    const { coast } = await readCoast({
+    const { coast } = await measuredCoast({
       db: c.env.DB,
       spotIds: NORCAL_SPOTS.map(({ id }) => id),
       date: date.data,
       now: new Date()
-    });
+    }, "api");
     return c.json(coast);
   } catch (error) {
     console.error(JSON.stringify({
@@ -703,6 +722,15 @@ app.get(
   }
 );
 
+function refreshMap(env: Env, now: Date) {
+  return measure("ocean", {}, async (fields) => {
+    const result = await refreshDueOceanGrids(env, now);
+    fields["surf.waves"] = result.waves;
+    fields["surf.wind"] = result.wind;
+    return result;
+  });
+}
+
 async function queueRemoteIngest(
   c: AppContext,
   identity: { ingestId: string } | null = null
@@ -720,7 +748,7 @@ async function queueRemoteIngest(
   // A new installation has no offshore data yet. Warm it after the
   // authenticated dispatch. The cron retries any layer that misses this
   // request's background deadline, independently of forecast publication.
-  c.executionCtx?.waitUntil?.(refreshDueOceanGrids(c.env, new Date(requestedAt)));
+  c.executionCtx?.waitUntil?.(refreshMap(c.env, new Date(requestedAt)));
   return c.json(
     {
       status: "accepted",
@@ -824,15 +852,18 @@ app.post("/api/ingest/once", async (c) => {
   await signalInlineForecastBriefs(c.env, briefSignals, dispatchSurfAnalysisSignal);
 
   // Also populate the optional overlays for a local one-shot ingest.
-  await refreshDueOceanGrids(c.env, new Date());
+  await refreshMap(c.env, new Date());
   return c.json(summary);
 });
 
 export default {
   fetch(request, env, ctx) {
-    // MCP validates Origin separately from the public browser API's CORS middleware.
-    if (new URL(request.url).pathname === SURF_MCP_PATH) {
-      return serveSurfMcp(request, (options) => readCoast({ ...options, db: env.DB }), env.ASSETS);
+    // Both endpoints validate Origin separately from public read CORS.
+    const path = new URL(request.url).pathname;
+    if (path === "/api/events") return receiveEvents(request);
+    if (path === SURF_MCP_PATH) {
+      return serveSurfMcp(request, (options) => measuredCoast({ ...options, db: env.DB }, "mcp"),
+        env.ASSETS, observeMcp);
     }
     return app.fetch(request, env, ctx);
   },
@@ -877,7 +908,7 @@ export default {
     });
     // Always dispatch normal ingestion first. A missing or late regional
     // chart cannot stop spot forecasts or turn a GET into a provider fetch.
-    const layers = await refreshDueOceanGrids(env, new Date(requestedAt));
+    const layers = await refreshMap(env, new Date(requestedAt));
     console.log(JSON.stringify({ event: "ocean_grid_refresh", ...layers }));
   },
   async queue(batch, env) {
@@ -970,7 +1001,12 @@ export default {
     }
     for (const message of batch.messages) {
       try {
-        await processIngestQueueMessage(env, message.body, signalSurfAnalysis);
+        await measure("queue", {
+          "surf.job": queueJob(message.body), "surf.attempt": message.attempts,
+        }, async (fields) => {
+          await processIngestQueueMessage(env, message.body, signalSurfAnalysis);
+          fields["surf.outcome"] = "ack";
+        });
         message.ack();
       } catch (error) {
         if (declaresSurfAnalysisSignal(message.body)) {

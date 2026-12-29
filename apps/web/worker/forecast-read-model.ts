@@ -13,6 +13,7 @@ import {
 } from "./forecast-history";
 import type { Env } from "./index";
 import { localDateForTime } from "./time";
+import { measure } from "./telemetry";
 
 export const FORECAST_READ_MODEL_SCHEMA_VERSION = 1 as const;
 // D1 rejects strings/rows at 2,000,000 bytes. Production-shaped hourly rows
@@ -684,14 +685,19 @@ export async function materializeForecastReadModelForSpot(
     const factBundles = await Promise.all(
       localDates.map((localDate) => buildForecastFactBundle(hourly, { localDate }))
     );
-    const materialization = await persistForecastMaterialization({
-      db: env.DB,
-      threeHour,
-      hourly,
-      factBundles,
-      sourceIssueFingerprint,
-      materializedAt,
-      ingestId: options.ingestId
+    const materialization = await measure("publication", {
+      "surf.spot": spotId, "surf.issue": hourly.generatedAt, "surf.inputs": sourceIssueFingerprint,
+      "surf.fallback_hours": hourly.windows.filter((w) => w.waveState?.semantics === "nws_fallback").length,
+      "surf.missing_height": hourly.windows.filter((w) => w.waveHeightFt === null).length,
+      "surf.missing_wind": hourly.windows.filter((w) => w.windSpeedKt === null).length,
+    }, async (fields) => {
+      const result = await persistForecastMaterialization({
+        db: env.DB, threeHour, hourly, factBundles, sourceIssueFingerprint,
+        materializedAt, ingestId: options.ingestId
+      });
+      fields["surf.outcome"] = result.forecastOutcomes[0]?.reasonCode;
+      fields["surf.generation"] = result.forecastOutcomes[0]?.generationId ?? undefined;
+      return result;
     });
     const duplicateRows = materialization.forecastOutcomes.filter(
       ({ outcome, reasonCode }) =>

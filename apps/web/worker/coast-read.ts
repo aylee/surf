@@ -16,6 +16,7 @@ import {
   type CoastSpot
 } from "@surf/contracts";
 import { z } from "zod";
+import { boundedErrorName } from "./logging";
 import { shoreZones } from "./adapters/nws";
 import { CDIP_MOP_SOURCE_ID } from "./adapters/cdip-mop";
 import { readCoastAlerts } from "./forecast";
@@ -104,7 +105,7 @@ export async function readCoast(options: {
     readCoastAlerts(db, spotIds, range, now).catch((error) => {
       console.error(JSON.stringify({
         event: "coast_alerts_lookup_failed",
-        errorName: error instanceof Error ? error.name : "UnknownError"
+        errorName: boundedErrorName(error)
       }));
       return null;
     })

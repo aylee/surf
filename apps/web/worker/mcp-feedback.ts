@@ -1,6 +1,7 @@
 import { tracing } from "cloudflare:workers";
 import { z } from "zod";
 import { minuteBudget } from "./request-limit";
+import { surfaceFields } from "./telemetry";
 
 export const forecastTools = ["list_spots", "get_spot_forecast", "compare_spots", "find_windows", "similar_mornings"] as const;
 export const feedbackLimit = minuteBudget(2, 12);
@@ -22,7 +23,7 @@ export const recordFeedback: FeedbackSink = (report) =>
   tracing.enterSpan("mcp.send_feedback", (span) => {
     if (!span.isTraced) return false;
     span.setAttributes({
-      "surf.surface": "feedback",
+      ...surfaceFields("feedback"),
       "surf.feedback.what_happened": report.what_happened,
       "surf.feedback.tool_name": report.tool_name,
       "surf.feedback.blocked": report.blocked,

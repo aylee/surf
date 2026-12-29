@@ -1,3 +1,4 @@
+import { fetchSurf } from "../telemetry";
 import { useCallback, useMemo, useEffect, useRef, useState } from "react";
 import { SpotsResponseSchema, type ApiSpot, type CoastResponse } from "@surf/contracts";
 import { loadDay, recheckAt } from "./windows";
@@ -20,7 +21,7 @@ function storePage(pages: Record<string, Page>, page: Page) {
 }
 
 async function listSpots(signal: AbortSignal) {
-  const response = await fetch("/api/spots", { signal, cache: "no-store" });
+  const response = await fetchSurf("catalog", "/api/spots", { signal, cache: "no-store" });
   if (!response.ok) throw new Error("Catalog unavailable");
   const { spots } = SpotsResponseSchema.parse(await response.json());
   if (!spots.length) throw new Error("Empty catalog");

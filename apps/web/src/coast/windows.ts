@@ -1,3 +1,4 @@
+import { fetchSurf } from "../telemetry";
 import { CoastResponseSchema, type CoastResponse } from "@surf/contracts";
 import { daylightSessions, type Session, type SessionFilters } from "@surf/forecast-core";
 import { checkDelayed, hoursOf, notices, type Break } from "./model";
@@ -22,7 +23,7 @@ export const recheckAt = (day?: CoastResponse) =>
   day ? (validUntil.get(day) ?? Infinity) : Infinity;
 
 export async function loadDay(date: string, signal: AbortSignal) {
-  const response = await fetch("/api/coast?date=" + date, { signal, cache: "no-store" });
+  const response = await fetchSurf("coast", "/api/coast?date=" + date, { signal, cache: "no-store" });
   if (!response.ok) throw new Error("Forecast unavailable");
   const day = CoastResponseSchema.parse(await response.json());
   if (day.date !== date) throw new Error("Wrong Pacific date");
