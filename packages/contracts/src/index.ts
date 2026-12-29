@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { SPOT_FORECAST_DAYS } from "./horizons.ts";
+import { PRIMARY_SPOT_DAYS } from "./horizons.ts";
 
 export const SourceCapabilitySchema = z.enum([
   "forecast_wave_offshore",
@@ -538,7 +538,7 @@ export const ForecastResponseSchema = z
     hazards: z.array(ForecastHazardSchema).max(50).optional(),
     alertCheck: AlertCheckSchema.optional(),
     sunPhases: z.array(SunPhasesSchema).optional(),
-    recommendations: z.array(ForecastRecommendationWindowSchema).max(2 * SPOT_FORECAST_DAYS).optional(),
+    recommendations: z.array(ForecastRecommendationWindowSchema).max(2 * PRIMARY_SPOT_DAYS).optional(),
     issueDelta: ForecastIssueDeltaSchema.nullable().optional()
   })
   .superRefine((response, context) => {

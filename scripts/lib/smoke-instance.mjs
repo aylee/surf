@@ -1,4 +1,4 @@
-import { SPOT_FORECAST_DAYS } from "../../packages/contracts/src/horizons.ts";
+import { PRIMARY_SPOT_DAYS, SPOT_FORECAST_DAYS } from "../../packages/contracts/src/horizons.ts";
 import {
   responseWorkerVersion,
   workerVersionRequestHeaders
@@ -246,9 +246,13 @@ function validateForecast(spot, interval, forecast, requireForecastData) {
       .filter(Boolean)
   );
   const dates = [...localDates].sort();
-  if (dates.length !== SPOT_FORECAST_DAYS ||
+  // Setup can still see the previous publication. Require the full new
+  // horizon once ingestion has completed.
+  const minimum = requireForecastData ? SPOT_FORECAST_DAYS : PRIMARY_SPOT_DAYS;
+  if (dates.length < minimum || dates.length > SPOT_FORECAST_DAYS ||
       dates.some((date, i) => Date.parse(date) !== Date.parse(dates[0]) + i * 86_400_000)) {
-    throw new Error(`Expected ${SPOT_FORECAST_DAYS} consecutive local dates for ${spot.id}, received ${dates.length}.`);
+    const expected = requireForecastData ? SPOT_FORECAST_DAYS : `${minimum}–${SPOT_FORECAST_DAYS}`;
+    throw new Error(`Expected ${expected} consecutive local dates for ${spot.id}, received ${dates.length}.`);
   }
 
   if (

@@ -107,6 +107,18 @@ test("setup smoke rejects untyped forecast failures", async () => {
   }
 });
 
+test("setup accepts the previous publication but rejects truncated or discontinuous dates", async (t) => {
+  const mock = t.mock.method(globalThis, "fetch", fetchFixture(windows.slice(0, 5)));
+  const check = () => smokeForecastInstance("https://surf.example", {
+    label: "test", requireForecastData: false
+  });
+  assert.equal((await check()).forecastReadModels, 2);
+  for (const sample of [windows.slice(0, 4), windows.filter((_, i) => i !== 3)]) {
+    mock.mock.mockImplementation(fetchFixture(sample));
+    await assert.rejects(check(), /5–7 consecutive local dates/);
+  }
+});
+
 test("strict smoke detects both a stale five-day publication and a skipped date", async (t) => {
   const mock = t.mock.method(globalThis, "fetch", fetchFixture(windows.slice(0, 5)));
   for (const sample of [windows.slice(0, 5),

@@ -739,7 +739,10 @@ describe("production-shaped forecast materialization in Workerd D1", () => {
     });
     const agedAt = new Date(GENERATED_AT.getTime() + 24 * hourMs);
     const threeHour = models.get("3h")!;
-    expect(threeHour.recommendations).toHaveLength(14);
+    const dates = hourly.sunPhases!.map(({ localDate }) => localDate);
+    expect(dates).toHaveLength(7);
+    expect(threeHour.recommendations).toHaveLength(10);
+    expect([...new Set(threeHour.recommendations!.map((r) => r.localDate))]).toEqual(dates.slice(0, 5));
     expect(hourly.recommendations).toEqual(threeHour.recommendations);
     const aged = ageForecastResponse(threeHour, agedAt);
     expect(aged.recommendations?.[0]?.representative.regionalSwell).toMatchObject({ freshness: "late", freshnessMinutes: 26 * 60 });

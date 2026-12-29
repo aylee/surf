@@ -1,6 +1,7 @@
 import { msToKt } from "./wind-units";
 import {
   ForecastResponseSchema,
+  PRIMARY_SPOT_DAYS,
   PointPowerSchema,
   NwsShoreZoneSchema,
   ageAlertCheck,
@@ -2043,7 +2044,9 @@ export async function buildSynchronizedForecastResponses(
         )
       )
     ];
-    const recommendations = localDates.flatMap((localDate) => {
+    // Older clients parse at most ten recommendations. Keep automated picks
+    // on the five primary dates. Window search reads all seven dates directly.
+    const recommendations = localDates.slice(0, PRIMARY_SPOT_DAYS).flatMap((localDate) => {
       const phase = phasesByDate.get(localDate);
       const startMs = phase ? Date.parse(phase.firstLight) : Number.NaN;
       const endMs = phase ? Date.parse(phase.lastLight) : Number.NaN;

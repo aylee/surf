@@ -186,8 +186,9 @@ Source ages and independent NWS alerts are evaluated on every read.
 
 The release scanner accepts the exact reviewed bytes of 0010 for that
 derived-cache trigger. Other triggers stay blocked. Keep both additions
-in place during recovery. Older Workers fall back on new markers. Old
-browser tabs may need a reload for the expanded recommendation list.
+in place during recovery. Older Workers fall back on new markers. Keep
+automated picks to two per primary date so existing clients and a rollback
+can still read the entire forecast. Window search covers all seven dates.
 A five-date publication remains usable during rollout. After an ingest,
 expect seven dates per break, with gaps as provider fields run out.
 The historical daylight archive keeps its existing 20 three-hour slots
