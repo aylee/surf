@@ -67,13 +67,15 @@ version = initialized.result.protocolVersion;
 assert.equal((await post({ method: "notifications/initialized" })).status, 202);
 const discovery = await rpc("tools/list");
 assert.deepEqual(discovery.result.tools.map(({ name }) => name).sort(), [
-  "compare_spots", "find_windows", "get_spot_forecast", "list_spots", "send_feedback", "similar_mornings"
+  "compare_spots", "find_windows", "get_spot_forecast", "get_swell_outlook", "list_spots", "send_feedback", "similar_mornings"
 ]);
 assert.match(initialized.result.instructions, /send_feedback/);
 for (const { name, annotations } of discovery.result.tools) {
   assert.equal(annotations.readOnlyHint, name !== "send_feedback");
 }
-const spots = (await tool("list_spots", {})).spots;
+const { spots, spotDates } = await tool("list_spots", {});
+const dateAfter = (days) => new Date(Date.parse(localDate) + days * 86400000).toISOString().slice(0, 10);
+assert.deepEqual(spotDates, { from: localDate, tentativeFrom: dateAfter(5), through: dateAfter(6), timezone });
 assert.ok(spots.length > 1);
 assert.equal(spots.find(s => s.spotId === "bolinas")?.similarMornings, false);
 const catalog = await fetch(new URL("/api/spots", baseUrl), { signal: AbortSignal.timeout(15_000) });
@@ -83,6 +85,27 @@ assert.deepEqual(
   NORCAL_SPOTS.map(({ id }) => id).sort(),
   "This origin serves different spots than this checkout. Run the check from the live release's checkout."
 );
+
+// Confirm public JSON and MCP report the same cycle. Allow one refresh
+// between calls without ever mixing observations from successive issues.
+const spotId = spots[0].spotId;
+let offshore;
+for (let attempt = 0; attempt < 2; attempt++) {
+  const response = await fetch(new URL("/api/swell-outlook/" + spotId, baseUrl), { signal: AbortSignal.timeout(15_000) });
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get("Cache-Control"), "no-store");
+  const api = await response.json();
+  const agent = await tool("get_swell_outlook", { spotId });
+  if (agent.issuedAt !== api.issuedAt) continue;
+  for (const key of Object.keys(api)) assert.deepEqual(agent[key], api[key], "Offshore parity of " + key);
+  assert.deepEqual(agent.days.map((d) => d.date), Array.from({ length: 16 }, (_, i) => dateAfter(i)));
+  assert.equal(new URL(agent.link).searchParams.get("outlook"), localDate);
+  assert.equal(new URL(agent.dayLinkTemplate.replace("{date}", dateAfter(15))).searchParams.get("outlook"), dateAfter(15));
+  assert.ok(agent.days.some((d) => d.samples > 0));
+  offshore = { station: api.stationId, issuedAt: api.issuedAt, through: api.days.at(-1).date };
+  break;
+}
+assert.ok(offshore, "No common GFS-Wave issue");
 
 let confirmed;
 for (let attempt = 0; attempt < 3; attempt++) {
@@ -260,4 +283,4 @@ assert.equal(unmapped.result?.structuredContent?.code, "no_point_match");
 const denied = await post({ id: ++nextId, method: "tools/list" }, "https://unexpected.example");
 assert.equal(denied.status, 403);
 assert.equal(denied.headers.get("Access-Control-Allow-Origin"), null);
-console.log(JSON.stringify({ status: "passed", scope: "api_mcp_parity", origin: baseUrl.origin, protocolVersion: version, ...confirmed }));
+console.log(JSON.stringify({ status: "passed", scope: "api_mcp_parity", origin: baseUrl.origin, protocolVersion: version, offshore, ...confirmed }));
