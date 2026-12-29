@@ -34,8 +34,9 @@ it("keeps independent buoy clocks, even on late, out-of-order and wind-only repo
     expect(replay).toEqual({ rowsWritten: 1, errors: [] });
   }
   // An older ingestion replay must not replace a correction at the same buoy time.
-  await persistWaveObservations(env.DB, "buoy-run", [{ ...wave, waveHeightM: 10 }], waveAt,
+  const skipped = await persistWaveObservations(env.DB, "buoy-run", [{ ...wave, waveHeightM: 10 }], waveAt,
     [spot], [{ ...wind, speedMs: 31 }]);
+  expect(skipped).toEqual({ rowsWritten: 0, errors: [] });
   const { stations } = await readBuoys(env.DB, now);
   expect(stations).toHaveLength(6);
   const sanFrancisco = stations.find((station) => station.stationId === "46026")!;

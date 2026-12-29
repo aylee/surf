@@ -358,7 +358,7 @@ export async function persistWaveObservations(
          created_at = excluded.created_at
        where excluded.created_at >= wind_observations.created_at`
     ).bind(sourceRunId, createdAt, JSON.stringify(windValues));
-    pending.push({ label: "bulk wind_observations", statement: wind, rowsWritten: windValues.length });
+    pending.push({ label: "bulk wind_observations", statement: wind, rowsWritten: "changes" });
   }
   const values = rows.flatMap((row) =>
     mapped(row.stationId).map((spot) => ({
@@ -421,7 +421,7 @@ export async function persistWaveObservations(
     where excluded.created_at >= wave_observations.created_at`
   ).bind(JSON.stringify(values));
 
-  pending.push({ label: "bulk wave_observations", statement, rowsWritten: values.length });
+  pending.push({ label: "bulk wave_observations", statement, rowsWritten: "changes" });
   return runBulkStatements(db, pending);
 }
 
