@@ -1583,10 +1583,31 @@ describe("Optional Apple basemap", () => {
     expect(selected()).toContain("Central, Wind 12 knots");
     expect(container.querySelectorAll(".pin")).toHaveLength(1);
     fireEvent.click(satellite);
+    let dockTop = 540;
+    Object.defineProperty(container.querySelector(".strip")!, "offsetTop", { get: () => dockTop });
+    vi.spyOn(container.querySelector<HTMLElement>("#map")!, "getBoundingClientRect")
+      .mockReturnValue(new DOMRect(0, 0, 840, 740));
     vi.mocked(fetch).mockResolvedValueOnce(
       Response.json({
         asOf: now,
         stations: [
+          {
+            stationId: "46237",
+            name: "San Francisco Bar",
+            lat: 37.74,
+            lon: -122.6,
+            sourceUrl: "https://www.ndbc.noaa.gov/station_page.php?station=46237",
+            status: "fresh",
+            observedAt: iso(0),
+            waveHeightFt: 5,
+            dominantPeriodSec: 11,
+            meanWaveDirectionDeg: 280,
+            windStatus: "missing",
+            windObservedAt: null,
+            windSpeedKt: null,
+            windDirectionDeg: null,
+            windGustKt: null,
+          },
           {
             stationId: "46026",
             name: "San Francisco",
@@ -1598,10 +1619,10 @@ describe("Optional Apple basemap", () => {
             waveHeightFt: 6,
             dominantPeriodSec: 12,
             meanWaveDirectionDeg: 280,
-            windStatus: "missing",
-            windObservedAt: null,
-            windSpeedKt: null,
-            windDirectionDeg: null,
+            windStatus: "fresh",
+            windObservedAt: iso(0),
+            windSpeedKt: 8,
+            windDirectionDeg: 300,
             windGustKt: null,
           },
         ],
@@ -1611,7 +1632,15 @@ describe("Optional Apple basemap", () => {
       fireEvent.click(screen.getByRole("button", { name: "Buoys" }));
     });
     expect(project).toHaveBeenCalledWith({ latitude: 37.75, longitude: -122.838 });
+    fireEvent.click(screen.getByRole("button", { name: /46026, Waves/ }));
     expect(selected()).toContain("46026, Waves 6 ft");
+    // The user pans into the bay, then picks a wave-only buoy with a shorter dock.
+    const panned = { center: { latitude: 37.741 } };
+    map.region = panned;
+    dockTop += 18;
+    fireEvent.click(screen.getByRole("button", { name: /46237, Waves/ }));
+    expect(selected()).toContain("46237, Waves 5 ft");
+    expect(map.region).toBe(panned);
     expect(circle()?.getAttribute("cx")).toBe("450");
     expect(map.mapType).toBe("satellite");
     fireEvent.click(screen.getByRole("button", { name: "Breaks" }));

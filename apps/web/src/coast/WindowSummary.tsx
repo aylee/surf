@@ -88,7 +88,7 @@ export function WindowSummary({ choice, current, now, pending, offline, clear }:
         <p>{criteria(filters)}</p>
         <p>{[
           detail, alerts && alerts + (alerts === 1 ? " NWS alert" : " NWS alerts"),
-          !pending && checkDelayed(current) && "NWS check delayed",
+          day && !pending && checkDelayed(current) && "NWS check delayed",
         ].filter(Boolean).join(" · ")}</p>
       </div>
       <button onClick={clear} aria-label="Clear shared window"><X size={18} /></button>

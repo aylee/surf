@@ -342,7 +342,7 @@ function BreakCard({
                 <span className="sr"> NWS notices</span>
               </>
             )}
-            {checkDelayed(item) && " · NWS late"}
+            {item.day && checkDelayed(item) && " · NWS late"}
           </small>
         </span>
         <span className="loc-art">
@@ -425,7 +425,7 @@ function CoastMap({
   const map = useRef<HTMLDivElement>(null);
   const controls = useRef<HTMLDivElement>(null);
   const strip = useRef<HTMLDivElement>(null);
-  const [measured, setPinBounds] = useState<{ minTop: number; bottom: number }>();
+  const [measured, setPinBounds] = useState<{ minTop: number; bottom: number; buoys: boolean }>();
   const pinBounds = measured ?? { minTop: 94, bottom: 201 };
   const [size, setSize] = useState({ width: 840, height: 740 });
   const [region, setRegion] = useState<Region>(() => regionFor(current));
@@ -505,10 +505,10 @@ function CoastMap({
     width,
     height,
   );
-  // Re-selecting the current region also resets the offset and recenters the camera.
+  // Fit each mode once. Changing dock height must not erase a user's pan or zoom.
   useLayoutEffect(() => {
     apple.camera.current?.reset();
-  }, [region, offset, observing, measured]);
+  }, [region, offset, measured?.buoys]);
   // Controls follow the window breakpoint, while a sidebar can make the map much narrower.
   const hasApple = !!apple.points;
   useLayoutEffect(() => {
@@ -517,8 +517,11 @@ function CoastMap({
     const minTop = controls.current.offsetTop + controls.current.offsetHeight + 22;
     const bottom =
       Math.ceil(map.current.getBoundingClientRect().height) - strip.current.offsetTop + 22;
+    const buoys = observing && !!active;
     setPinBounds((prev) =>
-      prev?.minTop === minTop && prev.bottom === bottom ? prev : { minTop, bottom },
+      prev?.minTop === minTop && prev.bottom === bottom && prev.buoys === buoys
+        ? prev
+        : { minTop, bottom, buoys },
     );
   }, [width, height, hasApple, observing, active, report.pending]);
   const pins = locations

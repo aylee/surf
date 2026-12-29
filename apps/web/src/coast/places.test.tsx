@@ -476,9 +476,9 @@ it("inspects actual grid cells and steps through forecast frames without changin
   expect(screen.getByRole("slider").getAttribute("aria-valuetext")).toBe("7am PST");
 });
 
-it("accepts a new ocean field that arrived between minute ticks", async () => {
+it("accepts a new ocean field between ticks even if the device clock is slow", async () => {
   const fresh = { ...grid("waves"), fetchedAt: new Date(at + 10_000).toISOString() };
-  vi.spyOn(Date, "now").mockReturnValue(at + 15_000);
+  vi.spyOn(Date, "now").mockReturnValue(at + 5_000);
   vi.stubGlobal("fetch", vi.fn(async () => Response.json(fresh)));
   render(<MapTest />);
   fireEvent.click(screen.getByRole("button", { name: "Ocean" }));
@@ -571,6 +571,7 @@ it("reveals favorites across the coast without resetting the filter on a narrow 
   const favorites = screen.getByRole("button", { name: "Favorites" });
   fireEvent.click(favorites);
   const rows = within(container.querySelector<HTMLElement>(".loclist")!);
+  expect(rows.queryAllByText(/NWS late/)).toHaveLength(0);
   for (const id of ["bolinas", "jacks"]) {
     const name = site(id).spot.name;
     fireEvent.click(rows.getByText(name));
