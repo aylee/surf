@@ -492,14 +492,15 @@ export async function persistForecastMaterialization(options: {
   const forecastStatement = options.db.prepare(
     `insert into forecast_read_models (
        spot_id, interval, generation_id, generated_at, source_issue_fingerprint,
-       schema_version, forecast_json, materialized_at
-     ) values (?, ?, ?, ?, ?, ?, ?, ?)
+       schema_version, forecast_json, materialized_at, coast_input
+     ) values (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, case when ?2 = '1h' then ?7 end)
      on conflict(spot_id, interval) do update set
        generation_id = excluded.generation_id,
        generated_at = excluded.generated_at,
        source_issue_fingerprint = excluded.source_issue_fingerprint,
        schema_version = excluded.schema_version,
        forecast_json = excluded.forecast_json,
+       coast_input = excluded.coast_input,
        materialized_at = excluded.materialized_at
      where excluded.generated_at > forecast_read_models.generated_at`
   );
@@ -548,10 +549,10 @@ export async function persistForecastMaterialization(options: {
     const results = await executeMaterialization(options.db, [
       ...forecastStatements,
       ...factStatements,
-      storeCoastDays(options.db, hourly, generationId)
+      ...storeCoastDays(options.db, hourly, generationId)
     ]);
     if (
-      results.length !== forecastStatements.length + factStatements.length + 1 ||
+      results.length !== forecastStatements.length + factStatements.length + 2 ||
       results.some(
         (result) =>
           !Number.isInteger(result.meta.changes) ||
@@ -561,8 +562,9 @@ export async function persistForecastMaterialization(options: {
       throw new Error("D1 materialization result metadata is invalid");
     }
     // Keep publication counts about the authoritative models and facts.
-    // Derived day inserts and invalidation triggers do not publish forecasts.
-    const changes = results.slice(0, -1).map((result) => result.meta.changes);
+    // The two derived day operations do not publish forecasts.
+    const changes = results.slice(0, forecastStatements.length + factStatements.length)
+      .map((result) => result.meta.changes);
     const forecastChanges = changes.slice(0, forecastStatements.length);
     const factBundleChanges = changes.slice(forecastStatements.length);
     const activeGenerations = forecastChanges.some((count) => count === 0)

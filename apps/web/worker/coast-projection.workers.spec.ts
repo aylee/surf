@@ -78,7 +78,26 @@ it.each(["2027-03-14", "2027-11-07"])("keeps aligned hours through a mixed rollo
   expect((await compare(date, newer, 1)).health.invalidSpots).toBe(1);
   await db.prepare("delete from forecast_read_models where interval='1h' and spot_id='linda-mar'").run();
   expect((await compare(date, newer, 0)).health.missingSpots).toBe(1);
+  // Only the invalidated row remains until the next publication. It never
+  // matches the index, and removing the parent also removes its derived rows.
+  expect(await db.prepare("select spot_id from coast_days").all().then(r => r.results))
+    .toEqual([{ spot_id: "bolinas" }]);
+  await db.prepare("delete from forecast_read_models where interval='1h' and spot_id='bolinas'").run();
   expect(await db.prepare("select count(*) as n from coast_days").first("n")).toBe(0);
+});
+
+it("retires days outside the new horizon without giving a late job the power to evict them", async () => {
+  const first = "2027-12-30", second = "2027-12-31";
+  const now = new Date(coastDay(first).startAt);
+  const newer = new Date(+now + hour);
+  expect((await publish("bolinas", [first, second], now, 7)).errors).toEqual([]);
+  expect((await publish("bolinas", second, newer, 11)).errors).toEqual([]);
+  expect((await publish("bolinas", first, now, 21)).rowsWritten).toBe(0);
+  const { results } = await db.prepare("select local_date from coast_days where spot_id = 'bolinas'").all();
+  expect(results).toEqual([{ local_date: second }]);
+  expect((await compare(second, newer, 1)).spots[1]?.windows[0]?.windSpeedKt).toBe(11);
+  const inputs = await db.prepare("select interval from forecast_read_models where coast_input is not null").all();
+  expect(inputs.results).toEqual([{ interval: "1h" }]);
 });
 
 it("rolls back the entire publication when a day insert fails", async ({ onTestFinished }) => {

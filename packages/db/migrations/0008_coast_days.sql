@@ -23,11 +23,12 @@ create table if not exists coast_days (
     on delete cascade
 );
 
--- Also protects against an older Worker replacing a forecast during rollback,
--- or a correction to the document that preserves its generation metadata.
-create trigger if not exists invalidate_coast_days
-after update on forecast_read_models
-when old.interval = '1h'
-begin
-  delete from coast_days where spot_id = old.spot_id;
-end;
+-- Keep the exact projected input for each active hourly model only. SQLite
+-- checks equality on write and removes an edited model from this small index,
+-- even if an older writer keeps the same generation ID and issue timestamp.
+-- A deployment with no projections or a rollback can keep using the old rows.
+alter table forecast_read_models add column coast_input text;
+
+create index if not exists current_coast_inputs
+  on forecast_read_models (spot_id, interval, generation_id, generated_at, schema_version)
+  where coast_input = forecast_json;

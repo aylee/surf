@@ -92,6 +92,13 @@ function project(includeEvidence = false) {
              and julianday(json_extract(event.value, '$.eventAt')) < request.ends) as local_tide_events`;
 }
 
+// This partial index is maintained by SQLite when a forecast is written.
+// Both pruning and reading must agree on precisely the same input.
+const currentInput = `model.coast_input = model.forecast_json
+       and model.spot_id = days.spot_id and model.interval = days.interval
+       and model.generation_id = days.generation_id and model.generated_at = days.generated_at
+       and model.schema_version = days.schema_version`;
+
 export function storeCoastDays(db: D1Database, hourly: ForecastResponse, generationId: string) {
   const days = new Map<string, [string, string]>();
   let start = NaN, end = NaN;
@@ -107,7 +114,13 @@ export function storeCoastDays(db: D1Database, hourly: ForecastResponse, generat
   // Run after both conditional forecast writes in the same D1 batch. A losing
   // generation has no matching model. An equal delivery cannot replace a day
   // with its own inputs because this reads the persisted document.
-  return db.prepare(
+  const prune = db.prepare(
+    `delete from coast_days as days where spot_id = ? and not exists (
+       select 1 from forecast_read_models as model indexed by current_coast_inputs
+       where ${currentInput}
+     )`
+  ).bind(hourly.spot.id);
+  const insert = db.prepare(
     `with request as (
        select key as local_date,
          julianday(json_extract(value, '$[0]')) as starts,
@@ -120,6 +133,7 @@ export function storeCoastDays(db: D1Database, hourly: ForecastResponse, generat
      ${project()} from models cross join request where true
      on conflict(spot_id, local_date) do nothing`
   ).bind(JSON.stringify(Object.fromEntries(days)), hourly.spot.id, generationId, hourly.generatedAt);
+  return [prune, insert];
 }
 
 export function readCoastRows(
@@ -132,10 +146,8 @@ export function readCoastRows(
   const useDays = fullDay && !includeEvidence;
   const ready = `ready as materialized (
        select days.* from coast_days as days
-       join forecast_read_models as model
-         on model.spot_id = days.spot_id and model.interval = days.interval
-         and model.generation_id = days.generation_id and model.generated_at = days.generated_at
-         and model.schema_version = days.schema_version
+       join forecast_read_models as model indexed by current_coast_inputs
+         on ${currentInput}
        where days.local_date = ?3 and days.spot_id in (select value from json_each(?4))
      ),`;
   return db.prepare(

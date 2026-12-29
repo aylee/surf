@@ -53,7 +53,7 @@ const appliedMigrationHashes: Record<string, string> = {
   "0005_narrative_fallback.sql": "d379f82388ccf673bdda2e496481c4bfb75da3b4bfcedb132b2dd6a5d6a629a0",
   "0006_shared_raw_artifacts.sql": "bcc47e0eb5f2173770506a00cd6698ab5861e5c72b9430b22438cf6064618eb3",
   "0007_ocean_grids.sql": "fd0c8ffd609c96f0b8447a1f2f988c73a87c18f6829354852c34abd5f97788ed",
-  "0008_coast_days.sql": "4672732050c1491c20ff43c129abc5292714af1bfc935e1e2525c687c2a161c1"
+  "0008_coast_days.sql": "6539d637318e986c48944a8b3300a1875d71268754c9f455ff52e17879d5a525"
 };
 
 const allMigrationSql = migrationFiles
