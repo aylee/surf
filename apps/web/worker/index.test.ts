@@ -198,7 +198,7 @@ function withMaterializedRows(
           }
         } as unknown as D1PreparedStatement;
       }
-      if (sql.includes("from forecast_read_models")) {
+      if (sql.trimStart().startsWith("select") && sql.includes("from forecast_read_models")) {
         return {
           bind(spotId: string, interval: ForecastInterval) {
             return {

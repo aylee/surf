@@ -3,6 +3,7 @@ import { NORCAL_SPOTS } from "@surf/forecast-core";
 import { errorMessage } from "./adapters/types";
 import { buildForecastFactBundle } from "./brief/facts";
 import { ForecastFactBundleSchema, type ForecastFactBundle } from "./brief/types";
+import { storeCoastDays } from "./coast-projection";
 import { buildSynchronizedForecastResponses } from "./forecast";
 import {
   forecastSourceIssueFingerprint,
@@ -545,10 +546,11 @@ export async function persistForecastMaterialization(options: {
   try {
     const results = await executeMaterialization(options.db, [
       ...forecastStatements,
-      ...factStatements
+      ...factStatements,
+      storeCoastDays(options.db, hourly, generationId)
     ]);
     if (
-      results.length !== forecastStatements.length + factStatements.length ||
+      results.length !== forecastStatements.length + factStatements.length + 1 ||
       results.some(
         (result) =>
           !Number.isInteger(result.meta.changes) ||
@@ -557,7 +559,9 @@ export async function persistForecastMaterialization(options: {
     ) {
       throw new Error("D1 materialization result metadata is invalid");
     }
-    const changes = results.map((result) => result.meta.changes);
+    // Keep publication counts about the authoritative models and facts.
+    // Derived day inserts and invalidation triggers do not publish forecasts.
+    const changes = results.slice(0, -1).map((result) => result.meta.changes);
     const forecastChanges = changes.slice(0, forecastStatements.length);
     const factBundleChanges = changes.slice(forecastStatements.length);
     const activeGenerations = forecastChanges.some((count) => count === 0)
@@ -592,7 +596,7 @@ export async function persistForecastMaterialization(options: {
       }
     );
     return {
-      rowsWritten: changes.reduce((total, count) => total + count, 0),
+      rowsWritten: changes.filter((count) => count > 0).length,
       forecastRowsWritten: forecastChanges.filter((count) => count > 0).length,
       factBundleRowsWritten: factBundleChanges.filter((count) => count > 0).length,
       errors: [],

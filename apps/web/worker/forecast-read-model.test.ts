@@ -247,7 +247,8 @@ describe("forecast read model repository", () => {
     expect(Math.max(...forecastBytes)).toBeLessThan(MAX_FORECAST_READ_MODEL_BYTES);
     expect(Math.max(...factBundleBytes)).toBeLessThan(MAX_FORECAST_FACT_BUNDLE_BYTES);
     expect(result.errors).toEqual([]);
-    expect(writes).toHaveLength(2 + factBundles.length);
+    expect(writes).toHaveLength(2 + factBundles.length + 1);
+    expect(writes.at(-1)?.sql).toContain("insert into coast_days");
   });
 
   it("rejects an oversized forecast row before preparing any D1 write", async () => {

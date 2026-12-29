@@ -20,16 +20,11 @@ import { shoreZones } from "./adapters/nws";
 import { CDIP_MOP_SOURCE_ID } from "./adapters/cdip-mop";
 import { readCoastAlerts } from "./forecast";
 import { FORECAST_READ_MODEL_SCHEMA_VERSION } from "./forecast-read-model";
-import { forecastDisplayHorizonEnd, stableHourlyForecastTimes } from "./time";
+import { coastDay, readCoastRows } from "./coast-projection";
+
+export { coastDay };
 
 const HOUR_MS = 60 * 60 * 1000;
-const WINDOW_FIELDS = [
-  "forecastAt", "waveHeightFt", "peakPeriodSec", "primaryDirectionDeg",
-  "windSpeedKt", "windGustKt", "windDirectionDeg", "tideFt", "tideTrend",
-  "surfaceCondition", "weatherSummary", "waveState", "regionalSwell", "confidence",
-  "sourceFreshnessMinutes", "sourceFreshness", "activeCapabilities"
-] as const;
-const EVIDENCE_FIELDS = ["waveProvenance", "resolution"] as const;
 const instant = z.iso.datetime({ offset: true });
 const SourceWindowSchema = z.object({
   sourceFreshness: z.array(SourceFreshnessSchema).nullable(),
@@ -49,33 +44,14 @@ type CoastEvidence = {
   observations: z.infer<typeof WaveObservationSummarySchema>[];
 };
 
-type CoastRow = {
-  spot_id: string;
-  generation_id: string;
-  generated_at: string;
-  schema_version: number;
-  document_spot_id: string | null;
-  document_generated_at: string | null;
-  document_interval: string | null;
-  window_type: string | null;
-  samples: string;
-  hazards: string | null;
-  alert_check: string | null;
-  sun_phases: string | null;
-  tide_events: string;
-  local_tide_events: string;
-  observations: string;
+export type CoastHealth = {
+  missingSpots: number;
+  invalidSpots: number;
+  partialSpots: number;
+  alertFailures: number;
+  alertLookupFailed: boolean;
+  projectedSpots: number;
 };
-
-export function coastDay(date: string) {
-  // Noon UTC is always on this Pacific date. Reuse ingestion's complete-date
-  // clock so spring gaps and fall folds agree with materialized rows.
-  const hours = stableHourlyForecastTimes(new Date(`${date}T12:00:00Z`), 24, COAST_TIMEZONE);
-  const startAt = hours[0];
-  const endAt = forecastDisplayHorizonEnd(hours, "1h");
-  if (!startAt || !endAt) throw new Error("Pacific forecast day is unavailable");
-  return { startAt, endAt, hours };
-}
 
 function sourceClock(source?: z.infer<typeof SourceFreshnessSchema>) {
   if (!source?.updatedAt || !source.expectedCadenceMinutes) return;
@@ -113,6 +89,7 @@ export async function readCoast(options: {
   now: Date;
   range?: { startAt: string; endAt: string };
   includeEvidence?: boolean;
+  observe?: (health: CoastHealth) => void;
 }): Promise<{ coast: CoastResponse; evidenceBySpot: Map<string, CoastEvidence> }> {
   const { db, spotIds, date, now, includeEvidence } = options;
   const { startAt, endAt, hours: dayHours } = coastDay(date);
@@ -121,49 +98,7 @@ export async function readCoast(options: {
   const hourSet = new Set(hours);
   const evidenceBySpot = new Map<string, CoastEvidence>();
 
-  // Parse each selected hourly document once in SQLite. Inlining this CTE
-  // repeats validation and parsing for the windows, tides and other projections.
-  const fields = includeEvidence ? [...WINDOW_FIELDS, ...EVIDENCE_FIELDS] : WINDOW_FIELDS;
-  const values = fields.map((field) => `'${field}', json_extract(sample.value, '$.${field}')`);
-  const readModels = db.prepare(
-    `with request as (select julianday(?) as starts, julianday(?) as ends, ? as local_date),
-       models as materialized (
-         select spot_id, generation_id, generated_at, schema_version,
-           case when json_valid(forecast_json) then jsonb(forecast_json) else '{}' end as doc
-         from forecast_read_models
-         where interval = '1h' and spot_id in (select value from json_each(?))
-       )
-       select spot_id, generation_id, generated_at, schema_version,
-         json_extract(doc, '$.spot.id') as document_spot_id,
-         json_extract(doc, '$.generatedAt') as document_generated_at,
-         json_extract(doc, '$.interval') as document_interval,
-         json_type(doc, '$.windows') as window_type,
-         (select json_group_array(json(projected)) from (
-           select json_object(${values.join(", ")}) as projected
-           from json_each(doc, '$.windows') as sample
-           where sample.type = 'object'
-             and julianday(json_extract(sample.value, '$.forecastAt')) >= request.starts
-             and julianday(json_extract(sample.value, '$.forecastAt')) < request.ends
-           limit 26
-         )) as samples,
-         json_extract(doc, '$.hazards') as hazards,
-         json_extract(doc, '$.alertCheck') as alert_check,
-         (select date.value from json_each(doc, '$.sunPhases') as date
-           where date.type = 'object' and json_extract(date.value, '$.localDate') = request.local_date
-           limit 1) as sun_phases,
-         (select json_group_array(json(event.value)) from json_each(doc, '$.tideEvents') as event
-           where event.type = 'object'
-             and julianday(json_extract(event.value, '$.eventAt')) >= request.starts
-             and julianday(json_extract(event.value, '$.eventAt')) < request.ends) as tide_events,
-         (select json_group_array(json(event.value)) from json_each(doc, '$.localTideEvents') as event
-           where event.type = 'object'
-             and julianday(json_extract(event.value, '$.eventAt')) >= request.starts
-             and julianday(json_extract(event.value, '$.eventAt')) < request.ends) as local_tide_events,
-         ${includeEvidence
-           ? "coalesce(json_extract(doc, '$.observations'), json_array(json_extract(doc, '$.observation')))"
-           : "'[]'"} as observations
-       from models cross join request`
-  ).bind(range.startAt, range.endAt, date, JSON.stringify(spotIds)).all<CoastRow>();
+  const readModels = readCoastRows(db, spotIds, date, range, !options.range, !!includeEvidence);
   const [{ results }, currentAlerts] = await Promise.all([
     readModels,
     readCoastAlerts(db, spotIds, range, now).catch((error) => {
@@ -309,6 +244,19 @@ export async function readCoast(options: {
       return withLatestAlerts(emptySpot(spotId, hours, "invalid"));
     }
   });
+  if (options.observe) {
+    try {
+      options.observe({
+        missingSpots: spots.filter((s) => s.status === "missing").length,
+        invalidSpots: spots.filter((s) => s.status === "invalid").length,
+        partialSpots: spots.filter((s) => s.status === "available" && (s.missingForecastAts.length ||
+          s.windows.some((w) => w.sourceStatus.wave !== "fresh" || w.sourceStatus.wind !== "fresh"))).length,
+        alertFailures: spots.filter((s) => s.alertCheck?.status !== "succeeded" || s.alertCheck.freshness === "late").length,
+        alertLookupFailed: currentAlerts === null,
+        projectedSpots: results.filter((row) => row.projected === 1).length
+      });
+    } catch { /* An unavailable observer must not take down the forecast. */ }
+  }
   return {
     coast: { date, timezone: COAST_TIMEZONE, interval: "1h", startAt, endAt, spots },
     evidenceBySpot
