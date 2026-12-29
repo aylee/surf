@@ -41,7 +41,7 @@ const migrationFiles = readdirSync(migrationsUrl).filter((file) => file.endsWith
 // have already run these exact bytes. Add a new file and its hash; never edit
 // an old one. `shasum -a 256 packages/db/migrations/<file>` prints the hash.
 //
-// 0000 also creates spot_source_map, tide_observations, wind_observations,
+// 0000 also creates spot_source_map, tide_observations,
 // spot_scores, session_feedback, backtest_runs, backtest_metrics and
 // forecast_reports. Nothing reads or writes them; they are not a contract.
 const appliedMigrationHashes: Record<string, string> = {
@@ -51,7 +51,9 @@ const appliedMigrationHashes: Record<string, string> = {
   "0003_forecast_read_models.sql": "42a44afee196e04afb54c7b8a2b0080782b2846e410cf099e0560ca73bc410a7",
   "0004_narrative_jobs.sql": "ab61997d429abe59112a666fd47e3b994dc972a2c9bd23fa5461af57a71f298d",
   "0005_narrative_fallback.sql": "d379f82388ccf673bdda2e496481c4bfb75da3b4bfcedb132b2dd6a5d6a629a0",
-  "0006_shared_raw_artifacts.sql": "bcc47e0eb5f2173770506a00cd6698ab5861e5c72b9430b22438cf6064618eb3"
+  "0006_shared_raw_artifacts.sql": "bcc47e0eb5f2173770506a00cd6698ab5861e5c72b9430b22438cf6064618eb3",
+  "0007_ocean_grids.sql": "fd0c8ffd609c96f0b8447a1f2f988c73a87c18f6829354852c34abd5f97788ed",
+  "0008_coast_days.sql": "6539d637318e986c48944a8b3300a1875d71268754c9f455ff52e17879d5a525"
 };
 
 const allMigrationSql = migrationFiles
@@ -77,6 +79,9 @@ describe("D1 migration", () => {
     wave_forecasts: ["source_run_id text", "model_cycle_at text not null", "forecast_at text not null", "lead_hour integer not null", "nearshore_height_m real"],
     tide_forecasts: ["station_id text not null", "forecast_at text not null", "tide_ft_mllw real not null", "tide_trend text"],
     wind_forecasts: ["forecast_at text not null", "wind_speed_ms real", "wind_direction_deg integer", "gust_ms real"],
+    coast_days: ["spot_id text not null", "local_date text not null", "generation_id text not null", "samples text not null"],
+    ocean_grids: ["layer text primary key", "fetched_at text not null", "grid_json text not null"],
+    wind_observations: ["observed_at text not null", "wind_speed_ms real", "wind_direction_deg integer", "gust_ms real"],
     wave_observations: ["observed_at text not null", "wave_height_m real", "peak_period_s real", "water_temp_c real"],
     hazard_events: ["event_id text not null", "headline text not null", "severity text", "starts_at text"],
     wind_forecast_issues: [

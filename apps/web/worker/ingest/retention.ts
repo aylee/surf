@@ -152,6 +152,12 @@ export async function pruneRetainedData(
         .bind(operationalCutoff)
     },
     {
+      label: "prune NDBC wind_observations",
+      statement: db
+        .prepare("delete from wind_observations where observed_at < ? and source_id glob 'ndbc-[0-9][0-9][0-9][0-9][0-9]'")
+        .bind(historyCutoff)
+    },
+    {
       label: "prune wave_observations",
       statement: db
         .prepare("delete from wave_observations where observed_at < ?")
@@ -213,6 +219,7 @@ export async function pruneRetainedData(
              and not exists (select 1 from wind_forecasts where source_run_id = source_runs.id)
              and not exists (select 1 from wind_forecast_issues where source_run_id = source_runs.id)
              and not exists (select 1 from wave_observations where source_run_id = source_runs.id)
+             and not exists (select 1 from wind_observations where source_run_id = source_runs.id)
              and not exists (select 1 from hazard_events where source_run_id = source_runs.id)`
         )
         .bind(historyCutoff)

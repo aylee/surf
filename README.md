@@ -8,11 +8,15 @@ An ad-free, self-hosted forecast for 14 Northern California surf breaks.
 
 ![Ocean Beach North with synchronized surf, wind and tide charts](docs/assets/charts.png)
 
-Choose **Dawn** and slide through the day. Keep that hour in the
-[table](docs/assets/table.png), [comparison grid](docs/assets/compare.png)
-or [atlas](docs/assets/dashboard.png). On a [phone](docs/assets/atlas-mobile.png),
-tap a pin to change breaks. **Find windows** looks for consecutive hours of
-daylight across five days.
+**Forecast** opens at the current hour. Slide along the graph, tap an hour or
+use the arrow keys. Switch to [Table](docs/assets/table.png) to keep the same
+break and time. **Swell & energy** shows modeled power where CDIP provides it.
+
+Use [Compare](docs/assets/compare.png) to find consecutive daylight hours
+across five days. Open a match to review the full window and its filters.
+Links from an [agent](docs/public-api.md#mcp) work the same way. On the
+[Map](docs/assets/dashboard.png), tap a [break](docs/assets/atlas-mobile.png)
+or switch to **Buoys** for observations and **Ocean** for offshore forecasts.
 
 At Ocean Beach North, open **Field guide → This swell**. How often was South
 bigger on similar mornings? Compare 25 years of reconstructed 7 am waves.
@@ -40,12 +44,14 @@ client to `http://127.0.0.1:8787/api/mcp`.
 
 Surf uses public CDIP and NOAA data. Heights estimate significant wave
 height at a model point. Breaking faces can be very different. An hourly
-chart can repeat a three-hour wave sample. The regional swell components
+chart can repeat a three-hour wave sample. NWS fallback heights follow the
+provider's validity intervals. The regional swell components
 describe separate wave systems and should not be added to the estimate.
 
 Cowell’s and Jack’s use uncalibrated proxies outside the breaks. Bolinas
 uses a lower-confidence NWS fallback. Wind relative to shore drives the
-surface label. Check **Sources** for location, timing, missing readings
+surface label. Wind above a break's limit rules out Fair and Clean even
+when offshore. Check **Sources** for location, timing, missing readings
 and uncertainty. Use Surf for planning only. Consult official warnings
 and check conditions at the beach.
 

@@ -43,7 +43,9 @@ export const architectureRules = [
       "A new host is an architecture decision: add it here in the same change that explains it.",
     files: /^apps\/web\/worker\/adapters\//,
     text: [
-      /\bhttps?:\/\/(?!(?:[a-z0-9-]+\.)*(?:noaa\.gov|weather\.gov|cdip\.ucsd\.edu)(?=[\/"'`]))(?!github\.com\/aylee\/surf)[^\s"'`]+/i,
+      // The public PacIOOS ERDDAP serves NOAA regional chart extracts.
+      // Approve only the two fixed CSV products. No API key or heavy decoder.
+      /\bhttps?:\/\/(?!pae-paha\.pacioos\.hawaii\.edu\/erddap\/griddap\/(?:ww3_global|ncep_global)\.csv["'`])(?!(?:[a-z0-9-]+\.)*(?:noaa\.gov|weather\.gov|cdip\.ucsd\.edu)(?=[\/"'`]))(?!github\.com\/aylee\/surf)[^\s"'`]+/i,
       /\b(?:api[_-]?key|access[_-]?token|authorization)\b/i
     ]
   },

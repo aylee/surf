@@ -1,7 +1,5 @@
-const MAX_REQUEST_BYTES = 16 * 1024;
-
-export async function boundedBody(request: Request): Promise<unknown> {
-  if (Number(request.headers.get("Content-Length")) > MAX_REQUEST_BYTES) {
+export async function boundedBody(request: Request, maxBytes = 16 * 1024): Promise<unknown> {
+  if (Number(request.headers.get("Content-Length")) > maxBytes) {
     throw new RangeError("Request is too large.");
   }
   const reader = request.body?.getReader();
@@ -14,7 +12,7 @@ export async function boundedBody(request: Request): Promise<unknown> {
       const { value, done } = await reader.read();
       if (done) return JSON.parse(text + decoder.decode());
       count += value.length;
-      if (count > MAX_REQUEST_BYTES) {
+      if (count > maxBytes) {
         void reader.cancel().catch(() => {});
         throw new RangeError("Request is too large.");
       }

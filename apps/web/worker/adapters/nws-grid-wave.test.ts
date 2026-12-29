@@ -4,6 +4,7 @@ import { stableThreeHourForecastTimes } from "../time";
 import {
   fetchNwsGridWaveForSpots,
   nwsGridLayerValueAt,
+  nwsHeightAt,
   parseNwsValidTime
 } from "./nws-grid-wave";
 import type { SourceFetch } from "./types";
@@ -70,6 +71,34 @@ describe("NWS coastal-grid wave adapter", () => {
       "America/Los_Angeles"
     );
     expect(fallBack.slice(0, 2)).toEqual(["2026-11-01T07:00:00.000Z", "2026-11-01T11:00:00.000Z"]);
+  });
+
+  it("retains both 1 am readings in a four-hour fall-back block", async () => {
+    const payload = gridPayload(1, "2026-11-01T07:00:00Z/PT4H", "2026-11-01T06:00:00Z");
+    payload.properties.waveHeight.values = [
+      { validTime: "2026-11-01T09:00:00Z/PT2H", value: 2 },
+      { validTime: "2026-11-01T07:00:00Z/PT2H", value: 1 }
+    ];
+    const result = await fetchNwsGridWaveForSpots([getSpotProfile("bolinas")], {
+      fetcher: async () => Response.json(payload), now: new Date("2026-11-01T08:00:00Z"), horizonHours: 24
+    });
+    const heights = result.rows[0]!.waveHeightLayer!;
+    expect(nwsHeightAt(heights, Date.parse("2026-11-01T01:00:00-07:00"), 0.65)?.estimatedBreakingHeightM).toBe(0.65);
+    expect(nwsHeightAt(heights, Date.parse("2026-11-01T01:00:00-08:00"), 0.65)?.estimatedBreakingHeightM).toBe(1.3);
+  });
+
+  it("refuses partial hours, incorrect units, conflicting or malformed stored height intervals", () => {
+    const startMs = Date.parse("2027-01-03T00:00:00Z");
+    const good = { startMs, endMs: startMs + 3_600_000, value: 2 };
+    const unit = "wmoUnit:m";
+    for (const layer of [
+      { unit: "wmoUnit:ft", samples: [good] },
+      { unit, samples: [good, good] },
+      { unit, samples: [{ ...good, startMs: startMs + 1 }] },
+      { unit, samples: [{ ...good, endMs: good.endMs - 1 }] },
+      { unit, samples: [{ ...good, endMs: Number.MAX_VALUE }] },
+      { unit, samples: [{ ...good, value: -1 }] }
+    ]) expect(nwsHeightAt(layer, startMs, 0.65)).toBeNull();
   });
 
   it.each([
@@ -142,8 +171,18 @@ describe("NWS coastal-grid wave adapter", () => {
     });
 
     expect(outcome.status).toBe("success");
-    expect(outcome.rows).toHaveLength(5);
+    // Keep the first elapsed hour available to the previous issue. This
+    // issue's first row starts at the actual boundary, one hour into the block.
+    expect(outcome.rows).toHaveLength(6);
     expect(outcome.rows[0]).toMatchObject({
+      forecastAt: "2026-07-09T14:00:00.000Z",
+      significantHeightM: 1.2,
+      estimatedBreakingHeightM: 0.78,
+      waveHeightLayer: { unit: "wmoUnit:m", samples: [{
+        startMs: Date.parse("2026-07-09T14:00:00Z"), value: 1.2
+      }] }
+    });
+    expect(outcome.rows[1]).toMatchObject({
       spotId: "bolinas",
       forecastAt: "2026-07-09T16:00:00.000Z",
       modelCycleAt: "2026-07-09T20:26:07.000Z",
@@ -171,7 +210,7 @@ describe("NWS coastal-grid wave adapter", () => {
       const heights = wet.rows
         .filter((row) => row.spotId === spot.id)
         .map((row) => row.estimatedBreakingHeightM);
-      expect(new Set(heights), spot.id).toEqual(new Set([Number((1.2 * scale).toFixed(5))]));
+      expect(heights, spot.id).toEqual(Array(6).fill(Number((1.2 * scale).toFixed(5))));
     }
     const dry = await fetchNwsGridWaveForSpots(NORCAL_SPOTS, {
       ...options,
@@ -193,6 +232,19 @@ describe("NWS coastal-grid wave adapter", () => {
     expect(outcome.caveats).toContainEqual(
       expect.objectContaining({ code: "nws_grid_wave_all_zero" })
     );
+  });
+
+  it.each([
+    "2026-07-09T13:30:00Z/PT1H",
+    "2026-07-09T06:00:00Z/PT1H30M",
+    "2026-07-09T18:30:00Z/PT3H",
+  ])("requires an entire hour inside the requested horizon for %s", async (validTime) => {
+    const result = await fetchNwsGridWaveForSpots([getSpotProfile("bolinas")], {
+      now: new Date("2026-07-09T13:00:00Z"),
+      horizonEndAt: "2026-07-09T19:00:00Z",
+      fetcher: async () => Response.json(gridPayload(2, validTime))
+    });
+    expect(result).toMatchObject({ status: "failure", rows: [] });
   });
 
   it("fails closed when NWS changes a declared wave-layer unit", async () => {
@@ -222,7 +274,7 @@ describe("NWS coastal-grid wave adapter", () => {
       now: new Date("2026-07-10T02:53:07Z"),
       horizonHours: 6
     });
-    const row = outcome.rows[0];
+    const row = outcome.rows.find((sample) => sample.forecastAt === "2026-07-09T16:00:00.000Z");
     expect(outcome.status).toBe("success");
     expect(outcome.caveats).toContainEqual(expect.objectContaining({ code: "nws_grid_wave_unit_mismatch" }));
     expect(row).toMatchObject({

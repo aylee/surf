@@ -7,9 +7,11 @@ import type {
   SurfScore
 } from "@surf/contracts";
 import {
+  calmWind,
   circularDistanceDeg,
   distanceToCircularWindowDeg,
-  directionInCircularWindow
+  directionInCircularWindow,
+  surfaceConditionForWind
 } from "./surface";
 
 function clampScore(value: number): number {
@@ -32,10 +34,12 @@ function rangeScore(value: number, min: number, max: number): number {
   return clampScore(100 - distance * 22);
 }
 
+const FUN_MINIMUM = 56;
+
 function qualityLabel(score: number): QualityLabel {
   if (score >= 86) return "excellent";
   if (score >= 72) return "good";
-  if (score >= 56) return "fun";
+  if (score >= FUN_MINIMUM) return "fun";
   if (score >= 38) return "fair";
   return "poor";
 }
@@ -106,20 +110,19 @@ export function scoreSpotWindow(spot: SpotProfile, input: ForecastWindowInput): 
 
   let weightedScore = waveScore * 0.5;
   let scoreWeight = 0.5;
+  const excessKt = Math.max(0, (input.windSpeedKt ?? 0) - spot.maxOkWindKt);
+  const windSpeedScore = input.windSpeedKt === null ? 0
+    : input.windSpeedKt <= spot.maxGoodWindKt ? 100 : clampScore(70 - excessKt * 8);
   let windScore = 0;
-  if (input.windSpeedKt !== null && input.windDirectionDeg !== null) {
-    const windDirectionScore = directionWindowScore(
-      input.windDirectionDeg,
+  const calm = calmWind(input.windSpeedKt);
+  if (input.windSpeedKt !== null && (calm || input.windDirectionDeg !== null)) {
+    const windDirectionScore = calm ? 100 : directionWindowScore(
+      input.windDirectionDeg!,
       spot.offshoreWindFromDeg.minDeg,
       spot.offshoreWindFromDeg.maxDeg
     );
-    const windSpeedScore =
-      input.windSpeedKt <= spot.maxGoodWindKt
-        ? 100
-        : input.windSpeedKt <= spot.maxOkWindKt
-          ? 70
-          : clampScore(70 - (input.windSpeedKt - spot.maxOkWindKt) * 8);
     windScore = clampScore(windDirectionScore * 0.55 + windSpeedScore * 0.45);
+    if (excessKt > 0) windScore = Math.min(windScore, windSpeedScore);
     weightedScore += windScore * 0.3;
     scoreWeight += 0.3;
   }
@@ -131,20 +134,28 @@ export function scoreSpotWindow(spot: SpotProfile, input: ForecastWindowInput): 
     scoreWeight += 0.2;
   }
 
-  const score = clampScore(weightedScore / scoreWeight);
+  // Height can still be published without a wind reading. Never normalize
+  // the remaining components into a favorable call when wind is unknown.
+  const surface = surfaceConditionForWind(spot, input);
+  const missingWind = surface === "unknown" && excessKt === 0;
+  const windLimited = surface === "choppy" || excessKt > 0;
+  const ceiling = windLimited ? Math.min(FUN_MINIMUM - 1, windSpeedScore) : 100;
+  const score = missingWind ? 0 : Math.min(ceiling, clampScore(weightedScore / scoreWeight));
   const confidence = source;
 
   return {
     spotId: spot.id,
     forecastAt: input.forecastAt,
     ratingStatus: "scored",
-    qualityLabel: qualityLabel(score),
+    qualityLabel: missingWind ? "unknown" : qualityLabel(score),
     score,
     confidence,
     waveScore,
     windScore,
     tideScore,
     sourceScore: source,
-    explanation: `Objective condition score: swell organization ${waveScore}, wind ${windScore}, tide ${tideScore}; size is reported separately. Source confidence ${source}.`
+    explanation: missingWind
+      ? "Missing wind speed or direction. Zero marks unavailable overall quality. Swell and tide scores are separate."
+      : `Swell organization ${waveScore}, wind ${windScore}, tide ${tideScore}. ${windLimited ? "Wind limits the overall rating. " : ""}Size is reported separately. Source confidence ${source}.`
   };
 }

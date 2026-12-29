@@ -8,6 +8,22 @@ import {
 } from "../src/index";
 
 describe("surface conditions", () => {
+  it("applies the break's upper wind limit even across or away from shore", () => {
+    for (const spot of [getSpotProfile("obsf-north"), getSpotProfile("bolinas")]) {
+      const offshore = spot.offshoreWindFromDeg.minDeg;
+      const at = (windSpeedKt: number, windDirectionDeg: number | null) =>
+        surfaceConditionForWind(spot, { windSpeedKt, windDirectionDeg });
+      expect(at(spot.maxOkWindKt, offshore)).toBe("clean");
+      expect(at(spot.maxOkWindKt + 0.01, offshore)).toBe("choppy");
+      for (const degrees of [0, 90, 180, 270, 360]) expect(at(38, degrees)).toBe("choppy");
+      expect(at(38, null)).toBe("unknown");
+      expect(at(0, null)).toBe("clean");
+      expect(at(0.49, null)).toBe("clean");
+      expect(at(0.5, null)).toBe("unknown");
+      expect(at(0, 90)).toBe("clean");
+    }
+  });
+
   it("handles offshore windows that wrap through true north", () => {
     const spot = getSpotProfile("bolinas");
 

@@ -49,7 +49,7 @@ content security policy. No Apple account is needed for forecasts.
    token or other secret here. The hostname check controls loading. Apple
    enforces the token restriction.
 3. Rebuild from that configuration. The file is part of the versioned
-   client inputs. Opening Atlas on that host loads MapKit JS from Apple,
+   client inputs. Opening Map on that host loads MapKit JS from Apple,
    which receives map requests for the viewed area. Check that tiles load,
    pins follow a pan and pinch, and Apple's legal links remain accessible
    below the hour controls. Toggle **Satellite** and confirm the view and

@@ -3,6 +3,7 @@ import { NORCAL_SPOTS } from "@surf/forecast-core";
 import { errorMessage } from "./adapters/types";
 import { buildForecastFactBundle } from "./brief/facts";
 import { ForecastFactBundleSchema, type ForecastFactBundle } from "./brief/types";
+import { storeCoastDays } from "./coast-projection";
 import { buildSynchronizedForecastResponses } from "./forecast";
 import {
   forecastSourceIssueFingerprint,
@@ -12,6 +13,7 @@ import {
 } from "./forecast-history";
 import type { Env } from "./index";
 import { localDateForTime } from "./time";
+import { measure } from "./telemetry";
 
 export const FORECAST_READ_MODEL_SCHEMA_VERSION = 1 as const;
 // D1 rejects strings/rows at 2,000,000 bytes. Production-shaped hourly rows
@@ -490,14 +492,15 @@ export async function persistForecastMaterialization(options: {
   const forecastStatement = options.db.prepare(
     `insert into forecast_read_models (
        spot_id, interval, generation_id, generated_at, source_issue_fingerprint,
-       schema_version, forecast_json, materialized_at
-     ) values (?, ?, ?, ?, ?, ?, ?, ?)
+       schema_version, forecast_json, materialized_at, coast_input
+     ) values (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, case when ?2 = '1h' then ?7 end)
      on conflict(spot_id, interval) do update set
        generation_id = excluded.generation_id,
        generated_at = excluded.generated_at,
        source_issue_fingerprint = excluded.source_issue_fingerprint,
        schema_version = excluded.schema_version,
        forecast_json = excluded.forecast_json,
+       coast_input = excluded.coast_input,
        materialized_at = excluded.materialized_at
      where excluded.generated_at > forecast_read_models.generated_at`
   );
@@ -545,10 +548,11 @@ export async function persistForecastMaterialization(options: {
   try {
     const results = await executeMaterialization(options.db, [
       ...forecastStatements,
-      ...factStatements
+      ...factStatements,
+      ...storeCoastDays(options.db, hourly, generationId)
     ]);
     if (
-      results.length !== forecastStatements.length + factStatements.length ||
+      results.length !== forecastStatements.length + factStatements.length + 2 ||
       results.some(
         (result) =>
           !Number.isInteger(result.meta.changes) ||
@@ -557,7 +561,10 @@ export async function persistForecastMaterialization(options: {
     ) {
       throw new Error("D1 materialization result metadata is invalid");
     }
-    const changes = results.map((result) => result.meta.changes);
+    // Keep publication counts about the authoritative models and facts.
+    // The two derived day operations do not publish forecasts.
+    const changes = results.slice(0, forecastStatements.length + factStatements.length)
+      .map((result) => result.meta.changes);
     const forecastChanges = changes.slice(0, forecastStatements.length);
     const factBundleChanges = changes.slice(forecastStatements.length);
     const activeGenerations = forecastChanges.some((count) => count === 0)
@@ -592,7 +599,7 @@ export async function persistForecastMaterialization(options: {
       }
     );
     return {
-      rowsWritten: changes.reduce((total, count) => total + count, 0),
+      rowsWritten: changes.filter((count) => count > 0).length,
       forecastRowsWritten: forecastChanges.filter((count) => count > 0).length,
       factBundleRowsWritten: factBundleChanges.filter((count) => count > 0).length,
       errors: [],
@@ -680,14 +687,19 @@ export async function materializeForecastReadModelForSpot(
     const factBundles = await Promise.all(
       localDates.map((localDate) => buildForecastFactBundle(hourly, { localDate }))
     );
-    const materialization = await persistForecastMaterialization({
-      db: env.DB,
-      threeHour,
-      hourly,
-      factBundles,
-      sourceIssueFingerprint,
-      materializedAt,
-      ingestId: options.ingestId
+    const materialization = await measure("publication", {
+      "surf.spot": spotId, "surf.issue": hourly.generatedAt, "surf.inputs": sourceIssueFingerprint,
+      "surf.fallback_hours": hourly.windows.filter((w) => w.waveState?.semantics === "nws_fallback").length,
+      "surf.missing_height": hourly.windows.filter((w) => w.waveHeightFt === null).length,
+      "surf.missing_wind": hourly.windows.filter((w) => w.windSpeedKt === null).length,
+    }, async (fields) => {
+      const result = await persistForecastMaterialization({
+        db: env.DB, threeHour, hourly, factBundles, sourceIssueFingerprint,
+        materializedAt, ingestId: options.ingestId
+      });
+      fields["surf.outcome"] = result.forecastOutcomes[0]?.reasonCode;
+      fields["surf.generation"] = result.forecastOutcomes[0]?.generationId ?? undefined;
+      return result;
     });
     const duplicateRows = materialization.forecastOutcomes.filter(
       ({ outcome, reasonCode }) =>

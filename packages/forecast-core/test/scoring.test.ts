@@ -3,6 +3,64 @@ import { getSpotProfile, scoreSpotWindow } from "../src/index";
 import { buildFixtureForecast } from "../test-support";
 
 describe("scoreSpotWindow", () => {
+  it("keeps strong wind from being outweighed by ideal swell and tide", () => {
+    const spot = getSpotProfile("obsf-north");
+    const at = (windSpeedKt: number, windDirectionDeg: number | null) =>
+      scoreSpotWindow(spot, {
+        spotId: spot.id,
+        forecastAt: "2026-12-30T02:00:00.000Z",
+        waveHeightFt: 5,
+        peakPeriodSec: 14,
+        primaryDirectionDeg: 290,
+        tideFt: 3,
+        windSpeedKt,
+        windDirectionDeg,
+        sourceFreshnessMinutes: 30,
+        activeCapabilities: ["forecast_wave_nearshore", "tide", "wind"]
+      });
+
+    expect(at(0, null)).toEqual(at(0, 90));
+    expect(at(0, null)).toMatchObject({ windScore: 100, score: 100 });
+    const calm = at(6, 90);
+    for (const direction of [180, 90, 270, null]) {
+      const storm = at(38, direction);
+      expect(storm).toMatchObject({
+        waveScore: 100, tideScore: 100, qualityLabel: "poor", confidence: calm.confidence
+      });
+      expect(storm.explanation).toMatch(/wind.*limit/i);
+      expect(storm.score).toBeLessThan(38);
+    }
+    expect(at(10, 270).score).toBeLessThan(56);
+    expect(at(16, 90).score).toBeLessThan(56);
+    expect(at(20, 90).score).toBeLessThanOrEqual(at(16, 90).score);
+    expect(at(spot.maxOkWindKt, 90).score).toBeGreaterThanOrEqual(72);
+  });
+
+  it("keeps wave components publishable without making a favorable call on missing wind", () => {
+    const spot = getSpotProfile("obsf-north");
+    for (const wind of [
+      { windSpeedKt: null, windDirectionDeg: 90 },
+      { windSpeedKt: 0.5, windDirectionDeg: null },
+      { windSpeedKt: 7, windDirectionDeg: null }
+    ]) {
+      const result = scoreSpotWindow(spot, {
+        spotId: spot.id,
+        forecastAt: "2026-12-30T02:00:00.000Z",
+        waveHeightFt: 5,
+        peakPeriodSec: 14,
+        primaryDirectionDeg: 290,
+        tideFt: 3,
+        ...wind,
+        sourceFreshnessMinutes: 30,
+        activeCapabilities: ["forecast_wave_nearshore", "tide"]
+      });
+      expect(result).toMatchObject({
+        ratingStatus: "scored", qualityLabel: "unknown", score: 0, waveScore: 100, tideScore: 100
+      });
+      expect(result.explanation).toMatch(/missing wind/i);
+    }
+  });
+
   it("scores a clean OBSF window as good or better", () => {
     const spot = getSpotProfile("obsf-central");
     const score = scoreSpotWindow(spot, {

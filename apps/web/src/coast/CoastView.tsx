@@ -167,7 +167,7 @@ function Place({ current, at, atlas, setAt, point, explore = false }: Props) {
           )}
           {atlas && (
             <button className="textlink" onClick={atlas}>
-              <MapIcon size={16} /> Atlas <ChevronRight size={16} />
+              <MapIcon size={16} /> Map <ChevronRight size={16} />
             </button>
           )}
         </div>

@@ -1,3 +1,4 @@
+import { fetchSurf } from "../telemetry";
 import { useEffect, useMemo, useState } from "react";
 import { ChevronLeft, ChevronRight, ExternalLink } from "lucide-react";
 import type { ApiSpot } from "@surf/contracts";
@@ -19,7 +20,7 @@ import "./similar.css";
 
 let archive: Promise<MorningSeries> | undefined;
 function readArchive() {
-  return (archive ??= fetch(morningPath, { signal: AbortSignal.timeout(12000) })
+  return (archive ??= fetchSurf("archive", morningPath, { signal: AbortSignal.timeout(12000) })
     .then(async (r) => {
       if (!r.ok) throw new Error("Archive unavailable");
       const bytes = await r.arrayBuffer();

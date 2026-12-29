@@ -1,5 +1,8 @@
+import { NDBC_EXPECTED_CADENCE_MINUTES, NDBC_GRACE_MINUTES } from "@surf/contracts";
 import type { AdapterOutcome, AdapterStatus, SourceCaveat, SourceFetch } from "./types";
 import { combineStatus, errorMessage } from "./types";
+
+export { NDBC_EXPECTED_CADENCE_MINUTES, NDBC_GRACE_MINUTES };
 
 export type NdbcObservationRow = {
   stationId: string;
@@ -9,6 +12,14 @@ export type NdbcObservationRow = {
   averagePeriodS: number | null;
   meanWaveDirectionDeg: number | null;
   waterTempC: number | null;
+};
+
+export type NdbcWindRow = {
+  stationId: string;
+  observedAt: string;
+  speedMs: number;
+  gustMs: number | null;
+  directionDeg: number | null;
 };
 
 export type NdbcObservationMetadata = {
@@ -24,6 +35,7 @@ export type NdbcObservationMetadata = {
 
 type ParsedNdbcText = {
   row: NdbcObservationRow | null;
+  wind?: NdbcWindRow;
   reason: "ok" | "header_missing" | "no_valid_wave_observation";
 };
 
@@ -31,6 +43,7 @@ type StationFetchResult = {
   stationId: string;
   requestUrl: string;
   row: NdbcObservationRow | null;
+  wind?: NdbcWindRow;
   status: AdapterStatus;
   stale: boolean;
   caveats: SourceCaveat[];
@@ -43,8 +56,6 @@ const NDBC_DOCUMENTATION_URL = "https://www.ndbc.noaa.gov/measdes.shtml";
 // missed report before the feed is late. cadence + grace deliberately equals
 // NDBC_STALE_AFTER_MINUTES so the fresh-station preference and the payload
 // verdict share one boundary.
-export const NDBC_EXPECTED_CADENCE_MINUTES = 60;
-export const NDBC_GRACE_MINUTES = 60;
 export const NDBC_STALE_AFTER_MINUTES = NDBC_EXPECTED_CADENCE_MINUTES + NDBC_GRACE_MINUTES;
 // realtime2 files contain 45 days of rows and can exceed 500 KB. They are
 // newest-first, so a bounded prefix contains the header and current reading.
@@ -129,7 +140,7 @@ function directionMetric(value: string | undefined): number | null {
   return parsed !== null && parsed >= 0 && parsed <= 360 ? parsed : null;
 }
 
-function parseNdbcRealtimeTextDetailed(stationId: string, text: string): ParsedNdbcText {
+function parseNdbcRealtimeTextDetailed(stationId: string, text: string, asOf?: Date): ParsedNdbcText {
   const lines = text.replace(/^\uFEFF/, "").split(/\r?\n/);
   const headerLineIndex = lines.findIndex((line) => headerTokens(line) !== null);
   if (headerLineIndex < 0) return { row: null, reason: "header_missing" };
@@ -142,32 +153,47 @@ function parseNdbcRealtimeTextDetailed(stationId: string, text: string): ParsedN
   const averagePeriodIndex = columnIndex(headers, "APD");
   const meanWaveDirectionIndex = columnIndex(headers, "MWD");
   const waterTempIndex = columnIndex(headers, "WTMP");
-  if (waveHeightIndex < 0) return { row: null, reason: "header_missing" };
-
-  const rows: NdbcObservationRow[] = [];
+  const windSpeedIndex = columnIndex(headers, "WSPD");
+  const windGustIndex = columnIndex(headers, "GST");
+  const windDirectionIndex = columnIndex(headers, "WDIR");
+  const units = tokenize(lines[headerLineIndex + 1] ?? "");
+  const cutoff = asOf?.toISOString();
+  let wind: NdbcWindRow | undefined;
+  let row: NdbcObservationRow | null = null;
   for (const line of lines.slice(headerLineIndex + 1)) {
     const trimmed = line.trim();
     if (trimmed.length === 0 || trimmed.startsWith("#")) continue;
 
     const tokens = tokenize(trimmed);
     const observedAt = parseObservedAt(tokens);
-    const waveHeightM = nonNegativeMetric(tokens[waveHeightIndex]);
-    if (!observedAt || waveHeightM === null) continue;
-
-    rows.push({
+    if (!observedAt || (cutoff && observedAt > cutoff)) continue;
+    // NDBC reports wind more often than waves. Never give an older wave
+    // the timestamp of a newer wind-only report (or vice versa).
+    if (units[windSpeedIndex] === "m/s" && (!wind || observedAt > wind.observedAt)) {
+      const speedMs = nonNegativeMetric(tokens[windSpeedIndex]);
+      if (speedMs !== null) {
+        wind = {
+          stationId: normalizeStationId(stationId),
+          observedAt,
+          speedMs,
+          gustMs: units[windGustIndex] === "m/s" ? nonNegativeMetric(tokens[windGustIndex]) : null,
+          directionDeg: units[windDirectionIndex] === "degT" ? directionMetric(tokens[windDirectionIndex]) : null
+        };
+      }
+    }
+    const waveHeightM = units[waveHeightIndex] === "m" ? nonNegativeMetric(tokens[waveHeightIndex]) : null;
+    if (waveHeightM === null || (row && observedAt <= row.observedAt)) continue;
+    row = {
       stationId: normalizeStationId(stationId),
       observedAt,
       waveHeightM,
-      dominantPeriodS: positiveMetric(tokens[dominantPeriodIndex]),
-      averagePeriodS: positiveMetric(tokens[averagePeriodIndex]),
-      meanWaveDirectionDeg: directionMetric(tokens[meanWaveDirectionIndex]),
-      waterTempC: finiteMetric(tokens[waterTempIndex])
-    });
+      dominantPeriodS: units[dominantPeriodIndex] === "sec" ? positiveMetric(tokens[dominantPeriodIndex]) : null,
+      averagePeriodS: units[averagePeriodIndex] === "sec" ? positiveMetric(tokens[averagePeriodIndex]) : null,
+      meanWaveDirectionDeg: units[meanWaveDirectionIndex] === "degT" ? directionMetric(tokens[meanWaveDirectionIndex]) : null,
+      waterTempC: units[waterTempIndex] === "degC" ? finiteMetric(tokens[waterTempIndex]) : null
+    };
   }
-
-  rows.sort((left, right) => right.observedAt.localeCompare(left.observedAt));
-  const row = rows[0] ?? null;
-  return { row, reason: row ? "ok" : "no_valid_wave_observation" };
+  return { row, wind, reason: waveHeightIndex < 0 ? "header_missing" : row ? "ok" : "no_valid_wave_observation" };
 }
 
 export function parseNdbcRealtimeText(stationId: string, text: string): NdbcObservationRow | null {
@@ -237,13 +263,14 @@ async function fetchStationObservation(
       };
     }
 
-    const parsed = parseNdbcRealtimeTextDetailed(stationId, await readTextWithLimit(response));
+    const parsed = parseNdbcRealtimeTextDetailed(stationId, await readTextWithLimit(response), now);
     if (!parsed.row) {
       const headerMissing = parsed.reason === "header_missing";
       return {
         stationId,
         requestUrl,
         row: null,
+        wind: parsed.wind,
         status: "failure",
         stale: false,
         caveats: [
@@ -280,6 +307,7 @@ async function fetchStationObservation(
       stationId,
       requestUrl,
       row: parsed.row,
+      wind: parsed.wind,
       status: stale ? "failure" : "success",
       stale,
       caveats,
@@ -305,7 +333,7 @@ export async function fetchNdbcRealtimeObservationsForStations(
     now?: Date;
     staleAfterMinutes?: number;
   } = {}
-): Promise<AdapterOutcome<NdbcObservationRow, NdbcObservationMetadata>> {
+): Promise<AdapterOutcome<NdbcObservationRow, NdbcObservationMetadata> & { winds: NdbcWindRow[] }> {
   const fetcher = options.fetcher ?? globalThis.fetch.bind(globalThis);
   const now = options.now ?? new Date();
   const staleAfterMinutes = options.staleAfterMinutes ?? NDBC_STALE_AFTER_MINUTES;
@@ -340,6 +368,7 @@ export async function fetchNdbcRealtimeObservationsForStations(
     capabilities: ["observed_wave"],
     status: stationIds.length === 0 ? "failure" : combineStatus(results.map((result) => result.status)),
     rows,
+    winds: results.flatMap(({ wind }) => wind ? [wind] : []),
     caveats,
     errors,
     fetchedAt: now.toISOString(),

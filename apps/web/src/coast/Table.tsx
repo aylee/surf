@@ -15,6 +15,7 @@ import {
 } from "./model";
 import { Arrow, Size } from "./Controls";
 import { floored, replayNote, waveSpan } from "./timetable";
+import { inSession } from "./window-link";
 
 function Swell({ part }: { part?: SwellComponent | null }) {
   return part ? (
@@ -70,11 +71,14 @@ export function Table({ hourNoticeCount, current, slots, choice, now, select, al
         nav && getComputedStyle(nav).position === "fixed"
           ? nav.getBoundingClientRect().top
           : window.innerHeight;
-      const height = Math.min(limit - 4, bounds.bottom) - bounds.top;
+      const visible = Math.min(limit - 4, bounds.bottom) - bounds.top;
       const header = box.querySelector("thead")?.getBoundingClientRect().height ?? 40;
       const rowHeight = bottom - top;
+      // A stacked mobile summary can place the table below the fold.
+      // Pre-position its own scrollport for when the user reaches it.
+      const height = visible < header + rowHeight ? box.clientHeight : visible;
       if (
-        height > 100 &&
+        height >= header + rowHeight &&
         rowHeight > 0 &&
         (top < bounds.top + header || bottom > bounds.top + height)
       ) {
@@ -144,8 +148,9 @@ export function Table({ hourNoticeCount, current, slots, choice, now, select, al
           </thead>
           <tbody>
             {slots
-              .filter((t) => t === at || hourOf(t) % stride === 0)
+              .filter((t) => t === at || hourOf(t) % stride === 0 || inSession(choice.session, t))
               .map((t) => {
+                const linked = inSession(choice.session, t);
                 const w = samples.get(t);
                 const wind = windBearing({ spot, window: w });
                 const sun = day?.sunPhases;
@@ -158,6 +163,7 @@ export function Table({ hourNoticeCount, current, slots, choice, now, select, al
                 return (
                   <tr
                     key={t}
+                    data-window={linked || undefined}
                     className={(t === at ? "on " : "") + (dark ? "night" : "")}
                     onClick={act}
                   >
@@ -171,6 +177,7 @@ export function Table({ hourNoticeCount, current, slots, choice, now, select, al
                       >
                         {sun && !repeat && (dark ? <Moon size={14} /> : <Sun size={14} />)}
                         {clock(t, repeat)}
+                        {linked && <span className="sr">, in shared window</span>}
                       </button>
                     </th>
                     <td>
@@ -255,9 +262,11 @@ export function Table({ hourNoticeCount, current, slots, choice, now, select, al
       </div>
       <p className="caption">
         {slots[0]! < floored(now) && replayNote + " "}
-        {stride === 3 ? "Three-hour steps plus the selected hour. " : ""}Hourly tide at{" "}
+        {stride === 3 && (
+          <>Three-hour steps plus the selected hour{choice.session && " and shared window"}. </>
+        )}Hourly tide at{" "}
         {spot.sourceMap.coopsTide.name} in ft MLLW. Arrows show travel. Source times show how long a
-        wave sample repeats. Regional swells are separate from the local estimate.
+        height sample repeats. Regional swells are separate from the local estimate.
       </p>
     </>
   );

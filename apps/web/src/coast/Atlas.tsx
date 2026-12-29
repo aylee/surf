@@ -1,32 +1,45 @@
-import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import {
+  memo,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+} from "react";
 import {
   ChevronDown,
   CirclePlus,
   Crosshair,
   Clock,
-  Info,
+  Flag,
   LocateFixed,
   Minus,
   Satellite,
   Waves,
   Wind,
   Star,
-  Table2,
   ChartSpline,
 } from "lucide-react";
+import { trackView } from "../telemetry";
 import { cardinalDirection, surfHeightRange } from "../forecast-view";
 import {
   area,
+  checkDelayed,
   clock,
+  hourOf,
   number,
   short,
   source,
   notices,
   tideReference,
   type Break,
-  type View,
 } from "./model";
 import { Arrow, Condition, Favorite, Size } from "./Controls";
+import { BuoyDock, BuoyList, stationLabel, stationValue, useBuoyStations } from "./BuoyLayer";
+import { OceanChart } from "./OceanChart";
+import { regionalLand } from "./regional-land";
 import { labels, parks, roads } from "./geography";
 import { artFor } from "./field";
 import { windBearing } from "./point";
@@ -41,6 +54,7 @@ const project = (lon: number, lat: number): Position => [
 ];
 const path = (points: Position[]) =>
   "M" + points.map(([lon, lat]) => project(lon, lat).join(",")).join("L");
+const regionalPath = path(regionalLand) + "Z";
 // Keep space for two columns at full coast zoom. Reserve it even when
 // zoomed in so panning never resizes the map beneath a finger.
 export function pinLayout(
@@ -67,6 +81,8 @@ export function pinLayout(
   };
 }
 
+// At coast scale all six offshore stations fit from Bodega Bay to Monterey.
+const buoyCenter = { x: -950, y: 2600, h: 19000, w: 15300 };
 const regionCenters = {
   "Bay Area": { x: 0, y: 100, h: 3660, w: 2900 },
   "San Mateo": { x: 800, y: 3660, h: 4850, w: 2900 },
@@ -89,15 +105,16 @@ type Props = {
   at: number;
   setAt: (ms: number) => void;
   pick: (id: string) => void;
-  switchView: (view: View) => void;
+  now: Date;
+  refresh: number;
   favorites: string[];
   toggle: (id: string) => void;
   dates: ReactNode;
   picker: ReactNode;
   flags: ReactNode;
-  evidence: () => void;
+  returnNow?: ReactNode;
 };
-// The mask subtracts the NOAA water polygons from a white rectangle via evenodd fill.
+// Use regional geography outside the detailed Bay Area / Santa Cruz shoreline tile.
 function Basemap({
   width,
   height,
@@ -105,7 +122,9 @@ function Basemap({
   y,
   scale,
   pins,
+  wide,
 }: {
+  wide: boolean;
   pins: { top: number }[];
   width: number;
   height: number;
@@ -132,14 +151,18 @@ function Basemap({
           <path d="M0 0h4M0 0v4" stroke="#5b8181" opacity=".48" />
         </pattern>
         <mask id="land" maskUnits="userSpaceOnUse" x={0} y={0} width={width} height={height}>
-          <image
-            href="/surf/coast.svg"
-            transform={tr}
-            x={-14000}
-            y={-10000}
-            width={34000}
-            height={25000}
-          />
+          {wide ? (
+            <path fill="white" transform={tr} d={regionalPath} />
+          ) : (
+            <image
+              href="/surf/coast.svg"
+              transform={tr}
+              x={-14000}
+              y={-10000}
+              width={34000}
+              height={25000}
+            />
+          )}
         </mask>
         <radialGradient id="water">
           <stop stopColor="#c4e4df" />
@@ -150,48 +173,55 @@ function Basemap({
       <rect width="100%" height="100%" fill="url(#grid)" />
       <g mask="url(#land)">
         <rect width="100%" height="100%" fill="#f4f1e5" />
-        <rect width="100%" height="100%" fill="url(#streets)" />
-        <g transform={tr}>
-          {parks.map((p, i) => (
-            <path key={i} d={path(p) + "Z"} fill="#c6dac1" />
-          ))}
-          {roads.map((p, i) => (
-            <g key={i} strokeLinejoin="round" fill="none">
-              <path d={path(p)} stroke="white" strokeWidth={4 / scale} />
-              <path d={path(p)} stroke="#e7d1a0" strokeWidth={1.5 / scale} />
+        {!wide && (
+          <>
+            <rect width="100%" height="100%" fill="url(#streets)" />
+            <g transform={tr}>
+              {parks.map((p, i) => (
+                <path key={i} d={path(p) + "Z"} fill="#c6dac1" />
+              ))}
+              {roads.map((p, i) => (
+                <g key={i} strokeLinejoin="round" fill="none">
+                  <path d={path(p)} stroke="white" strokeWidth={4 / scale} />
+                  <path d={path(p)} stroke="#e7d1a0" strokeWidth={1.5 / scale} />
+                </g>
+              ))}
             </g>
-          ))}
-        </g>
+          </>
+        )}
       </g>
-      <path
-        d={path([
-          [-122.478, 37.81],
-          [-122.481, 37.833],
-        ])}
-        transform={tr}
-        stroke="#ca8b69"
-        strokeWidth={2.5 / scale}
-      />
-      {labels.map(([name, lon, lat, k = 0]) => {
-        const [a, b] = project(lon, lat),
-          px = x + a * scale,
-          py = y + b * scale;
-        if (
-          px < 40 ||
-          px > width - 40 ||
-          py < 20 ||
-          py > height - 175 ||
-          (px < 365 && py < 93) ||
-          (k === 0 && scale < 0.117 && name !== "Daly City") ||
-          (mobile && (k === 2 || pins.some((pin) => Math.abs(pin.top - py) < 24)))
-        )
-          return null;
-        return (
-          <text key={name} x={px} y={py} textAnchor="middle" className={"label lab" + k}>
-            {name}
-          </text>
-        );
-      })}
+      {!wide && (
+        <path
+          d={path([
+            [-122.478, 37.81],
+            [-122.481, 37.833],
+          ])}
+          transform={tr}
+          stroke="#ca8b69"
+          strokeWidth={2.5 / scale}
+        />
+      )}
+      {!wide &&
+        labels.map(([name, lon, lat, k = 0]) => {
+          const [a, b] = project(lon, lat),
+            px = x + a * scale,
+            py = y + b * scale;
+          if (
+            px < 40 ||
+            px > width - 40 ||
+            py < 20 ||
+            py > height - 175 ||
+            (px < 365 && py < 93) ||
+            (k === 0 && scale < 0.117 && name !== "Daly City") ||
+            (mobile && (k === 2 || pins.some((pin) => Math.abs(pin.top - py) < 24)))
+          )
+            return null;
+          return (
+            <text key={name} x={px} y={py} textAnchor="middle" className={"label lab" + k}>
+              {name}
+            </text>
+          );
+        })}
     </svg>
   );
 }
@@ -248,27 +278,154 @@ function pinReading(item: Break, layer: Layer) {
   return <Size row={w} />;
 }
 
-export function Atlas({
+// Clock samples, never a quality score or an average over a part of the day.
+const SurfaceSamples = memo(function SurfaceSamples({ day }: { day: Break["day"] }) {
+  return (
+    <span className="day-samples">
+      {[8, 12, 16].map((hour) => {
+        const row = day?.windows.find((w) => hourOf(Date.parse(w.forecastAt)) === hour);
+        const surface =
+          row?.sourceStatus.wind === "fresh" ? (row.surfaceCondition ?? "unknown") : "unknown";
+        const time = hour === 8 ? "8am" : hour === 12 ? "12pm" : "4pm";
+        return (
+          <span key={hour} className={surface} title={time + " · " + surface}>
+            <span aria-hidden="true">{time.slice(0, -1)}</span>
+            <span className="sr">
+              {time} {surface}
+            </span>
+          </span>
+        );
+      })}
+    </span>
+  );
+});
+
+function BreakCard({
+  item,
+  at,
+  active,
+  select,
+  saved,
+  toggle,
+}: {
+  item: Break;
+  at: number;
+  active: boolean;
+  select: () => void;
+  saved: boolean;
+  toggle: (id: string) => void;
+}) {
+  const { spot, window: w } = item;
+  const warnings = notices([item], at, at + 3600000);
+  const late = w && [w.sourceStatus.wave, w.sourceStatus.wind].some((s) => s !== "fresh");
+  const wind = windBearing(item);
+  return (
+    <div className={"loc " + (active ? "current" : "")}>
+      <button className="loc-pick" onClick={select} aria-pressed={active}>
+        <span className="spotlabel">
+          <b>{spot.name}</b>
+          <span className="spot-facts">
+            <span>
+              <Size row={w} /> @ {number(w?.peakPeriodSec)} s
+            </span>
+            <span>
+              <Arrow from={wind.from} /> {number(w?.windSpeedKt)} kt {wind.label}
+            </span>
+          </span>
+          <small>
+            {source(w)}
+            {late && " · Check inputs"}
+            {!!warnings.length && (
+              <>
+                <Flag size={12} />
+                {warnings.length}
+                <span className="sr"> NWS notices</span>
+              </>
+            )}
+            {item.day && checkDelayed(item) && " · NWS late"}
+          </small>
+        </span>
+        <span className="loc-art">
+          <img src={artFor(spot, true)} alt="" loading="lazy" />
+          <SurfaceSamples day={item.day} />
+        </span>
+        <Condition row={w} />
+      </button>
+      <Favorite spot={spot} saved={saved} toggle={toggle} />
+    </div>
+  );
+}
+
+const modes = ["Breaks", "Buoys", "Ocean"] as const;
+type Mode = (typeof modes)[number];
+
+export function Atlas(props: Props) {
+  const [mode, setMode] = useState<Mode>("Breaks");
+  useEffect(() => {
+    trackView(mode === "Breaks" ? "map" : mode === "Buoys" ? "buoys" : "ocean");
+  }, [mode]);
+  const buttons = useRef<HTMLDivElement>(null);
+  const keyboard = useRef(false);
+  useLayoutEffect(() => {
+    if (keyboard.current)
+      buttons.current
+        ?.querySelector<HTMLElement>("[aria-pressed=true]")
+        ?.focus({ preventScroll: true });
+    keyboard.current = false;
+  }, [mode]);
+  const modePicker = (
+    <div ref={buttons} className="map-mode" role="group" aria-label="Map content">
+      {modes.map((name) => (
+        <button
+          key={name}
+          aria-pressed={mode === name}
+          onClick={(e) => {
+            keyboard.current = e.detail === 0;
+            setMode(name);
+          }}
+        >
+          {name}
+        </button>
+      ))}
+    </div>
+  );
+  if (mode === "Ocean")
+    return (
+      <OceanChart
+        modePicker={modePicker}
+        at={props.at}
+        now={props.now}
+        refresh={props.refresh}
+        spot={props.current.spot}
+      />
+    );
+  return <CoastMap {...props} observing={mode === "Buoys"} modePicker={modePicker} />;
+}
+
+function CoastMap({
+  observing,
+  modePicker,
   current,
   list,
   slots,
   at,
   setAt,
   pick,
-  switchView,
+  now,
+  refresh,
   favorites,
   toggle,
   dates,
   picker,
   flags,
-  evidence,
-}: Props) {
+  returnNow,
+}: Props & { observing: boolean; modePicker: ReactNode }) {
   const { spot, window: w } = current;
   const wind = windBearing(current);
   const map = useRef<HTMLDivElement>(null);
   const controls = useRef<HTMLDivElement>(null);
   const strip = useRef<HTMLDivElement>(null);
-  const [measured, setPinBounds] = useState<{ minTop: number; bottom: number }>();
+  const [measured, setPinBounds] = useState<{ minTop: number; bottom: number; buoys: boolean }>();
   const pinBounds = measured ?? { minTop: 94, bottom: 201 };
   const [size, setSize] = useState({ width: 840, height: 740 });
   const [region, setRegion] = useState<Region>(() => regionFor(current));
@@ -276,11 +433,33 @@ export function Atlas({
   const [zoom, setZoom] = useState(1);
   const [only, setOnly] = useState(false);
   const [layer, setLayer] = useState<Layer>("Surf");
+  const [stationId, selectStation] = useState<string>();
+  const [showWind, chooseWind] = useState(false);
+  const report = useBuoyStations(observing, refresh, now);
+  const { stations } = report;
+  const active =
+    stations.find((s) => s.stationId === stationId) ??
+    stations.find((s) => s.stationId === spot.sourceMap.observedWave[0]?.stationId) ??
+    stations[0];
+  const locations = useMemo(
+    () =>
+      observing
+        ? stations.map((station) => ({
+            spot: { id: station.stationId, lon: station.lon, lat: station.lat },
+            station,
+          }))
+        : list,
+    [observing, stations, list],
+  );
   const drag = useRef<{ id: number; x: number; y: number } | null>(null);
   function endDrag(e: { pointerId: number }) {
     if (drag.current?.id === e.pointerId) drag.current = null;
   }
-  const centre = regionCenters[region];
+  useLayoutEffect(() => {
+    setOffset([0, 0]);
+    setZoom(1);
+  }, [observing]);
+  const centre = observing ? buoyCenter : regionCenters[region];
   const { width, height } = size;
   useLayoutEffect(() => {
     if (!map.current) return;
@@ -300,12 +479,19 @@ export function Atlas({
     ? height - measured.minTop - measured.bottom
     : height - (small ? 205 : 260);
   const centerY = measured ? measured.minTop + available / 2 : (height - (small ? 97 : 115)) / 2;
-  const scale = Math.max(0.02, Math.min(available / centre.h, width / centre.w)) * zoom;
+  const scale =
+    Math.max(observing ? 0.003 : 0.02, Math.min(available / centre.h, width / centre.w)) * zoom;
   const x = width * 0.51 - centre.x * scale + offset[0],
     y = centerY - centre.y * scale + offset[1];
+  const wide =
+    observing ||
+    x > 14000 * scale ||
+    width - x > 20000 * scale ||
+    y > 10000 * scale ||
+    height - y > 15000 * scale;
   // Invert the local viewport for the initial camera and region presets only.
   const apple = useAppleMap(
-    list,
+    locations,
     {
       center: {
         latitude: origin.lat - (height / 2 - y) / scale / units.lat,
@@ -319,21 +505,26 @@ export function Atlas({
     width,
     height,
   );
-  // Re-selecting the current region also resets the offset and recenters the camera.
+  // Fit each mode once. Changing dock height must not erase a user's pan or zoom.
   useLayoutEffect(() => {
     apple.camera.current?.reset();
-  }, [region, offset]);
+  }, [region, offset, measured?.buoys]);
   // Controls follow the window breakpoint, while a sidebar can make the map much narrower.
   const hasApple = !!apple.points;
   useLayoutEffect(() => {
     if (!map.current || !controls.current || !strip.current?.offsetTop) return;
     // Labels are centered on their anchors. Reserve half a label plus a focus ring.
-    setPinBounds({
-      minTop: controls.current.offsetTop + controls.current.offsetHeight + 22,
-      bottom: Math.ceil(map.current.getBoundingClientRect().height) - strip.current.offsetTop + 22,
-    });
-  }, [width, height, hasApple]);
-  const pins = list
+    const minTop = controls.current.offsetTop + controls.current.offsetHeight + 22;
+    const bottom =
+      Math.ceil(map.current.getBoundingClientRect().height) - strip.current.offsetTop + 22;
+    const buoys = observing && !!active;
+    setPinBounds((prev) =>
+      prev?.minTop === minTop && prev.bottom === bottom && prev.buoys === buoys
+        ? prev
+        : { minTop, bottom, buoys },
+    );
+  }, [width, height, hasApple, observing, active, report.pending]);
+  const pins = locations
     .map((item) => {
       const point = apple.points?.get(item.spot.id);
       if (point) return { item, ...point, top: 0 };
@@ -346,10 +537,10 @@ export function Atlas({
         p.x <= width &&
         p.y >= 0 &&
         p.y < height - pinBounds.bottom + 14 &&
-        (!only || favorites.includes(p.item.spot.id)),
+        (observing || !only || favorites.includes(p.item.spot.id)),
     );
   const { minHeight, minTop, maxTop, columns, gap, labelHeight } = pinLayout(
-    list.length,
+    Math.max(list.length, locations.length),
     pins.length,
     height,
     pinBounds,
@@ -387,126 +578,106 @@ export function Atlas({
     setOffset(([a, b]) => [(a * next) / zoom, (b * next) / zoom]);
     setZoom(next);
   }
+  const visible = only
+    ? list.filter(({ spot }) => favorites.includes(spot.id))
+    : pins.flatMap(({ item }) => ("station" in item ? [] : [item]));
   const selection = slots.indexOf(at);
   return (
     <div className="atlas">
-      <section className="side" aria-label="Breaks">
-        <div className="hero" style={{ "--photo": "url(" + artFor(spot) + ")" } as CSSProperties}>
-          <div className="area">{area(spot)} · California</div>
-          {picker}
-          <div className="heroFacts">
-            <b>
-              <Size row={w} />
-            </b>
-            <Condition row={w} />
-            <span>{source(w)}</span>
-          </div>
-        </div>
-        <div className="spotdata">
-          <div className="three">
-            <div>
-              <label>
-                <Wind size={19} />
-                Wind
-              </label>
+      {observing ? (
+        <BuoyList
+          report={report}
+          active={active}
+          select={(id) => {
+            selectStation(id);
+            if (!pins.some((pin) => pin.item.spot.id === id)) reset(region, true);
+          }}
+        />
+      ) : (
+        <section className="side" aria-label="Breaks">
+          <div className="hero" style={{ "--photo": "url(" + artFor(spot) + ")" } as CSSProperties}>
+            <div className="area">{area(spot)} · California</div>
+            {picker}
+            <div className="heroFacts">
               <b>
-                {number(w?.windSpeedKt)}
-                <small> kt</small>
-              </b>{" "}
-              {wind.label} <Arrow from={wind.from} />
-            </div>
-            <div>
-              <label>
-                <Waves size={19} />
-                Peak
-              </label>
-              <b>
-                {number(w?.peakPeriodSec)}
-                <small> s</small>
-              </b>{" "}
-              {cardinalDirection(w?.primaryDirectionDeg ?? null)}{" "}
-              <Arrow from={w?.primaryDirectionDeg} />
-            </div>
-            <div>
-              <label>
-                <Clock size={18} />
-                {tideReference(spot)} tide
-              </label>
-              <b>
-                {number(w?.tideFt, 1)}
-                <small> ft</small>
-              </b>{" "}
-              {w?.tideTrend === "rising" ? "↗" : w?.tideTrend === "falling" ? "↘" : ""}
+                <Size row={w} />
+              </b>
+              <Condition row={w} />
+              <span>{source(w)}</span>
             </div>
           </div>
-          {flags}
-          <div className="actionline">
-            <button onClick={evidence}>
-              <Info size={16} />
-              Sources
-            </button>
-            <button onClick={() => switchView("table")}>
-              <Table2 size={16} />
-              Table
-            </button>
-            <button onClick={() => switchView("graph")}>
-              <ChartSpline size={16} />
-              Forecast
-            </button>
-          </div>
-        </div>
-        <div className="lochead">
-          <h2>
-            {only ? "Favorites" : "In view"}{" "}
-            <span>
-              {only ? list.filter((b) => favorites.includes(b.spot.id)).length : pins.length}
-            </span>
-          </h2>
-          <button
-            aria-pressed={only}
-            className={only ? "active" : ""}
-            onClick={() => setOnly(!only)}
-          >
-            <Star size={16} /> Favorites
-          </button>
-        </div>
-        <div className="loclist">
-          {(only
-            ? list.filter(({ spot }) => favorites.includes(spot.id)).map((item) => ({ item }))
-            : pins
-          ).map(({ item }) => {
-            const { spot: s, window: v } = item;
-            return (
-              <div key={s.id} className={"loc " + (s.id === spot.id ? "current" : "")}>
-                <Favorite spot={s} saved={favorites.includes(s.id)} toggle={toggle} />
-                <button onClick={() => selectRow(item)} aria-pressed={s.id === spot.id}>
-                  <span className="spotlabel">
-                    <b>{s.name}</b>
-                    <small>
-                      {area(s)} · {source(v)}
-                      {notices([item], at, at + 3600000).length ? " · NWS ⚑" : ""}
-                    </small>
-                  </span>
-                  <span className="locwind">
-                    <Arrow from={windBearing(item).from} />
-                    {number(v?.windSpeedKt)} kt
-                  </span>
-                  <span className={"band " + (v?.surfaceCondition ?? "unknown")}>
-                    <i />
-                    <Size row={v} />
-                  </span>
-                </button>
+          <div className="spotdata">
+            <div className="three">
+              <div>
+                <label>
+                  <Wind size={19} />
+                  Wind
+                </label>
+                <b>
+                  {number(w?.windSpeedKt)}
+                  <small> kt</small>
+                </b>{" "}
+                {wind.label} <Arrow from={wind.from} />
               </div>
-            );
-          })}
-          {!(only ? list.some((b) => favorites.includes(b.spot.id)) : pins.length) && (
-            <p className="empty">
-              No {only ? "favorite " : ""}breaks in view.{" "}
-              <button onClick={() => reset(regionFor(current))}>Recenter</button>
-            </p>
-          )}
-        </div>
-      </section>
+              <div>
+                <label>
+                  <Waves size={19} />
+                  Peak
+                </label>
+                <b>
+                  {number(w?.peakPeriodSec)}
+                  <small> s</small>
+                </b>{" "}
+                {cardinalDirection(w?.primaryDirectionDeg ?? null)}{" "}
+                <Arrow from={w?.primaryDirectionDeg} />
+              </div>
+              <div>
+                <label>
+                  <Clock size={18} />
+                  {tideReference(spot)} tide
+                </label>
+                <b>
+                  {number(w?.tideFt, 1)}
+                  <small> ft</small>
+                </b>{" "}
+                {w?.tideTrend === "rising" ? "↗" : w?.tideTrend === "falling" ? "↘" : ""}
+              </div>
+            </div>
+            {flags}
+          </div>
+          <div className="lochead">
+            <h2>
+              {only ? "Favorites" : "In view"} <span>{visible.length}</span>
+            </h2>
+            <button
+              aria-pressed={only}
+              className={only ? "active" : ""}
+              onClick={() => setOnly(!only)}
+            >
+              <Star size={16} /> Favorites
+            </button>
+          </div>
+          <div className="loclist">
+            {visible.map((item) => (
+              <BreakCard
+                key={item.spot.id}
+                item={item}
+                at={at}
+                active={item.spot.id === spot.id}
+                saved={favorites.includes(item.spot.id)}
+                toggle={toggle}
+                select={() => selectRow(item)}
+              />
+            ))}
+            {!visible.length && (
+              <p className="empty">
+                No {only ? "favorite " : ""}breaks in view.{" "}
+                <button onClick={() => reset(regionFor(current))}>Recenter</button>
+              </p>
+            )}
+          </div>
+        </section>
+      )}
       <div
         id="map"
         ref={map}
@@ -515,17 +686,25 @@ export function Atlas({
         data-satellite={apple.satellite}
       >
         <div className="layers" ref={controls}>
-          {layers.map(([name, Icon]) => (
-            <button
-              key={name}
-              aria-pressed={layer === name}
-              onClick={() => setLayer(name)}
-              className={name === layer ? "active" : ""}
-            >
-              <Icon size={17} />
-              {name}
-            </button>
-          ))}
+          {observing ? (
+            <>
+              <button aria-pressed={!showWind} onClick={() => chooseWind(false)}>
+                <Waves size={17} />
+                Waves
+              </button>
+              <button aria-pressed={showWind} onClick={() => chooseWind(true)}>
+                <Wind size={17} />
+                Wind
+              </button>
+            </>
+          ) : (
+            layers.map(([name, Icon]) => (
+              <button key={name} aria-pressed={layer === name} onClick={() => setLayer(name)}>
+                <Icon size={17} />
+                {name}
+              </button>
+            ))
+          )}
           {apple.points && (
             <button
               className="satellite"
@@ -538,16 +717,18 @@ export function Atlas({
             </button>
           )}
         </div>
-        <button
-          className="maptime"
-          aria-label={"Show hour controls at " + clock(at, true)}
-          onClick={() => {
-            strip.current?.querySelector("input")?.focus({ preventScroll: true });
-            strip.current?.scrollIntoView({ block: "center" });
-          }}
-        >
-          {clock(at, slots.length === 25)} <ChevronDown size={16} />
-        </button>
+        {!observing && (
+          <button
+            className="maptime"
+            aria-label={"Show hour controls at " + clock(at, true)}
+            onClick={() => {
+              strip.current?.querySelector("input")?.focus({ preventScroll: true });
+              strip.current?.scrollIntoView({ block: "center" });
+            }}
+          >
+            {clock(at, slots.length === 25)} <ChevronDown size={16} />
+          </button>
+        )}
         <div className="zoom">
           <button aria-label="Zoom in" onClick={() => scaleBy(1.35)}>
             <CirclePlus size={20} />
@@ -555,14 +736,17 @@ export function Atlas({
           <button aria-label="Zoom out" onClick={() => scaleBy(1 / 1.35)}>
             <Minus size={22} />
           </button>
-          <button aria-label="Center selected break" onClick={() => reset(regionFor(current))}>
+          <button
+            aria-label={observing ? "Show all buoys" : "Center selected break"}
+            onClick={() => (observing ? reset(region, true) : reset(regionFor(current)))}
+          >
             <LocateFixed size={21} />
           </button>
         </div>
         <div
           id="canvas"
           role="group"
-          aria-label="Coastal forecast map"
+          aria-label={observing ? "Coastal buoy map" : "Coastal forecast map"}
           tabIndex={0}
           onKeyDown={(e) => {
             if (e.defaultPrevented || apple.host.current?.contains(e.target as Node)) return;
@@ -601,13 +785,15 @@ export function Atlas({
           onLostPointerCapture={endDrag}
         >
           <div ref={apple.host} className="apple-map" />
-          {!apple.points && <Basemap {...size} pins={pins} x={x} y={y} scale={scale} />}
+          {!apple.points && <Basemap wide={wide} {...size} pins={pins} x={x} y={y} scale={scale} />}
           <div className="compass">
             N<Crosshair size={17} />
           </div>
           {pins.map((p, i) => {
-            const { item } = p,
-              chosen = item.spot.id === spot.id;
+            const { item } = p;
+            const buoy = "station" in item;
+            const chosen = item.spot.id === (buoy ? active?.stationId : spot.id);
+            const condition = buoy ? "buoy" : (item.window?.surfaceCondition ?? "unknown");
             const reserve = small ? 64 : 78;
             const right = width - (p.top < 222 ? reserve : 8);
             // Both columns share a fixed gutter beside the zoom controls.
@@ -643,25 +829,29 @@ export function Atlas({
                   />
                 </svg>
                 <button
-                  className={`pin ${item.window?.surfaceCondition ?? "unknown"} ${chosen ? "chosen" : ""}`}
+                  className={`pin ${condition} ${chosen ? "chosen" : ""}`}
                   style={{
                     top: p.top,
                     ...(onRight ? { right: width - right } : { left }),
                     height: labelHeight,
                     maxWidth: columns === 2 ? column : undefined,
                   }}
-                  onClick={() => pick(item.spot.id)}
+                  onClick={() => (buoy ? selectStation(item.spot.id) : pick(item.spot.id))}
                   aria-pressed={chosen}
-                  aria-label={pinLabel(item, layer)}
+                  aria-label={buoy ? stationLabel(item.station, showWind) : pinLabel(item, layer)}
                 >
-                  <i />
+                  {!buoy && <i />}
                   <span>
-                    {short(item.spot.name)
-                      .replace(" State Beach", "")
-                      .replace(" Beach", "")
-                      .replace("Steamer Lane", "Steamer")}
+                    {buoy
+                      ? item.station.stationId
+                      : short(item.spot.name)
+                          .replace(" State Beach", "")
+                          .replace(" Beach", "")
+                          .replace("Steamer Lane", "Steamer")}
                   </span>
-                  <strong>{pinReading(item, layer)}</strong>
+                  <strong>
+                    {buoy ? stationValue(item.station, showWind) : pinReading(item, layer)}
+                  </strong>
                 </button>
               </div>
             );
@@ -669,71 +859,67 @@ export function Atlas({
         </div>
         <div className="strip" ref={strip}>
           <div className="under">
-            <div className="legend">
-              <span>
-                <i />
-                Clean
-              </span>
-              <span>
-                <i />
-                Fair
-              </span>
-              <span>
-                <i />
-                Choppy
-              </span>
-            </div>
-            <label className="map-region">
-              <select
-                aria-label="Map region"
-                value={region}
-                onChange={(e) => chooseRegion(e.target.value as Region)}
-              >
-                {Object.keys(regionCenters).map((r) => (
-                  <option key={r}>{r}</option>
-                ))}
-              </select>
-              <ChevronDown aria-hidden="true" size={15} />
-            </label>
+            {modePicker}
+            {!observing && returnNow}
+            {!observing && (
+              <label className="map-region">
+                <select
+                  aria-label="Map region"
+                  value={region}
+                  onChange={(e) => chooseRegion(e.target.value as Region)}
+                >
+                  {Object.keys(regionCenters).map((r) => (
+                    <option key={r}>{r}</option>
+                  ))}
+                </select>
+                <ChevronDown aria-hidden="true" size={15} />
+              </label>
+            )}
           </div>
-          <div className="dock">
-            <div>
-              {dates}
-              <span>
-                {clock(at, slots.length === 25)} <small>PT</small>
-              </span>
+          {observing ? (
+            <BuoyDock active={active} report={report} />
+          ) : (
+            <div className="dock">
+              <div>
+                {dates}
+                <span>
+                  {clock(at, slots.length === 25)} <small>PT</small>
+                </span>
+              </div>
+              <label className="slider">
+                <input
+                  type="range"
+                  min="0"
+                  max={slots.length - 1}
+                  value={selection}
+                  aria-label="Forecast hour"
+                  aria-valuetext={clock(at, true)}
+                  onChange={(e) => setAt(slots[Number(e.target.value)]!)}
+                  style={{ "--at": (100 * selection) / (slots.length - 1) + "%" } as CSSProperties}
+                />
+              </label>
+              <div className="hours">
+                {slots.map((t, i) =>
+                  (i % (small ? 4 : 3) === 0 && slots.length - 1 - i >= (small ? 3 : 2)) ||
+                  i === slots.length - 1 ? (
+                    <button
+                      key={t}
+                      aria-label={"Set hour to " + clock(t, true)}
+                      style={{ left: (100 * i) / (slots.length - 1) + "%" }}
+                      onClick={() => setAt(t)}
+                    >
+                      {clock(t).slice(0, -1)}
+                    </button>
+                  ) : null,
+                )}
+              </div>
             </div>
-            <label className="slider">
-              <input
-                type="range"
-                min="0"
-                max={slots.length - 1}
-                value={selection}
-                aria-label="Forecast hour"
-                aria-valuetext={clock(at, true)}
-                onChange={(e) => setAt(slots[Number(e.target.value)]!)}
-                style={{ "--at": (100 * selection) / (slots.length - 1) + "%" } as CSSProperties}
-              />
-            </label>
-            <div className="hours">
-              {slots.map((t, i) =>
-                (i % (small ? 4 : 3) === 0 && slots.length - 1 - i >= (small ? 3 : 2)) ||
-                i === slots.length - 1 ? (
-                  <button
-                    key={t}
-                    aria-label={"Set hour to " + clock(t, true)}
-                    style={{ left: (100 * i) / (slots.length - 1) + "%" }}
-                    onClick={() => setAt(t)}
-                  >
-                    {clock(t).slice(0, -1)}
-                  </button>
-                ) : null,
-              )}
-            </div>
-          </div>
+          )}
         </div>
         {!apple.points && (
-          <div className="credit">Surface colors · Illustrative map · CDT / NOAA CUSP</div>
+          <div className="credit">
+            Illustrative map · {wide ? "Natural Earth" : "CDT / NOAA CUSP"}
+          </div>
         )}
       </div>
     </div>

@@ -47,8 +47,8 @@ export type NwsGridWaveForecastRow = {
   sourceUpdatedAt?: string;
   forecastAt: string;
   leadHour: number;
-  significantHeightM: number;
-  estimatedBreakingHeightM: number;
+  significantHeightM: number | null;
+  estimatedBreakingHeightM: number | null;
   breakingHeightScale: number;
   primarySwellHeightM: number | null;
   primarySwellPeriodS: number | null;
@@ -57,6 +57,8 @@ export type NwsGridWaveForecastRow = {
   secondarySwellPeriodS: number | null;
   secondarySwellDirectionDeg: number | null;
   windWaveHeightM: number | null;
+  /** Absent only on legacy three-hour snapshots. Empty samples mean a real gap. */
+  waveHeightLayer?: GridLayer;
   regionalSwellLayers?: RegionalSwellLayers;
 };
 
@@ -91,22 +93,41 @@ export const REGIONAL_SWELL_LAYERS = [
 ] as const;
 
 export type RegionalSwellLayerName = typeof REGIONAL_SWELL_LAYERS[number];
-type RegionalSwellSample = ParsedNwsValidTime & { value: number };
-type RegionalSwellLayer = { unit: string | null; samples: RegionalSwellSample[] };
-type RegionalSwellLayers = Record<RegionalSwellLayerName, RegionalSwellLayer>;
+type GridSample = ParsedNwsValidTime & { value: number };
+type GridLayer = { unit: string | null; samples: GridSample[] };
+type RegionalSwellLayers = Record<RegionalSwellLayerName, GridLayer>;
 
-function regionalLayer(properties: NwsGridWaveProperties, name: RegionalSwellLayerName): RegionalSwellLayer {
+// NWS combines equal hourly values into intervals. Split only at provider
+// boundaries and leave overlaps (including null readings) unavailable.
+function gridLayer(properties: NwsGridWaveProperties, name: RegionalSwellLayerName | "waveHeight") {
   const layer = properties[name];
   const unit = typeof layer?.uom === "string" ? layer.uom : null;
-  const samples = unit === EXPECTED_UNITS[name]
-    ? layerValues(layer).flatMap((item) => {
-        const interval = parseNwsValidTime(item?.validTime);
-        const value = finiteNumber(item?.value);
-        if (!interval || value === null || value < 0 || (name.endsWith("Direction") && value > 360)) return [];
-        return [{ ...interval, value }];
-      })
-    : [];
-  return { unit, samples };
+  const readings = unit === EXPECTED_UNITS[name] ? layerValues(layer) : [];
+  const events = readings.flatMap((item) => {
+    const interval = parseNwsValidTime(item?.validTime);
+    if (!interval) return [];
+    const sample = { value: finiteNumber(item?.value) };
+    return [
+      { ms: interval.startMs, sample, start: true },
+      { ms: interval.endMs, sample, start: false }
+    ];
+  }).sort((a, b) => a.ms - b.ms);
+  const active = new Set<{ value: number | null }>();
+  const samples: GridSample[] = [];
+  let startMs = Number.NaN;
+  for (const { ms, sample, start } of events) {
+    if (active.size === 1 && ms > startMs) {
+      const [only] = active;
+      const value = only?.value;
+      if (value != null && value >= 0 && (!name.endsWith("Direction") || value <= 360)) {
+        samples.push({ startMs, endMs: ms, value });
+      }
+    }
+    if (start) active.add(sample);
+    else active.delete(sample);
+    startMs = ms;
+  }
+  return { unit, samples, firstStartMs: events[0]?.ms };
 }
 
 export function regionalSwellValuesAt(
@@ -211,6 +232,26 @@ function round(value: number, digits = 4): number {
   return Math.round(value * scale) / scale;
 }
 
+export function nwsHeightAt(layer: GridLayer, timeMs: number, scale: number) {
+  if (layer?.unit !== EXPECTED_UNITS.waveHeight || !Array.isArray(layer.samples)) return null;
+  // Hourly output and session filters require uninterrupted coverage.
+  const endMs = timeMs + 3_600_000;
+  const matches = layer.samples.filter((s) => s?.startMs < endMs && timeMs < s.endMs);
+  const sample = matches[0];
+  if (matches.length !== 1 || !sample || !Number.isFinite(sample.value) || sample.value < 0 ||
+    !Number.isFinite(sample.startMs) || !Number.isFinite(sample.endMs) ||
+    !Number.isFinite(new Date(sample.startMs).getTime()) || !Number.isFinite(new Date(sample.endMs).getTime()) ||
+    sample.startMs > timeMs || sample.endMs < endMs) return null;
+  const estimatedBreakingHeightM = round(sample.value * scale);
+  if (!Number.isFinite(estimatedBreakingHeightM)) return null;
+  return {
+    startMs: sample.startMs,
+    endMs: sample.endMs,
+    significantHeightM: sample.value,
+    estimatedBreakingHeightM
+  };
+}
+
 function unitCaveats(properties: NwsGridWaveProperties, spotId: SpotId): SourceCaveat[] {
   return Object.entries(EXPECTED_UNITS).flatMap(([field, expected]) => {
     const actual = properties[field as keyof NwsGridWaveProperties];
@@ -278,20 +319,36 @@ async function fetchSpotGridWave(
       errors: [`NWS grid wave ${spot.id} used unexpected units; refusing to score the response.`]
     };
   }
-  const layers = Object.fromEntries(REGIONAL_SWELL_LAYERS.map((name) => [name, regionalLayer(properties, name)])) as RegionalSwellLayers;
+  const layers = REGIONAL_SWELL_LAYERS.map((name) => ({ name, ...gridLayer(properties, name) }));
+  const heights = gridLayer(properties, "waveHeight");
   const times = stableThreeHourForecastTimes(now, horizonHours, spot.timezone);
-  const rows = times.flatMap((forecastAt, index) => {
-    const startMs = Date.parse(forecastAt);
-    if (horizonEndMs !== null && startMs >= horizonEndMs) return [];
-    const nextAt = times[index + 1] ?? threeHourValidityFor(forecastAt, spot.timezone).validTo;
+  // A newer issue can begin partway through a block. Keep elapsed hours
+  // before its coverage on the prior issue. From the first covered hour
+  // onward, even explicit gaps in this issue take precedence.
+  const replayBefore = heights.firstStartMs === undefined ? -Infinity
+    : Math.floor(Math.min(heights.firstStartMs, now.getTime()) / 3_600_000) * 3_600_000;
+  const readings: GridSample[] = [];
+  const rows = times.flatMap((blockAt, index) => {
+    const startMs = Math.max(Date.parse(blockAt), replayBefore);
+    const nextAt = times[index + 1] ?? threeHourValidityFor(blockAt, spot.timezone).validTo;
     const endMs = Math.min(Date.parse(nextAt), horizonEndMs ?? Number.POSITIVE_INFINITY);
-    const regionalSwellLayers = Object.fromEntries(REGIONAL_SWELL_LAYERS.map((name) => {
-      const { unit, samples } = layers[name];
+    if (startMs >= endMs) return [];
+    const forecastAt = new Date(startMs).toISOString();
+    const regionalSwellLayers = Object.fromEntries(layers.map(({ name, unit, samples }) => {
       return [name, { unit, samples: samples.filter((sample) => sample.startMs < endMs && sample.endMs > startMs) }];
     })) as RegionalSwellLayers;
     const { values } = regionalSwellValuesAt(regionalSwellLayers, startMs, startMs, endMs);
-    const significantHeightM = nwsGridLayerValueAt(properties.waveHeight, forecastAt);
-    if (significantHeightM === null || significantHeightM < 0) return [];
+    const waveHeightLayer = {
+      unit: heights.unit,
+      samples: heights.samples.filter((sample) => sample.startMs < endMs && sample.endMs > startMs)
+    };
+    // Retain the provider's true bounds for provenance. Only an entire
+    // display hour within this request can establish a usable marine cell.
+    for (const sample of waveHeightLayer.samples) {
+      const firstHour = Math.ceil(Math.max(startMs, sample.startMs) / 3_600_000) * 3_600_000;
+      if (firstHour + 3_600_000 <= Math.min(endMs, sample.endMs)) readings.push(sample);
+    }
+    const height = nwsHeightAt(waveHeightLayer, startMs, mapping.breakingHeightScale);
 
     const row: NwsGridWaveForecastRow = {
       spotId: spot.id,
@@ -304,8 +361,8 @@ async function fetchSpotGridWave(
         0,
         Math.round((new Date(forecastAt).getTime() - new Date(modelCycleAt).getTime()) / 3_600_000)
       ),
-      significantHeightM,
-      estimatedBreakingHeightM: round(significantHeightM * mapping.breakingHeightScale),
+      significantHeightM: height?.significantHeightM ?? null,
+      estimatedBreakingHeightM: height?.estimatedBreakingHeightM ?? null,
       breakingHeightScale: mapping.breakingHeightScale,
       primarySwellHeightM: values.primarySwellHeight,
       primarySwellPeriodS: values.wavePeriod,
@@ -316,14 +373,15 @@ async function fetchSpotGridWave(
       windWaveHeightM: properties.windWaveHeight?.uom === EXPECTED_UNITS.windWaveHeight
         ? nwsGridLayerValueAt(properties.windWaveHeight, forecastAt)
         : null,
+      waveHeightLayer,
       regionalSwellLayers
     };
     return [row];
   });
 
-  if (rows.length === 0) {
+  if (!readings.length) {
     return {
-      rows,
+      rows: [],
       modelCycleAt,
       requestUrl,
       caveats,
@@ -331,7 +389,7 @@ async function fetchSpotGridWave(
     };
   }
 
-  if (rows.every((row) => row.significantHeightM === 0)) {
+  if (readings.every(({ value }) => value === 0)) {
     return {
       rows: [],
       modelCycleAt,

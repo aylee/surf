@@ -27,6 +27,7 @@ import {
   type WaveState
 } from "@surf/contracts";
 import {
+  calmWind,
   getOperationalObservedWaveSources,
   getSpotProfile,
   intervalOverlapsCivilLight,
@@ -62,6 +63,7 @@ import {
   NWS_GRID_WAVE_EXPECTED_CADENCE_MINUTES,
   NWS_GRID_WAVE_GRACE_MINUTES,
   NWS_GRID_WAVE_SOURCE_ID,
+  nwsHeightAt,
   regionalSwellValuesAt
 } from "./adapters/nws-grid-wave";
 import type { Env } from "./index";
@@ -178,6 +180,8 @@ type ForecastSnapshotRow = {
 };
 
 type WavePayload = {
+  spotId?: unknown;
+  sourceId?: unknown;
   forecastAt?: unknown;
   pointPower?: unknown;
   sourceUrl?: unknown;
@@ -209,6 +213,7 @@ type WavePayload = {
   secondarySwellHeightM?: unknown;
   secondarySwellPeriodS?: unknown;
   secondarySwellDirectionDeg?: unknown;
+  waveHeightLayer?: Parameters<typeof nwsHeightAt>[0];
   regionalSwellLayers?: Parameters<typeof regionalSwellValuesAt>[0];
 };
 
@@ -300,6 +305,13 @@ function waveSourcePriority(sourceId: string): number {
   return 2;
 }
 
+// Native NWS rows are authoritative even when the block starts in a gap.
+// Legacy rows lacking a height still use the older usable-cycle fallback.
+function hasHeightData(row: WaveRow): boolean {
+  return row.nearshore_height_m !== null ||
+    (row.source_id === NWS_GRID_WAVE_SOURCE_ID && parseWavePayload(row.payload_json).waveHeightLayer !== undefined);
+}
+
 function preferredWaveRowsBySourceTime(rows: WaveRow[]): WaveRow[] {
   const preferred = new Map<string, { row: WaveRow; order: number }>();
   rows.forEach((row, order) => {
@@ -309,8 +321,8 @@ function preferredWaveRowsBySourceTime(rows: WaveRow[]): WaveRow[] {
       preferred.set(key, { row, order });
       return;
     }
-    const rowHasNearshore = row.nearshore_height_m !== null;
-    const currentHasNearshore = current.row.nearshore_height_m !== null;
+    const rowHasNearshore = hasHeightData(row);
+    const currentHasNearshore = hasHeightData(current.row);
     const preferredOverCurrent =
       rowHasNearshore !== currentHasNearshore
         ? rowHasNearshore
@@ -352,7 +364,8 @@ function waveValidityForRow(
   let validToMs = validFromMs + 3 * 60 * 60 * 1000;
   if (row.source_id === NWS_GRID_WAVE_SOURCE_ID) {
     const localValidity = threeHourValidityFor(row.forecast_at, timeZone);
-    if (new Date(localValidity.validFrom).getTime() === validFromMs) {
+    if (new Date(localValidity.validFrom).getTime() === validFromMs ||
+        parseWavePayload(row.payload_json).waveHeightLayer !== undefined) {
       validToMs = new Date(localValidity.validTo).getTime();
     }
   }
@@ -368,6 +381,13 @@ function compareWaveSelections(
   left: IndexedWaveSelection,
   right: IndexedWaveSelection
 ): number {
+  // A split leading NWS row may overlap an older, complete block. Honor
+  // the newer issue's coverage even if it explicitly withdrew a reading.
+  if (left.row.source_id === NWS_GRID_WAVE_SOURCE_ID && right.row.source_id === left.row.source_id &&
+      left.row.model_cycle_at !== right.row.model_cycle_at) {
+    const newer = left.row.model_cycle_at > right.row.model_cycle_at ? left : right;
+    if (parseWavePayload(newer.row.payload_json).waveHeightLayer !== undefined) return newer === left ? -1 : 1;
+  }
   const leftComplete =
     left.row.nearshore_height_m !== null &&
     left.row.peak_period_s !== null &&
@@ -447,38 +467,42 @@ function worstWindInWindowFromIndex(
   if (!Number.isFinite(startMs)) return null;
   const first = lowerBoundByTime(index.rows, startMs);
   const severity = { unknown: -1, clean: 0, fair: 1, choppy: 2 } as const;
-  let worstComplete: { timedRow: TimedRow<WindRow>; severity: number; speedMs: number } | null = null;
-  let fastest: { timedRow: TimedRow<WindRow>; speedMs: number } | null = null;
+  let worstComplete: { timedRow: TimedRow<WindRow>; severity: number; speedKt: number } | null = null;
+  let fastest: { timedRow: TimedRow<WindRow>; speedKt: number } | null = null;
 
   for (let rowIndex = first; rowIndex < index.rows.length; rowIndex += 1) {
     const timedRow = index.rows[rowIndex]!;
     if (timedRow.timeMs >= endMs) break;
-    const speedMs = timedRow.row.wind_speed_ms ?? Number.NEGATIVE_INFINITY;
+    const speedKt = msToKt(timedRow.row.wind_speed_ms, timedRow.row.original_speed_kt) ?? Number.NEGATIVE_INFINITY;
     if (
       !fastest ||
-      speedMs > fastest.speedMs ||
-      (speedMs === fastest.speedMs && timedRow.order < fastest.timedRow.order)
+      speedKt > fastest.speedKt ||
+      (speedKt === fastest.speedKt && timedRow.order < fastest.timedRow.order)
     ) {
-      fastest = { timedRow, speedMs };
+      fastest = { timedRow, speedKt };
     }
-    if (timedRow.row.wind_speed_ms === null || timedRow.row.wind_direction_deg === null) continue;
+    if (timedRow.row.wind_speed_ms === null || (timedRow.row.wind_direction_deg === null && !calmWind(speedKt))) continue;
     const surface = surfaceConditionForWind(spot, {
-      windSpeedKt: msToKt(timedRow.row.wind_speed_ms, timedRow.row.original_speed_kt),
+      windSpeedKt: speedKt,
       windDirectionDeg: timedRow.row.wind_direction_deg
     });
     const surfaceSeverity = severity[surface];
     if (
       !worstComplete ||
       surfaceSeverity > worstComplete.severity ||
-      (surfaceSeverity === worstComplete.severity && speedMs > worstComplete.speedMs) ||
+      (surfaceSeverity === worstComplete.severity && speedKt > worstComplete.speedKt) ||
       (surfaceSeverity === worstComplete.severity &&
-        speedMs === worstComplete.speedMs &&
+        speedKt === worstComplete.speedKt &&
         timedRow.order < worstComplete.timedRow.order)
     ) {
-      worstComplete = { timedRow, severity: surfaceSeverity, speedMs };
+      worstComplete = { timedRow, severity: surfaceSeverity, speedKt };
     }
   }
 
+  // A variable or omitted bearing cannot hide excessive wind. On a speed
+  // tie keep the complete reading, including its own gust and validity.
+  if (fastest && fastest.speedKt > spot.maxOkWindKt &&
+      (!worstComplete || fastest.speedKt > worstComplete.speedKt)) return fastest.timedRow.row;
   return worstComplete?.timedRow.row ?? fastest?.timedRow.row ?? null;
 }
 
@@ -954,9 +978,9 @@ function prepareAlertsForSpots(
   // Use coast/model.ts notice priority for the cap, then return the retained
   // rows chronologically. Padded labels let SQLite GLOB match whole words.
   return preparedQuery(db, `with requested as (select value as spot_id from json_each(?)),
-    recent_runs as (
-      select id, started_at, completed_at, metadata_json
-      from source_runs
+    recent_runs as materialized (
+      select id, started_at, completed_at, jsonb(metadata_json) as metadata_json
+      from source_runs indexed by source_runs_started_at_idx
       where started_at >= ? and started_at <= ? and source_id = '${NWS_POINT_SOURCE_ID}'
         and completed_at is not null and json_valid(metadata_json)
     ), alert_attempts as (
@@ -1142,7 +1166,7 @@ function waveFallbackRanges(options: {
     const selected = preferredWaveSelectionsAt(sourceRows, targets, options.timeZone);
     const missingTimes = targets.flatMap(({ timeMs }) => {
       const row = selected.get(timeMs)?.row;
-      return !row || row.nearshore_height_m === null ? [timeMs] : [];
+      return !row || !hasHeightData(row) ? [timeMs] : [];
     });
     if (missingTimes.length === 0) return [];
     // Wave rows are valid for about three hours. The extra hour keeps the
@@ -1516,20 +1540,41 @@ export async function buildForecastResponse(
       const regionalSelection = regionalSelections.get(timeMs);
       const missingCdipUpdate = preferred?.row.source_id === CDIP_MOP_SOURCE_ID &&
         !waveDetailsFor(preferred.row).sourceUpdatedAt;
-      const waveSelection = missingCdipUpdate ? regionalSelection : preferred;
+      const storageSelection = missingCdipUpdate ? regionalSelection : preferred;
       // Keep the excluded row's identity for missing-source diagnostics only.
-      const selectedWave = waveSelection?.row ?? preferred?.row ?? null;
+      const selectedWave = storageSelection?.row ?? preferred?.row ?? null;
       const hazards = hazardsByTime.get(timeMs) ?? [];
-      const waveDetails = waveSelection ? waveDetailsFor(waveSelection.row) : null;
+      const waveDetails = storageSelection ? waveDetailsFor(storageSelection.row) : null;
       const payload = waveDetails?.payload ?? {};
       const regionalPayload = regionalSelection ? waveDetailsFor(regionalSelection.row).payload : null;
       const regional = regionalSelection && regionalPayload
         ? regionalSwellAt(regionalSelection, regionalPayload, timeMs, spot.sourceMap.nwsWaveGrid.forecastGridData, now)
         : null;
+      // Regional period and direction are resolved independently at this
+      // instant. The public wave interval describes the modeled height.
+      let waveSelection = storageSelection;
+      if (storageSelection?.row.source_id === NWS_GRID_WAVE_SOURCE_ID && payload.waveHeightLayer !== undefined) {
+        const scale = spot.sourceMap.nwsWaveGrid.breakingHeightScale;
+        const height = regional && regionalSelection?.row === storageSelection.row &&
+          payload.spotId === spot.id && payload.sourceId === NWS_GRID_WAVE_SOURCE_ID &&
+          payload.forecastAt === storageSelection.row.forecast_at && payload.breakingHeightScale === scale
+          ? nwsHeightAt(payload.waveHeightLayer, timeMs, scale)
+          : null;
+        waveSelection = height ? {
+          row: {
+            ...storageSelection.row,
+            nearshore_height_m: height.estimatedBreakingHeightM,
+            significant_height_m: height.significantHeightM
+          },
+          validFrom: new Date(height.startMs).toISOString(),
+          validTo: new Date(height.endMs).toISOString(),
+          sourceResolutionMinutes: Math.round((height.endMs - height.startMs) / 60_000)
+        } : undefined;
+      }
       const waveClassification = waveDetails?.classification ?? null;
       // Unknown or malformed semantics fail closed: the raw row remains visible
       // through freshness/caveats, but it cannot produce a numeric surf call.
-      const wave = waveClassification ? selectedWave : null;
+      const wave = waveClassification ? waveSelection?.row ?? null : null;
       const pointRelationship =
         payload.pointRelationship === "direct_nearshore_point" ||
         payload.pointRelationship === "outside_cove_approach_proxy"
@@ -1538,7 +1583,7 @@ export async function buildForecastResponse(
       const waveSourceUpdatedAt = waveDetails?.sourceUpdatedAt ??
         (selectedWave?.source_id === CDIP_MOP_SOURCE_ID ? null : selectedWave?.model_cycle_at ?? null);
       const waveHeightFt = metersToFeet(wave?.nearshore_height_m ?? null);
-      const usesCurrentRegional = wave?.source_id === NWS_GRID_WAVE_SOURCE_ID && payload.regionalSwellLayers !== undefined;
+      const usesCurrentRegional = storageSelection?.row.source_id === NWS_GRID_WAVE_SOURCE_ID && payload.regionalSwellLayers !== undefined;
       const peakPeriodSec = usesCurrentRegional
         ? regional?.values.wavePeriod ?? null
         : wave?.swell_period_s ?? wave?.peak_period_s ?? null;
@@ -1556,6 +1601,10 @@ export async function buildForecastResponse(
         caveats.push("NWS regional swell issue or source cell did not match the forecast row.");
       }
 
+      const missingHeight = storageSelection && !waveSelection;
+      if (missingHeight) {
+        caveats.push("No matching NWS wave height covers this hour.");
+      }
       if (missingCdipUpdate) {
         caveats.push("CDIP file update time is missing or invalid. Its wave forecast was ignored.");
       }
@@ -1570,7 +1619,7 @@ export async function buildForecastResponse(
       }
       if (tide) activeCapabilities.push("tide");
       else caveats.push("CO-OPS tide row missing near this window.");
-      if (wind && windSpeedKt !== null && windDirectionDeg !== null) activeCapabilities.push("wind");
+      if (wind && windSpeedKt !== null && (windDirectionDeg !== null || calmWind(windSpeedKt))) activeCapabilities.push("wind");
       else caveats.push("NWS wind row missing or incomplete near this window.");
       const observationSupportsWindow = Boolean(
         observation?.isFresh &&
@@ -1601,7 +1650,7 @@ export async function buildForecastResponse(
       const sourceFreshness: SourceFreshness[] = [
         cachedSourceFreshness({
           capability:
-            selectedWave && selectedWave.nearshore_height_m !== null
+            waveIsGridSource || (selectedWave && selectedWave.nearshore_height_m !== null)
               ? "forecast_wave_nearshore"
               : selectedWave
                 ? "forecast_wave_offshore"
@@ -1609,9 +1658,10 @@ export async function buildForecastResponse(
           sourceId: selectedWave?.source_id ?? "wave:unavailable",
           sourceRunId: selectedWave?.source_run_id,
           // A recent ingest cannot establish when a CDIP file was updated.
-          updatedAt: selectedWave?.source_id === CDIP_MOP_SOURCE_ID
-            ? waveSourceUpdatedAt
-            : waveSourceUpdatedAt ?? sourceRunUpdatedAt(sourceRunIndex, selectedWave?.source_run_id),
+          updatedAt: missingHeight ? null
+            : selectedWave?.source_id === CDIP_MOP_SOURCE_ID
+              ? waveSourceUpdatedAt
+              : waveSourceUpdatedAt ?? sourceRunUpdatedAt(sourceRunIndex, selectedWave?.source_run_id),
           expectedCadenceMinutes: waveIsGridSource
             ? NWS_GRID_WAVE_EXPECTED_CADENCE_MINUTES
             : CDIP_MOP_EXPECTED_CADENCE_MINUTES,
@@ -1811,7 +1861,8 @@ export async function buildForecastResponse(
         windSpeedKt,
         windDirectionDeg
       });
-      const windAvailable = Boolean(wind && windSpeedKt !== null && windDirectionDeg !== null);
+      // A measured speed retains its source interval even when NWS reports VRB.
+      const windAvailable = Boolean(wind && windSpeedKt !== null);
       const tideAvailable = Boolean(tide);
       const waveAvailable = Boolean(waveState);
       const primarySwell = usesCurrentRegional ? regional?.swell.primary ?? null : wave?.source_id === CDIP_MOP_SOURCE_ID
@@ -1870,9 +1921,10 @@ export async function buildForecastResponse(
             sourceIntervalMinutes: waveSelection?.sourceResolutionMinutes ?? null,
             displayIntervalMinutes,
             method:
-              interval === "1h" || waveSelection?.validFrom !== forecastAt
-                ? "held"
-                : "exact",
+              waveSelection?.validFrom === forecastAt &&
+              waveSelection.sourceResolutionMinutes === displayIntervalMinutes
+                ? "exact"
+                : "held",
             validFrom: waveSelection?.validFrom ?? forecastAt,
             validTo: waveSelection?.validTo ?? displayValidTo
           }),

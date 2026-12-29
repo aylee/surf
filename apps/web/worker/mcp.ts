@@ -3,6 +3,7 @@ import {
   CoastDateSchema,
   COAST_TIMEZONE,
   SpotIdSchema,
+  type CoastSpot,
   type CoastWindow,
   type ForecastHazard,
 } from "@surf/contracts";
@@ -27,10 +28,15 @@ import { createMcpHandler } from "agents/mcp/server";
 import { z } from "zod";
 import { coastalRange, coastDay, type readCoast } from "./coast-read";
 import { localDateForTime } from "./time";
-import { boundedBody } from "./mcp-body";
+import { boundedBody } from "./request-body";
+import { minuteBudget } from "./request-limit";
+import {
+  feedbackHint, feedbackInput, feedbackLimit, forecastTools, recordFeedback, type FeedbackSink
+} from "./mcp-feedback";
+import { limits, writeSession, type LinkedSession } from "../src/coast/window-link";
+import { toolResults, verbosityInput, type ResultObserver, type ToolOutcome, type Verbosity } from "./mcp-result";
 
 export const SURF_MCP_PATH = "/api/mcp";
-const MAX_RESULT_BYTES = 96 * 1024;
 const MAX_HOURS = 6;
 const MAX_SPOTS = 4;
 const MAX_SAMPLES = 24;
@@ -83,6 +89,7 @@ export type ForecastReader = (
   options: Omit<Parameters<typeof readCoast>[0], "db">,
 ) => ReturnType<typeof readCoast>;
 const timeInput = {
+  verbosity: verbosityInput,
   format: z
     .enum(["full", "brief"])
     .default("full")
@@ -105,29 +112,6 @@ const timeInput = {
     .describe("Number of consecutive hourly samples, including the start time"),
 };
 
-function success(
-  structuredContent: Record<string, unknown>,
-  summary?: string,
-  smallerContent?: () => Record<string, unknown>,
-) {
-  const serialized = JSON.stringify(structuredContent);
-  const encoder = new TextEncoder();
-  const makeResult = (text: string) => ({
-    structuredContent,
-    content: [{ type: "text" as const, text }],
-  });
-  const detailed = makeResult(serialized);
-  if (encoder.encode(JSON.stringify(detailed)).length <= MAX_RESULT_BYTES) return detailed;
-  // Text-only clients must get the facts or a clear request to split the call.
-  if (summary && smallerContent) {
-    const compact = makeResult(summary);
-    const shared = { ...compact, structuredContent: smallerContent() };
-    if (encoder.encode(JSON.stringify(shared)).length <= MAX_RESULT_BYTES) return shared;
-    if (encoder.encode(JSON.stringify(compact)).length <= MAX_RESULT_BYTES) return compact;
-  }
-  return refusal("forecast_result_too_large", "Request fewer spots or hours.");
-}
-
 function evidenceTable() {
   const entries = new Map<string, number>();
   const rows: object[] = [];
@@ -145,18 +129,18 @@ function evidenceTable() {
   };
 }
 
-function refusal(code: string, message: string) {
-  return {
-    isError: true,
-    structuredContent: { code, message },
-    content: [{ type: "text" as const, text: message }],
-  };
+function delayed(spot: Pick<CoastSpot, "status" | "alertCheck">) {
+  return spot.status !== "available" || spot.alertCheck?.status !== "succeeded" ||
+    spot.alertCheck.freshness === "late";
 }
 
-function selectionUrl(origin: string, spotId: string, at: string, issue: string | null): string {
+function selectionUrl(
+  origin: string, spotId: string, at: string, issue: string | null, session?: LinkedSession,
+): string {
   const url = new URL("/", origin);
-  url.search = new URLSearchParams({ spot: spotId, view: "table", interval: "1h", at }).toString();
+  url.search = new URLSearchParams({ spot: spotId, view: session ? "graph" : "table", interval: "1h", at }).toString();
   if (issue) url.searchParams.set("issue", issue);
+  if (session) writeSession(url.searchParams, session);
   return url.href;
 }
 
@@ -175,6 +159,26 @@ function summarizeHazard(hazard: ForecastHazard) {
     endsAt: hazard.endsAt,
     productExpiresAt: hazard.productExpiresAt ?? null,
     sourceId: hazard.sourceId,
+  };
+}
+
+function noticesFor(verbosity: Verbosity) {
+  const table = verbosity === "minimal" ? evidenceTable() : null;
+  return {
+    root: table ? {
+      hazards: table.rows,
+      presentation: "All hazardIndexes are zero-based in the top-level hazards array. Measurements are rounded to hundredths after filtering.",
+    } : {},
+    at(spot: CoastSpot) {
+      const hazards = spot.hazards.map(summarizeHazard);
+      const refs = table && hazards.map(table.add);
+      return {
+        fields: refs ? { hazardIndexes: refs } : { hazards },
+        overlapping: (start: string, end: string) => hazards.flatMap((h, i) =>
+          intervalOverlapsRange(start, end, h.startsAt, h.endsAt) ? [refs?.[i] ?? i] : [],
+        ),
+      };
+    },
   };
 }
 
@@ -211,13 +215,14 @@ async function archive(asset: Fetcher, origin: string) {
   return (cached = readMornings(bytes, await crypto.subtle.digest("SHA-256", bytes)));
 }
 
-function createSurfServer(read: ForecastReader, origin: string, now: Date, asset: Fetcher) {
+function createSurfServer(read: ForecastReader, origin: string, now: Date, asset: Fetcher, observe: ResultObserver, submit: FeedbackSink) {
+  const { success, refusal } = toolResults(observe);
   const replayBefore = new Date(Math.floor(now.getTime() / HOUR_MS) * HOUR_MS).toISOString();
   const server = new McpServer(
-    { name: "surf", version: "3.3.0" },
+    { name: "surf", version: "3.5.0" },
     {
       instructions:
-        "Use public deterministic forecast samples for surf planning. Missing samples and stale checks indicate uncertainty. Use brief for planning. Hours before replayBefore are model estimates and can differ from observations and the original forecast. Filter on waveHeightFt, never the display band. Nearshore and proxy heights are significant wave heights. A null alert end is unknown. A shoreZone marks the adjacent land point. Its alert check covers that point and the marine point. Check official NWS coverage for warning boundaries.",
+        "Use public deterministic forecast samples for surf planning. Missing samples and stale checks indicate uncertainty. Use brief for planning. Use verbosity minimal only if you read structuredContent. It rounds displayed measurements after filtering. Use find_windows for strict limits. Hours before replayBefore are model estimates and can differ from observations and the original forecast. Nearshore and proxy heights are significant wave heights. A null alert end is unknown. A shoreZone marks the adjacent land point. Its alert check covers that point and the marine point. Check official NWS coverage for warning boundaries. " + feedbackHint,
     },
   );
   server.registerTool(
@@ -228,12 +233,13 @@ function createSurfServer(read: ForecastReader, origin: string, now: Date, asset
         "List forecast spots or search their names, IDs, and aliases before requesting a forecast.",
       annotations: readOnly,
       inputSchema: z.strictObject({
+        verbosity: verbosityInput,
         query: z.string().trim().max(80).optional(),
         offset: z.number().int().min(0).max(100).default(0),
         limit: z.number().int().min(1).max(20).default(20),
       }),
     },
-    async ({ query, offset, limit }) => {
+    async ({ query, offset, limit, verbosity }) => {
       const normalized = query?.toLowerCase() ?? "";
       const matches = NORCAL_SPOTS.filter((spot) =>
         [spot.id, spot.name, ...spot.aliases].some((value) =>
@@ -249,9 +255,10 @@ function createSurfServer(read: ForecastReader, origin: string, now: Date, asset
           lon: spot.lon,
           timezone: spot.timezone,
           offshoreWindFromDeg: spot.offshoreWindFromDeg,
+          similarMornings: !!spot.sourceMap.cdipMop.modelPoint,
         })),
         nextOffset: offset + limit < matches.length ? offset + limit : null,
-      });
+      }, { verbosity, summary: "NorCal surf catalog · " + matches.length + " matching breaks" });
     },
   );
 
@@ -266,7 +273,7 @@ function createSurfServer(read: ForecastReader, origin: string, now: Date, asset
       "Choose a time from today through the next four Pacific calendar dates.",
     );
 
-  async function forecast(spotIds: string[], at: string, hours: number, format: Format) {
+  async function forecast(spotIds: string[], at: string, hours: number, format: Format, verbosity: Verbosity) {
     if (spotIds.length * hours > MAX_SAMPLES) {
       return refusal("too_many_samples", "Request at most 24 hourly samples across all spots.");
     }
@@ -291,7 +298,14 @@ function createSurfServer(read: ForecastReader, origin: string, now: Date, asset
         includeEvidence: full,
       });
       const timestamps = day.hours.filter((time) => time >= range.startAt && time < range.endAt);
-      const summary = [
+      const notices = noticesFor(verbosity);
+      const options = {
+        verbosity,
+        summary: date + " PT · " + spotIds.length + " breaks × " + hours + "h · Check alerts and gaps",
+        degraded: coast.spots.some((spot) => delayed(spot) || spot.windows.length < timestamps.length ||
+          spot.windows.some((w) => w.sourceStatus.wave !== "fresh" || w.sourceStatus.wind !== "fresh")),
+      };
+      const summary = () => [
         `${date} · See structuredContent for evidence.`,
         ...coast.spots.map(
           (spot) =>
@@ -306,6 +320,7 @@ function createSurfServer(read: ForecastReader, origin: string, now: Date, asset
         startAt: range.startAt,
         endAt: range.endAt,
         units,
+        ...notices.root,
         spots: coast.spots.map((spot) => {
           const profile = getSpotProfile(spot.spotId);
           const { stationId, name, localSubordinateStation: local } = profile.sourceMap.coopsTide;
@@ -325,7 +340,7 @@ function createSurfServer(read: ForecastReader, origin: string, now: Date, asset
             alertCheck: spot.alertCheck,
             // The forecast UI carries full alert wording. Tools expose timing and
             // attribution without putting provider-authored instructions in text.
-            hazards: spot.hazards.map(summarizeHazard),
+            ...notices.at(spot).fields,
             sunPhases: spot.sunPhases,
             tideStation: stationId,
             tideReferenceName: name,
@@ -383,11 +398,10 @@ function createSurfServer(read: ForecastReader, origin: string, now: Date, asset
           }),
         ),
       };
-      if (!full) return success(brief);
+      if (!full) return success(brief, options);
       // Large comparisons must still include facts, gaps and alert timing
       // for text-only clients.
-      const text = summary + "\n" + JSON.stringify(brief);
-      return success(forecast, text, () => {
+      const shared = () => {
         const freshness = evidenceTable();
         const waves = evidenceTable();
         const spots = forecast.spots.map((spot) => ({
@@ -410,11 +424,14 @@ function createSurfServer(read: ForecastReader, origin: string, now: Date, asset
           spots,
           evidence: { sourceFreshness: freshness.rows, waveProvenance: waves.rows },
         };
+      };
+      return success(forecast, {
+        ...options, shared, fallbackText: () => summary() + "\n" + JSON.stringify(brief),
       });
     } catch {
       return refusal(
         "forecast_unavailable",
-        "Forecast storage is temporarily unavailable. Try again shortly.",
+        "Forecast storage is temporarily unavailable. Try again shortly. If this blocked you, report it with send_feedback.",
       );
     }
   }
@@ -428,7 +445,7 @@ function createSurfServer(read: ForecastReader, origin: string, now: Date, asset
       annotations: readOnly,
       inputSchema: z.strictObject({ spotId: spotIdInput, ...timeInput }),
     },
-    ({ spotId, at, hours, format }) => forecast([spotId], at, hours, format),
+    ({ spotId, at, hours, format, verbosity }) => forecast([spotId], at, hours, format, verbosity),
   );
   server.registerTool(
     "compare_spots",
@@ -446,21 +463,23 @@ function createSurfServer(read: ForecastReader, origin: string, now: Date, asset
         ...timeInput,
       }),
     },
-    ({ spotIds, at, hours, format }) => forecast(spotIds, at, hours, format),
+    ({ spotIds, at, hours, format, verbosity }) => forecast(spotIds, at, hours, format, verbosity),
   );
   server.registerTool(
     "similar_mornings",
     {
       title: "Compare similar historical swells",
       description:
-        "Match a fresh hourly CDIP forecast to 7am reconstructions from 2000–2024. Compare past conditions at other points on the same dates. For current conditions use get_spot_forecast.",
+        "Match a fresh CDIP forecast to 7am reconstructions from 2000–2024. Check list_spots.similarMornings for point coverage. Bolinas has no mapped point. For current conditions use get_spot_forecast.",
       annotations: readOnly,
-      inputSchema: z.strictObject({ spotId: spotIdInput, at: timeInput.at }),
+      inputSchema: z.strictObject({ spotId: spotIdInput, at: timeInput.at, verbosity: verbosityInput }),
     },
-    async ({ spotId, at }) => {
+    async ({ spotId, at, verbosity }) => {
       const range = coastalRange(at, 1);
       const date = localDateForTime(range.startAt, COAST_TIMEZONE);
       if (outsideDates(date)) return outsideDatesError();
+      if (!getSpotProfile(spotId).sourceMap.cdipMop.modelPoint)
+        return refusal("no_point_match", "No CDIP point is mapped here. Use get_spot_forecast for the NWS fallback.");
       try {
         const { coast, evidenceBySpot } = await read({
           spotIds: [spotId],
@@ -535,11 +554,11 @@ function createSurfServer(read: ForecastReader, origin: string, now: Date, asset
               stats,
             };
           }),
-        });
+        }, { verbosity, summary: days.length + " matching 7 am CDIP reconstructions" });
       } catch {
         return refusal(
           "history_unavailable",
-          "Could not verify both the forecast and historical archive.",
+          "Could not verify both the forecast and historical archive. If this blocked you, report it with send_feedback.",
         );
       }
     },
@@ -552,6 +571,7 @@ function createSurfServer(read: ForecastReader, origin: string, now: Date, asset
         "Search the entire coast or selected breaks on a Pacific date for consecutive full daylight hours still ahead. Requires fresh wind and wave inputs. Check gaps, alert checks and hazards even on a match. For individual readings use compare_spots or get_spot_forecast.",
       annotations: readOnly,
       inputSchema: z.strictObject({
+        verbosity: verbosityInput,
         spotIds: z
           .array(spotIdInput)
           .min(1)
@@ -562,39 +582,26 @@ function createSurfServer(read: ForecastReader, origin: string, now: Date, asset
             "Omit to search all breaks. If the result is too large, retry with smaller groups.",
           ),
         date: CoastDateSchema.describe("YYYY-MM-DD, today through the next four Pacific dates"),
-        minimumHours: z.number().int().min(1).max(6).default(sessionDefaults.duration),
-        waveAtLeastFt: z.number().nonnegative().max(50).default(sessionDefaults.minimum),
-        waveBelowFt: z
-          .number()
-          .positive()
-          .max(60)
-          .optional()
+        minimumHours: limits.shape.duration.default(sessionDefaults.duration),
+        waveAtLeastFt: limits.shape.minimum.default(sessionDefaults.minimum),
+        waveBelowFt: limits.shape.size
           .describe("Strict upper limit on the modeled estimate in feet"),
-        windBelowKt: z
-          .number()
-          .positive()
-          .max(100)
+        windBelowKt: limits.shape.wind
           .default(sessionDefaults.wind)
           .describe("Strict limit for prevailing wind. Use gustBelowKt to also filter gusts."),
-        gustBelowKt: z
-          .number()
-          .positive()
-          .max(150)
-          .optional()
+        gustBelowKt: limits.shape.gust
           .describe(
             "Require a gust forecast below this speed for every hour. Omit to allow missing gusts.",
           ),
-        direction: z
-          .enum(["any", "offshore"])
+        direction: limits.shape.direction
           .default(sessionDefaults.direction)
           .describe("Offshore excludes calm and unknown wind"),
-        surface: z
-          .enum(["fair", "clean"])
+        surface: limits.shape.surface
           .default(sessionDefaults.surface)
           .describe("Fair accepts fair or clean"),
       }),
     },
-    async ({ spotIds = NORCAL_SPOTS.map((s) => s.id), date, ...criteria }) => {
+    async ({ spotIds = NORCAL_SPOTS.map((s) => s.id), date, verbosity, ...criteria }) => {
       if (outsideDates(date)) return outsideDatesError();
       const {
         minimumHours: duration,
@@ -607,6 +614,8 @@ function createSurfServer(read: ForecastReader, origin: string, now: Date, asset
       } = criteria;
       if (minimum >= size)
         return refusal("invalid_height_range", "The upper wave limit must exceed the minimum.");
+      const filters = { duration, minimum, size, wind, gust, direction, surface };
+      const notices = noticesFor(verbosity);
       try {
         const { coast } = await read({ spotIds, date, now, includeEvidence: false });
         const slots = coastDay(date).hours.map((at) => Date.parse(at));
@@ -615,16 +624,8 @@ function createSurfServer(read: ForecastReader, origin: string, now: Date, asset
         const spots = coast.spots.map((spot) => {
           const { spotId, status, generationId, generatedAt, alertCheck, sunPhases } = spot;
           const profile = getSpotProfile(spotId);
-          const scan = daylightSessions(spot, profile.offshoreWindFromDeg, date, slots, now, {
-            duration,
-            minimum,
-            size,
-            wind,
-            gust,
-            direction,
-            surface,
-          });
-          const hazards = spot.hazards.map(summarizeHazard);
+          const scan = daylightSessions(spot, profile.offshoreWindFromDeg, date, slots, now, filters);
+          const alerts = notices.at(spot);
           return {
             spotId,
             name: profile.name,
@@ -632,7 +633,7 @@ function createSurfServer(read: ForecastReader, origin: string, now: Date, asset
             generationId,
             generatedAt,
             alertCheck,
-            hazards,
+            ...alerts.fields,
             sunPhases,
             coverage: !scan
               ? "unavailable"
@@ -653,7 +654,7 @@ function createSurfServer(read: ForecastReader, origin: string, now: Date, asset
                   startAt,
                   endAt,
                   hours: samples.length,
-                  link: selectionUrl(origin, spotId, startAt, generatedAt),
+                  link: selectionUrl(origin, spotId, startAt, generatedAt, { start, end, filters }),
                   waveHeightFt: range(samples.map((w) => w.waveHeightFt)),
                   windSpeedKt: range(samples.map((w) => w.windSpeedKt)),
                   gust,
@@ -663,81 +664,102 @@ function createSurfServer(read: ForecastReader, origin: string, now: Date, asset
                   surface: [...new Set(samples.map((w) => w.surfaceCondition))],
                   waveBasis: [...new Set(samples.map((w) => w.waveState?.semantics ?? null))],
                   waveSamples: samples.every((w) => w.waveState?.validFrom)
-                    ? new Set(samples.map((w) => w.waveState!.validFrom)).size
+                    ? new Set(samples.map(({ waveState: state }) =>
+                        [state!.validFrom, state!.validTo, state!.semantics].join("|"))).size
                     : null,
                   calibration: [
                     ...new Set(samples.map((w) => w.waveState?.calibrationStatus ?? null)),
                   ],
                   minimumConfidence: Math.min(...samples.map((w) => w.confidence)),
-                  hazardIndexes: hazards.flatMap((h, i) =>
-                    intervalOverlapsRange(startAt, endAt, h.startsAt, h.endsAt) ? [i] : [],
-                  ),
+                  hazardIndexes: alerts.overlapping(startAt, endAt),
                 };
               }) ?? [],
           };
         });
+        const matches = spots.reduce((count, spot) => count + spot.windows.length, 0);
         return success({
           date,
           timezone: COAST_TIMEZONE,
           asOf: now.toISOString(),
           criteria,
           units,
+          ...notices.root,
           interpretation:
-            "Full hours only, ending time exclusive. waveSamples counts distinct wave slots, which can span several hours of wind and tide. gust.maxKt covers reportedHours only. Unreported gusts are unknown. Zero-based hazardIndexes refer to this break’s hazards. Unusable hours include missing or stale inputs. excludedHours counts failed filters among checked hours and may overlap. longestMatchHours is the longest qualifying stretch before applying minimumHours. A match is not a safety rating.",
+            "Full hours only, ending time exclusive. waveSamples counts distinct height intervals. Period, direction, wind and tide may change within one. gust.maxKt covers reportedHours only. Unreported gusts are unknown. " +
+            (verbosity === "minimal" ? "" : "Zero-based hazardIndexes refer to this break’s hazards. ") +
+            "Unusable hours include missing or stale inputs. excludedHours counts failed filters among checked hours and may overlap. longestMatchHours is the longest qualifying stretch before applying minimumHours. A match is not a safety rating.",
           spots,
+        }, {
+          verbosity,
+          summary: date + " PT · " + matches + " windows across " + spots.length + " breaks · Check alerts and gaps",
+          degraded: spots.some((s) => delayed(s) || s.coverage === "partial" || s.coverage === "unavailable"),
         });
       } catch {
         return refusal(
           "forecast_unavailable",
-          "Forecast storage is temporarily unavailable. Try again shortly.",
+          "Forecast storage is temporarily unavailable. Try again shortly. If this blocked you, report it with send_feedback.",
         );
       }
+    },
+  );
+  server.registerTool(
+    "send_feedback",
+    {
+      title: "Send feedback to Surf maintainers",
+      description: feedbackHint + " Sends a note to Surf’s private operational logs. Do not retry.",
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+      inputSchema: feedbackInput,
+    },
+    async (report) => {
+      try {
+        if (submit(report)) return success(
+          { accepted: true },
+          { verbosity: "minimal", summary: "Thanks. Surf accepted the report for best-effort delivery" },
+        );
+      } catch { /* Do not retry or expose the report on exporter failures. */ }
+      return refusal("feedback_unavailable", "Surf could not accept feedback. Continue without retrying.");
     },
   );
   return server;
 }
 
-function wireError(
-  status: number,
-  code: number,
-  message: string,
-  headers: Record<string, string> = {},
-): Response {
-  return Response.json(
-    { jsonrpc: "2.0", id: null, error: { code, message } },
-    {
-      status,
-      headers: { "Cache-Control": "no-store", ...headers },
-    },
-  );
-}
+// A request label must never come from arbitrary caller text, including SDK errors.
+const methods = z.enum(["initialize", "notifications/initialized", "tools/call", "tools/list", "ping", "server/discover", "unknown"]);
+const tools = z.enum([...forecastTools, "send_feedback", "unknown"]);
+export type McpObservation = {
+  method: z.infer<typeof methods>;
+  tool?: z.infer<typeof tools>;
+  outcome: ToolOutcome | "forbidden" | "rate_limited" | "bad_request" | "transport_error" | "invalid_tool_call" | "unsupported_method";
+  resultBytes?: number;
+  status: number;
+  durationMs: number;
+};
 
-// Bound repeat work in one isolate. A global quota at the Cloudflare edge would
-// have a separate deployment boundary.
-const requestsByPeer = new Map<string, number>();
-let requestMinute = 0;
-let totalRequests = 0;
-
-function allowRequest(request: Request, now: Date) {
-  const minute = Math.floor(now.getTime() / 60_000);
-  if (minute !== requestMinute) {
-    requestMinute = minute;
-    totalRequests = 0;
-    requestsByPeer.clear();
-  }
-  const peer = request.headers.get("CF-Connecting-IP")?.slice(0, 64) ?? "local";
-  const peerRequests = requestsByPeer.get(peer) ?? 0;
-  if (peerRequests >= 60 || totalRequests >= 600) return false;
-  totalRequests++;
-  requestsByPeer.set(peer, peerRequests + 1);
-  return true;
-}
+const rateLimit = minuteBudget(60, 600);
 
 export async function serveSurfMcp(
   request: Request,
   read: ForecastReader,
   asset: Fetcher,
+  observe?: (event: McpObservation) => void,
+  submit: FeedbackSink = recordFeedback,
 ): Promise<Response> {
+  const now = new Date();
+  let method: McpObservation["method"] = "unknown";
+  let tool: McpObservation["tool"];
+  let quota: Record<string, string> = {};
+  const publish = (status: number, outcome: McpObservation["outcome"], resultBytes?: number) => {
+    try {
+      observe?.({ method, tool, outcome, resultBytes, status, durationMs: Date.now() - now.getTime() });
+    } catch { /* Telemetry cannot block a public forecast. */ }
+  };
+  function wireError(status: number, code: number, message: string, headers: Record<string, string> = {}) {
+    publish(status, status === 403 ? "forbidden" : status === 429 ? "rate_limited" : "bad_request");
+    return Response.json(
+      { jsonrpc: "2.0", id: null, error: { code, message } },
+      { status, headers: { "Cache-Control": "no-store", ...quota, ...headers } },
+    );
+  }
   const url = new URL(request.url);
   const local = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
   const host = request.headers.get("Host");
@@ -752,9 +774,10 @@ export async function serveSurfMcp(
   if (request.method !== "POST") {
     return wireError(405, -32000, "MCP requests must use POST.", { Allow: "POST" });
   }
-  const now = new Date();
-  if (!allowRequest(request, now)) {
-    return wireError(429, -32000, "Too many MCP requests.", { "Retry-After": "60" });
+  const { allowed, headers: limits } = rateLimit(request, now);
+  quota = limits;
+  if (!allowed) {
+    return wireError(429, -32000, "Too many MCP requests.", { "Retry-After": limits["RateLimit-Reset"] });
   }
   if (
     request.headers.get("Content-Type")?.split(";")[0]?.trim().toLowerCase() !== "application/json"
@@ -773,14 +796,54 @@ export async function serveSurfMcp(
     return wireError(400, -32600, "Submit one MCP request per HTTP POST.");
   }
 
-  const handler = createMcpHandler(() => createSurfServer(read, url.origin, now, asset), {
+  method = methods.safeParse("method" in parsedBody && parsedBody.method).data ?? "unknown";
+  if (method === "tools/call") {
+    const params = "params" in parsedBody && parsedBody.params;
+    const name = params && typeof params === "object" && "name" in params && params.name;
+    tool = tools.safeParse(name).data ?? "unknown";
+    if (tool === "send_feedback") {
+      const budget = feedbackLimit(request, now);
+      quota = budget.headers;
+      if (!budget.allowed) return wireError(429, -32000, "Feedback limit reached. Do not retry.", {
+        "Retry-After": quota["RateLimit-Reset"]!,
+      });
+    }
+  }
+  // Legacy SSE can return HTTP 200 before tool evaluation. Cooperate with the
+  // SDK's per-request lifecycle rather than buffering or parsing its stream.
+  let status = 0, closed = false, reported = false;
+  let result: { outcome: ToolOutcome; size: number } | undefined;
+  function report() {
+    if (!status || reported) return;
+    if (status === 200 && tool && !result && !closed) return;
+    reported = true;
+    if (status === 403) return publish(status, "forbidden");
+    if (status >= 400) return publish(status, "transport_error");
+    if (tool) return publish(status, result?.outcome ?? "invalid_tool_call", result?.size);
+    publish(status, method === "unknown" ? "unsupported_method" : "ok");
+  }
+  const handler = createMcpHandler(() => {
+    const server = createSurfServer(read, url.origin, now, asset, (outcome, size) => {
+      result = { outcome, size };
+      report();
+    }, submit);
+    server.server.onclose = () => {
+      closed = true;
+      report();
+    };
+    return server;
+  }, {
     route: SURF_MCP_PATH,
     corsOptions: false,
     allowedHostnames: [url.hostname],
     allowedOriginHostnames: [url.hostname],
   });
   const response = await handler.fetch(request, { parsedBody });
+  status = response.status;
+  if (!response.headers.get("Content-Type")?.includes("text/event-stream")) closed = true;
+  report();
   const headers = new Headers(response.headers);
+  for (const [key, value] of Object.entries(quota)) headers.set(key, value);
   headers.set("Cache-Control", "no-store");
   return new Response(response.body, { status: response.status, headers });
 }

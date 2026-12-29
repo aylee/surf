@@ -369,7 +369,9 @@ describe("versioned Analysis signal query budgets", () => {
         dependencies
       );
 
-      expect(materializationDb.queryCount()).toBe(17);
+      // 9 source reads, 1 generation check, 2 forecast writes, 5 fact writes,
+      // then one prune and one set-based insert for all Pacific dates.
+      expect(materializationDb.queryCount()).toBe(9 + 1 + 2 + 5 + 2);
       expect(materializationDb.queryCount()).toBeLessThan(50);
       expect(signalMessages).toHaveLength(1);
       expect(signalMessages[0]).toMatchObject({

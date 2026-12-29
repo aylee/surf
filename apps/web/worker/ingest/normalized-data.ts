@@ -7,7 +7,7 @@ import {
 import type { CdipMopForecastRow } from "../adapters/cdip-mop";
 import { CDIP_MOP_SOURCE_ID } from "../adapters/cdip-mop";
 import type { TideEventRow, TidePredictionRow } from "../adapters/coops";
-import type { NdbcObservationRow } from "../adapters/ndbc";
+import type { NdbcObservationRow, NdbcWindRow } from "../adapters/ndbc";
 import { nwsEventId, type NwsContextRow } from "../adapters/nws";
 import type { NwsGridWaveForecastRow } from "../adapters/nws-grid-wave";
 import { NWS_GRID_WAVE_SOURCE_ID } from "../adapters/nws-grid-wave";
@@ -329,19 +329,39 @@ export async function persistWaveObservations(
   sourceRunId: string,
   rows: NdbcObservationRow[],
   createdAt: string,
-  targetSpots: readonly NorcalSpotProfile[]
+  targetSpots: readonly NorcalSpotProfile[],
+  winds: NdbcWindRow[] = []
 ): Promise<PersistenceResult> {
   if (typeof db.prepare !== "function") {
     return { rowsWritten: 0, errors: ["DB binding does not expose prepare() for wave_observations."] };
   }
+  const mapped = (stationId: string) => targetSpots.filter((spot) =>
+    getOperationalObservedWaveSources(spot).some((source) => source.stationId === stationId)
+  );
+  const pending: BulkStatement[] = [];
+  const windValues = winds.flatMap((row) => mapped(row.stationId).map(({ id }) => ({
+    ...row, spotId: id, sourceId: `ndbc-${row.stationId}`
+  })));
+  if (windValues.length) {
+    const wind = db.prepare(
+      `insert into wind_observations (
+         spot_id, source_id, source_run_id, observed_at, wind_speed_ms, wind_direction_deg, gust_ms, created_at
+       )
+       select value ->> '$.spotId', value ->> '$.sourceId', ?, value ->> '$.observedAt',
+              value ->> '$.speedMs', value ->> '$.directionDeg', value ->> '$.gustMs', ?
+       from json_each(?) where 1
+       on conflict(spot_id, source_id, observed_at) do update set
+         source_run_id = excluded.source_run_id,
+         wind_speed_ms = excluded.wind_speed_ms,
+         wind_direction_deg = excluded.wind_direction_deg,
+         gust_ms = excluded.gust_ms,
+         created_at = excluded.created_at
+       where excluded.created_at >= wind_observations.created_at`
+    ).bind(sourceRunId, createdAt, JSON.stringify(windValues));
+    pending.push({ label: "bulk wind_observations", statement: wind, rowsWritten: "changes" });
+  }
   const values = rows.flatMap((row) =>
-    targetSpots
-      .filter((candidate) =>
-        getOperationalObservedWaveSources(candidate).some(
-          (source) => source.stationId === row.stationId
-        )
-      )
-      .map((spot) => ({
+    mapped(row.stationId).map((spot) => ({
         spotId: spot.id,
         sourceId: `ndbc-${row.stationId}`,
         sourceRunId,
@@ -355,7 +375,7 @@ export async function persistWaveObservations(
         createdAt
       }))
   );
-  if (values.length === 0) return { rowsWritten: 0, errors: [] };
+  if (values.length === 0) return runBulkStatements(db, pending);
 
   const statement = db.prepare(
     `insert into wave_observations (
@@ -397,10 +417,12 @@ export async function persistWaveObservations(
       primary_direction_deg = excluded.primary_direction_deg,
       water_temp_c = excluded.water_temp_c,
       payload_json = excluded.payload_json,
-      created_at = excluded.created_at`
+      created_at = excluded.created_at
+    where excluded.created_at >= wave_observations.created_at`
   ).bind(JSON.stringify(values));
 
-  return runBulkStatements(db, [{ label: "bulk wave_observations", statement, rowsWritten: values.length }]);
+  pending.push({ label: "bulk wave_observations", statement, rowsWritten: "changes" });
+  return runBulkStatements(db, pending);
 }
 
 export async function persistNwsRows(

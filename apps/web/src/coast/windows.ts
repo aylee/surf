@@ -1,10 +1,11 @@
+import { fetchSurf } from "../telemetry";
 import { CoastResponseSchema, type CoastResponse } from "@surf/contracts";
 import { daylightSessions, type Session, type SessionFilters } from "@surf/forecast-core";
 import { checkDelayed, hoursOf, notices, type Break } from "./model";
 
 export { sessionDefaults as defaultFilters } from "@surf/forecast-core";
 export type Filters = SessionFilters;
-export type Run = Session & { id: string; name: string; alerts: string[] };
+export type Run = Session & { id: string; name: string; alerts: string[]; issue?: string };
 
 type Exclusions = NonNullable<ReturnType<typeof daylightSessions>>["excludedHours"];
 export type Miss = {
@@ -22,7 +23,7 @@ export const recheckAt = (day?: CoastResponse) =>
   day ? (validUntil.get(day) ?? Infinity) : Infinity;
 
 export async function loadDay(date: string, signal: AbortSignal) {
-  const response = await fetch("/api/coast?date=" + date, { signal, cache: "no-store" });
+  const response = await fetchSurf("coast", "/api/coast?date=" + date, { signal, cache: "no-store" });
   if (!response.ok) throw new Error("Forecast unavailable");
   const day = CoastResponseSchema.parse(await response.json());
   if (day.date !== date) throw new Error("Wrong Pacific date");
@@ -70,7 +71,7 @@ export function findWindows(date: string, list: Break[], now: Date, filters: Fil
         ({ notice }) => notice.eventType || notice.headline,
       );
       if (checkDelayed(item)) alerts.push("NWS check delayed");
-      runs.push({ ...session, id: spot.id, name: spot.name, alerts });
+      runs.push({ ...session, id: spot.id, name: spot.name, alerts, issue: day?.generatedAt ?? undefined });
     }
   }
   return { date, misses, runs: runs.sort((a, b) => a.start - b.start), checked, unavailable, gaps };

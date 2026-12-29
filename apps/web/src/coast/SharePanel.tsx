@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Copy, Check, Download, Share } from "lucide-react";
-import { searchDate, selectionUrl, stamp, type Break, type Selection } from "./model";
+import { dayLabel } from "./timetable";
+import { clock, searchDate, selectionUrl, stamp, type Break, type Selection } from "./model";
 import { imageDataUrl } from "./image";
 import { catalogPoint } from "./point";
 import { postcard, printPostcard, type Postcard } from "./postcard";
@@ -120,6 +121,7 @@ export function SharePanel({
   offline: boolean;
 }) {
   const { spot, day } = current;
+  const { session } = choice;
   const date = searchDate(choice.date, day?.sunPhases?.lastLight, now);
   const local = location.hostname === "localhost" || location.hostname === "127.0.0.1";
   const origin = local ? "https://surf.alexlee.ai" : location.origin;
@@ -129,12 +131,23 @@ export function SharePanel({
     selectionUrl({
       ...choice,
       spot: spot.id,
-      issue: local ? undefined : (day?.generatedAt ?? undefined),
+      // A shared window should open where its hours and filters are visible.
+      view: session && (choice.view === "atlas" || choice.compare) ? "graph" : choice.view,
+      compare: session ? false : choice.compare,
+      issue: session ? choice.issue : local ? undefined : (day?.generatedAt ?? undefined),
     });
   const card = useMemo(() => postcard(current, choice.at, offline), [current, choice.at, offline]);
   const at = new Date(choice.at).toISOString();
   return (
     <div className="sharepanel">
+      {session && (
+        <p>
+          Shared window ·{" "}
+          <strong>
+            {dayLabel(session.start)} · {clock(session.start)}–{clock(session.end)} PT
+          </strong>
+        </p>
+      )}
       {card ? (
         <Export
           key={JSON.stringify(card)}
@@ -150,13 +163,16 @@ export function SharePanel({
       )}
       <CopyValue key={link} label="Copy forecast link" value={link} />
       <p>
-        Links open the latest {local ? "public " : ""}forecast for this hour. Save the illustrated
-        card for a snapshot.
+        {session
+          ? "The link rechecks this window and its filters against the latest forecast."
+          : "The link opens the latest " + (local ? "public " : "") + "forecast for this hour."}
+        {card && " The illustrated card captures " + clock(choice.at, true) + " only."}
       </p>
       <details>
-        <summary>Ask Muse or Dot</summary>
+        <summary>Connect an agent</summary>
+        <p>Forecast tools are read-only. Use Streamable HTTP without a key.</p>
         <p>
-          Connect this read-only Streamable HTTP MCP server for Surf’s public data. No key required.
+          Agents can use <code>send_feedback</code> to report missing or misleading results to Surf.
         </p>
         <CopyValue label="Copy MCP address" value={origin + "/api/mcp"} show />
         <CopyValue

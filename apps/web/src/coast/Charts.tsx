@@ -5,8 +5,12 @@ import { cardinalDirection } from "../forecast-view";
 import { Arrow, Size, Condition } from "./Controls";
 import { clock, number, tideReference, tides, type Break } from "./model";
 import { hourMs } from "./timetable";
+import { inSession, type LinkedSession } from "./window-link";
 
 type Sample = [number, number];
+
+export const powerReading = (value: number) =>
+  value < 0.05 ? "<0.1" : number(value, value >= 100 ? 0 : 1);
 
 // A single filled path avoids hairline seams between adjacent hours at fractional zoom.
 export function stepPaths(
@@ -96,22 +100,24 @@ const tracks = [
   { name: "Wind", color: "#446771", unit: "kt", read: (w: CoastWindow) => w.windSpeedKt },
   { name: "Tide", color: "#386592", unit: "ft", read: (w: CoastWindow) => w.tideFt },
   {
+    name: "Wave power",
+    color: "#116760",
+    unit: "kW/m",
+    read: (w: CoastWindow) => w.waveState?.pointPower?.kwPerM ?? null,
+  },
+  {
     name: "Swell 1",
+    swell: "primary" as const,
     color: "#235369",
     unit: "ft",
     read: (w: CoastWindow) => w.regionalSwell?.primary?.heightFt ?? null,
   },
   {
     name: "Swell 2",
+    swell: "secondary" as const,
     color: "#80604f",
     unit: "ft",
     read: (w: CoastWindow) => w.regionalSwell?.secondary?.heightFt ?? null,
-  },
-  {
-    name: "Wave power",
-    color: "#116760",
-    unit: "kW/m",
-    read: (w: CoastWindow) => w.waveState?.pointPower?.kwPerM ?? null,
   },
 ];
 
@@ -121,9 +127,10 @@ type Props = {
   slots: number[];
   onSelect: (n: number) => void;
   expanded: boolean;
+  session?: LinkedSession;
 };
 
-export function Charts({ current, at, slots, onSelect, expanded }: Props) {
+export function Charts({ current, at, slots, onSelect, expanded, session }: Props) {
   const { day, window: selected } = current;
   const windReading = windBearing(current);
   const windInfo = useId();
@@ -169,12 +176,11 @@ export function Charts({ current, at, slots, onSelect, expanded }: Props) {
       aria-label="Synchronized hourly conditions"
       style={{ "--cursor": cursor } as CSSProperties}
     >
-      {tracks.slice(0, expanded ? tracks.length : 3).map(({ name, read, color, unit }, k) => {
+      {tracks.slice(0, expanded ? tracks.length : 3).map(({ name, read, color, unit, swell }, k) => {
         const power = unit === "kW/m";
         if (power && !showPower) return null;
         const value = selected && read(selected);
-        const part =
-          k === 3 ? selected?.regionalSwell?.primary : selected?.regionalSwell?.secondary;
+        const part = swell && selected?.regionalSwell?.[swell];
         const data: [number, number | null][] = rows.map((r, i) => [
           (i + (k === 2 ? 0.5 : 0)) * step,
           r ? read(r) : null,
@@ -193,7 +199,7 @@ export function Charts({ current, at, slots, onSelect, expanded }: Props) {
           for (const row of rows) if (row?.windGustKt != null) vals.push(row.windGustKt);
         }
         const low = Math.floor(Math.min(0, ...vals));
-        const high = Math.ceil(Math.max(k >= 3 && !power ? maxSwell : 1, ...vals));
+        const high = Math.ceil(Math.max(swell ? maxSwell : 1, ...vals));
         const y = (v: number) => 92 - ((v - low) / (high - low)) * (wind ? 60 : 77);
         const end = (i: number) => {
           const until = k === 0 || power ? rows[i]?.waveState?.validTo : rows[i]?.regionalSwell?.validTo;
@@ -220,7 +226,7 @@ export function Charts({ current, at, slots, onSelect, expanded }: Props) {
                   "—"
                 ) : (
                   <>
-                    {power && value < 0.05 ? "<0.1" : number(value, wind || (power && value >= 100) ? 0 : 1)}
+                    {power ? powerReading(value) : number(value, wind ? 0 : 1)}
                     <small> {unit}</small>
                   </>
                 )}
@@ -253,6 +259,15 @@ export function Charts({ current, at, slots, onSelect, expanded }: Props) {
             </div>
             <div className="plot" aria-hidden="true">
               <svg viewBox="0 0 1000 100" preserveAspectRatio="none">
+                {session && (
+                  <rect
+                    className="linked-hours"
+                    x={x(session.start)}
+                    width={x(session.end) - x(session.start)}
+                    height="100"
+                    vectorEffect="non-scaling-stroke"
+                  />
+                )}
                 {sun && (
                   <path
                     d={`M0 0H${x(Date.parse(sun.firstLight)) + step / 2}V100H0Z M${x(Date.parse(sun.lastLight)) + step / 2} 0H1000V100H${x(Date.parse(sun.lastLight)) + step / 2}Z`}
@@ -407,7 +422,7 @@ export function Charts({ current, at, slots, onSelect, expanded }: Props) {
         className="scrubber"
         role="slider"
         aria-label="Forecast hour on charts"
-        aria-valuetext={clock(at, true)}
+        aria-valuetext={clock(at, true) + (inSession(session, at) ? ", in shared window" : "")}
         aria-describedby={showPower ? windInfo + " " + powerInfo : windInfo}
         aria-valuemin={0}
         aria-valuemax={count - 1}

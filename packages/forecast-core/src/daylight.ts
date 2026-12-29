@@ -50,6 +50,7 @@ export function daylightSessions(
   slots: readonly number[],
   now: Date,
   filters: SessionFilters,
+  range?: Pick<Session, "start" | "end">,
 ) {
   if (
     !Number.isInteger(filters.duration) ||
@@ -113,6 +114,8 @@ export function daylightSessions(
   }
   for (const t of slots) {
     if (t < now.getTime() || t < first || t + hour > last) continue;
+    // Recheck a linked interval on its own even if the latest qualifying run grew.
+    if (range && (t < range.start || t + hour > range.end)) continue;
     if (samples.length && t !== Date.parse(samples.at(-1)!.forecastAt) + hour) flush();
     const w = byTime.get(t);
     if (!usable(w) || (filters.direction === "offshore" && relativeWind(sector, w) === "Unknown")) {

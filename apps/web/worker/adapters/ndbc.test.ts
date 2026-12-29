@@ -56,6 +56,11 @@ describe("NDBC realtime observation adapter", () => {
     );
 
     expect(outcome.status).toBe("success");
+    expect(outcome.winds.find(({ stationId }) => stationId === "46026")).toEqual({
+      stationId: "46026", observedAt: "2026-07-10T02:30:00.000Z",
+      speedMs: 10, gustMs: 12, directionDeg: 320
+    });
+    expect(outcome.winds.some(({ stationId }) => stationId === "46237")).toBe(false);
     expect(requestedUrls).toHaveLength(4);
     expect(new Set(requestedUrls).size).toBe(4);
     expect(outcome.metadata.stationIds).toEqual(["46012", "46013", "46026", "46237"]);
@@ -135,10 +140,29 @@ describe("NDBC realtime observation adapter", () => {
 
     expect(outcome.status).toBe("failure");
     expect(outcome.rows).toEqual([]);
+    expect(outcome.winds).toMatchObject([{ stationId: "46026", speedMs: 10 }]);
     expect(outcome.metadata.unavailableStationIds).toEqual(["46026"]);
     expect(outcome.caveats).toContainEqual(
       expect.objectContaining({ code: "ndbc_no_valid_wave_observation" })
     );
+  });
+
+  it("rejects future readings and uncertain wind units without losing calm or waves", async () => {
+    const report = `${HEADER}
+2026 07 11 02 30 180 20 32 8.7 16 8 325 MM 13.0 MM MM MM MM MM
+2026 07 10 02 30 MM 0 MM 1.2 12 8 325 MM 13.0 MM MM MM MM MM`;
+    const read = (text: string) => fetchNdbcRealtimeObservationsForStations(["46026"], {
+      fetcher: async () => new Response(text), now: new Date("2026-07-10T03:00:00Z")
+    });
+    const { rows, winds } = await read(report);
+    expect(rows[0]?.waveHeightM).toBe(1.2);
+    expect(winds[0]).toMatchObject({ speedMs: 0, gustMs: null, directionDeg: null });
+    const other = await read(report.replace("m/s", "kts"));
+    expect(other.winds).toEqual([]);
+    expect(other.rows).toEqual(rows);
+    const feet = await read(report.replace("m    sec", "ft   sec"));
+    expect(feet.rows).toEqual([]);
+    expect(feet.winds).toEqual(winds);
   });
 
   it("reports HTTP and transport failures without losing successful stations", async () => {

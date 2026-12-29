@@ -439,6 +439,204 @@ describe("production-shaped forecast materialization in Workerd D1", () => {
       ));
   });
 
+  it("honors Bolinas height intervals independently from the three-hour keys and regional period", async () => {
+    // NOAA MTR/75,113, 29 Dec 2026 issue. The 9 ft → 7 ft change falls
+    // at 4 pm PST, inside the same 3–6 pm storage block.
+    const now = new Date("2026-12-29T17:18:00.090Z");
+    const sourceUpdatedAt = "2026-12-29T12:07:35.000Z";
+    const spot = getSpotProfile("bolinas");
+    const result = await fetchNwsGridWaveForSpots([spot], {
+      now,
+      fetcher: async () => Response.json({ properties: {
+        updateTime: sourceUpdatedAt,
+        waveHeight: { uom: "wmoUnit:m", values: [
+          { validTime: "2027-01-02T06:00:00Z/PT6H", value: 3.3528 },
+          { validTime: "2027-01-02T12:00:00Z/PT12H", value: 2.7432 },
+          { validTime: "2027-01-03T00:00:00Z/PT6H", value: 2.1336 }
+        ] },
+        wavePeriod: { uom: "nwsUnit:s", values: [
+          { validTime: "2027-01-02T00:00:00Z/PT18H", value: 15 },
+          { validTime: "2027-01-02T18:00:00Z/PT12H", value: 14 }
+        ] },
+        primarySwellDirection: { uom: "wmoUnit:degree_(angle)", values: [
+          { validTime: "2027-01-02T06:00:00Z/P1DT6H", value: 290 }
+        ] }
+      } })
+    });
+    expect(result.status).toBe("success");
+    const run = await recordSourceRun(env.DB, result, {
+      startedAt: now.toISOString(), completedAt: now.toISOString(), idSuffix: "native-heights"
+    });
+    expect(run.recorded).toBe(true);
+    expect((await persistWaveForecasts(env.DB, run.id, result.rows, now.toISOString())).errors).toEqual([]);
+    const published = await materializeForecastReadModelForSpot({ DB: env.DB } as Env, spot.id, now);
+    expect(published).toMatchObject({ forecastRowsWritten: 2, errors: [] });
+
+    const models = await readModels(spot.id);
+    const at = (instant: string) => models.get("1h")!.windows.find((w) => w.forecastAt === instant);
+    const after = at("2027-01-03T00:00:00.000Z");
+    expect(after?.waveHeightFt).toBeCloseTo(4.55, 2);
+    expect(models.get("3h")!.recommendations).toEqual([]);
+    expect(after).toMatchObject({
+      qualityLabel: "unknown", surfaceCondition: "unknown", windSpeedKt: null,
+      peakPeriodSec: 14, primaryDirectionDeg: 290,
+      waveProvenance: {
+        rawSignificantHeightFt: 2.1336 * 3.28084, estimatedBreakingHeightFt: 1.3868 * 3.28084,
+        breakingHeightScale: 0.65, sourceUpdatedAt, sourceUrl: spot.sourceMap.nwsWaveGrid.forecastGridData
+      },
+      waveState: {
+        validFrom: "2027-01-03T00:00:00.000Z", validTo: "2027-01-03T06:00:00.000Z",
+        sourceResolutionHours: 6, calibrationStatus: "cold_start_uncalibrated"
+      },
+      resolution: { wave: {
+        sourceIntervalMinutes: 360, validFrom: "2027-01-03T00:00:00.000Z", validTo: "2027-01-03T06:00:00.000Z"
+      } },
+      sourceRunIds: [run.id]
+    });
+    const before = at("2027-01-02T23:00:00.000Z");
+    expect(before?.waveHeightFt).toBeCloseTo(5.85, 2);
+    expect(before?.waveState).toMatchObject({
+      validFrom: "2027-01-02T12:00:00.000Z", validTo: "2027-01-03T00:00:00.000Z", sourceResolutionHours: 12
+    });
+    expect(at("2027-01-02T17:00:00.000Z")?.peakPeriodSec).toBe(15);
+    expect(at("2027-01-02T18:00:00.000Z")?.peakPeriodSec).toBe(14);
+    expect(at("2027-01-03T06:00:00.000Z")).toMatchObject({
+      ratingStatus: "unknown", waveHeightFt: null, waveState: null, waveProvenance: null,
+      resolution: { wave: { method: "unavailable" } }
+    });
+    expect(models.get("3h")!.windows).toHaveLength(40);
+    expect(models.get("3h")!.windows.find((w) => w.forecastAt === before?.forecastAt)?.waveHeightFt)
+      .toBe(before?.waveHeightFt);
+  });
+
+  it("replays the elapsed start of a split NWS block and takes the new issue from its first hour", async () => {
+    const spot = getSpotProfile("bolinas");
+    const times = stableHourlyForecastTimes(GENERATED_AT);
+    const after = new Date(times[1]!);
+    for (const offset of [0, 1]) {
+      const updateTime = times[offset]!;
+      const layer = (uom: string, value: number) => ({ uom, values: [{ validTime: updateTime + "/PT12H", value }] });
+      const result = await fetchNwsGridWaveForSpots([spot], {
+        now: after,
+        fetcher: async () => Response.json({ properties: {
+          updateTime, waveHeight: layer("wmoUnit:m", 3 - offset),
+          wavePeriod: layer("nwsUnit:s", 10 + offset),
+          primarySwellDirection: layer("wmoUnit:degree_(angle)", 290)
+        } })
+      });
+      expect(result.status).toBe("success");
+      const run = await recordSourceRun(env.DB, result, {
+        startedAt: updateTime, completedAt: updateTime, idSuffix: "split-" + offset
+      });
+      expect((await persistWaveForecasts(env.DB, run.id, result.rows, updateTime)).errors).toEqual([]);
+    }
+    await env.DB.prepare(`insert into wind_forecasts (
+      spot_id, source_id, model_cycle_at, forecast_at, wind_speed_ms, wind_direction_deg, created_at
+    ) values (?, 'nws:point-forecast-alerts', ?, ?, 0, null, ?)`)
+      .bind(spot.id, times[0], times[1], times[1]).run();
+    const read = (interval: "1h" | "3h") =>
+      buildForecastResponse({ DB: env.DB } as Env, spot.id, after, interval, { failOnReadError: true });
+    const { windows } = await read("1h");
+    expect(windows[0]).toMatchObject({
+      waveHeightFt: 1.95 * 3.28084, peakPeriodSec: 10, regionalSwell: { sourceUpdatedAt: times[0] }
+    });
+    expect(windows[1]).toMatchObject({
+      waveHeightFt: 1.3 * 3.28084, peakPeriodSec: 11, regionalSwell: { sourceUpdatedAt: times[1] },
+      windSpeedKt: 0, windDirectionDeg: null, surfaceCondition: "clean", windScore: 100
+    });
+    expect(windows[1]?.activeCapabilities).toContain("wind");
+    expect(windows[2]?.waveHeightFt).toBe(windows[1]?.waveHeightFt);
+    const three = await read("3h");
+    expect(three.windows[0]?.waveHeightFt).toBe(windows[0]?.waveHeightFt);
+    expect(three.windows[1]?.waveHeightFt).toBe(windows[1]?.waveHeightFt);
+
+    // An explicit missing reading at the start of a later issue must win
+    // over the earlier complete block, even if the new height resumes later.
+    const updateTime = new Date(after.getTime() + 60_000).toISOString();
+    const withdrawal = await fetchNwsGridWaveForSpots([spot], {
+      now: new Date(updateTime),
+      fetcher: async () => Response.json({ properties: { updateTime,
+        waveHeight: { uom: "wmoUnit:m", values: [
+          { validTime: times[1] + "/PT1H", value: null },
+          { validTime: times[2] + "/PT8H", value: 2 }
+        ] },
+        wavePeriod: { uom: "nwsUnit:s", values: [{ validTime: times[1] + "/PT9H", value: 11 }] },
+        primarySwellDirection: { uom: "wmoUnit:degree_(angle)", values: [{ validTime: times[1] + "/PT9H", value: 290 }] }
+      } })
+    });
+    const run = await recordSourceRun(env.DB, withdrawal, {
+      startedAt: updateTime, completedAt: updateTime, idSuffix: "split-withdrawal"
+    });
+    expect((await persistWaveForecasts(env.DB, run.id, withdrawal.rows, updateTime)).errors).toEqual([]);
+    const revised = await buildForecastResponse({ DB: env.DB } as Env, spot.id, new Date(updateTime), "1h");
+    expect(revised.windows.slice(0, 3).map((w) => w.waveHeightFt))
+      .toEqual([1.95 * 3.28084, null, 1.3 * 3.28084]);
+  });
+
+  it("keeps NWS height gaps and overlaps missing but recovers within a storage block", async () => {
+    const spot = getSpotProfile("bolinas");
+    const times = stableHourlyForecastTimes(GENERATED_AT);
+    const valueAt = (index: number, hours: number, value: number | null) =>
+      ({ validTime: `${times[index]}/PT${hours}H`, value });
+    const store = async (updateTime: string, values: ReturnType<typeof valueAt>[]) => {
+      const result = await fetchNwsGridWaveForSpots([spot], {
+        now: GENERATED_AT,
+        fetcher: async () => Response.json({ properties: {
+          updateTime, waveHeight: { uom: "wmoUnit:m", values },
+          wavePeriod: { uom: "nwsUnit:s", values: [valueAt(0, 24, 12)] },
+          primarySwellDirection: { uom: "wmoUnit:degree_(angle)", values: [valueAt(0, 2, 280), valueAt(2, 22, 300)] },
+          secondarySwellHeight: { uom: "wmoUnit:m", values: [valueAt(0, 24, 0.5)] },
+          secondarySwellDirection: { uom: "wmoUnit:degree_(angle)", values: [valueAt(0, 24, 200)] },
+          wavePeriod2: { uom: "nwsUnit:s", values: [valueAt(0, 2, 15), valueAt(2, 22, 18)] }
+        } })
+      });
+      expect(result.status).toBe("success");
+      const run = await recordSourceRun(env.DB, result, {
+        startedAt: updateTime, completedAt: updateTime, idSuffix: "gap-" + Date.parse(updateTime)
+      });
+      expect((await persistWaveForecasts(env.DB, run.id, result.rows, updateTime)).errors).toEqual([]);
+    };
+    await store("2026-08-10T06:00:00.000Z", [valueAt(0, 12, 3)]);
+    await store("2026-08-10T07:00:00.000Z", [
+      valueAt(0, 3, 1), valueAt(1, 1, 9), valueAt(3, 1, null),
+      valueAt(5, 3, 2), valueAt(7, 1, null), valueAt(8, 1, 2.5)
+    ]);
+    await env.DB.prepare(`insert into wind_forecasts (
+      spot_id, source_id, model_cycle_at, forecast_at, wind_speed_ms, wind_direction_deg, created_at
+    ) values (?, 'nws:point-forecast-alerts', ?, ?, ?, 180, ?)`)
+      .bind(spot.id, times[0], times[5], 38 / 1.94384, GENERATED_AT.toISOString()).run();
+    const { windows } = await buildForecastResponse(
+      { DB: env.DB } as Env, spot.id, GENERATED_AT, "1h", { failOnReadError: true }
+    );
+    expect(windows.slice(0, 8).map((w) => w.waveHeightFt)).toEqual([
+      0.65 * 3.28084, null, 0.65 * 3.28084, null, null, 1.3 * 3.28084, 1.3 * 3.28084, null
+    ]);
+    expect(windows[0]?.waveState?.validTo).toBe(times[1]);
+    expect(windows[2]?.waveState?.validFrom).toBe(times[2]);
+    expect(windows[0]).toMatchObject({ primaryDirectionDeg: 280, regionalSwell: { secondary: { periodSec: 15 } } });
+    expect(windows[2]).toMatchObject({ primaryDirectionDeg: 300, regionalSwell: { secondary: { periodSec: 18 } } });
+    expect(windows[3]?.regionalSwell?.sourceUpdatedAt).toBe("2026-08-10T07:00:00.000Z");
+    expect(windows[3]?.sourceFreshness).toContainEqual(expect.objectContaining({
+      capability: "forecast_wave_nearshore", status: "missing"
+    }));
+    expect(windows[5]?.waveState?.validTo).toBe(times[7]);
+    expect(windows[5]?.resolution?.wave.method).toBe("held");
+    expect(windows[8]?.resolution?.wave).toMatchObject({
+      method: "exact", sourceIntervalMinutes: 60, displayIntervalMinutes: 60, validFrom: times[8]
+    });
+    expect(windows[5]).toMatchObject({ surfaceCondition: "choppy", qualityLabel: "poor" });
+
+    await env.DB.prepare(`update wave_forecasts set payload_json = json_set(payload_json, '$.sourceUpdatedAt', ?)
+      where spot_id = ? and forecast_at = ? and model_cycle_at = ?`)
+      .bind("2026-08-10T06:00:00.000Z", spot.id, times[3], "2026-08-10T07:00:00.000Z").run();
+    const mismatched = await buildForecastResponse(
+      { DB: env.DB } as Env, spot.id, GENERATED_AT, "1h", { failOnReadError: true }
+    );
+    expect(mismatched.windows[5]).toMatchObject({
+      waveHeightFt: null, waveState: null, waveProvenance: null, regionalSwell: null
+    });
+  });
+
   it("publishes both timestamped regional swells alongside CDIP within the paired payload ceilings", async () => {
     await seedRetainedCycles();
     const spot = getSpotProfile("stinson");
@@ -507,10 +705,12 @@ describe("production-shaped forecast materialization in Workerd D1", () => {
     expect(aged.recommendations?.[0]?.representative.regionalSwell).toMatchObject({ freshness: "late", freshnessMinutes: 26 * 60 });
   });
 
-  it("preserves wind filter boundaries, valid zeros and missing gusts through D1", async () => {
+  it("publishes wind boundaries, valid zeros and storms with variable bearings through D1", async () => {
+    await seedDstFallbackRows(GENERATED_AT);
     const times = stableHourlyForecastTimes(GENERATED_AT);
-    const speeds = [7, 8, 10, 0, 6];
-    const gusts = [18, 19, null, 0, 14];
+    const speeds = [7, 8, 10, 0, 6, null, 38, 6, 5, 17, 38, 21];
+    const gusts = [18, 19, null, 0, 14, null, 45, 9, 7, 24, 49, 28];
+    const directions = ["SSE", "SSE", "SSE", "E", "E", null, "VRB", "E", "E", "SW", "E", "N"];
     const created = GENERATED_AT.toISOString();
     const wind = (kt: number | null) => ({ value: kt === null ? null : kt * 1.852, unitCode: "wmoUnit:km_h-1" });
     const result = await fetchNwsContextForSpots([getSpotProfile("stinson")], {
@@ -523,7 +723,7 @@ describe("production-shaped forecast materialization in Workerd D1", () => {
         return Response.json({ properties: {
           updateTime: created, periods: speeds.map((kt, i) => ({
             startTime: times[12+i], endTime: times[13+i], windSpeed: wind(kt),
-            windGust: wind(gusts[i]!), windDirection: "SSE"
+            windGust: wind(gusts[i]!), windDirection: directions[i]
           }))
         } });
       }
@@ -534,19 +734,31 @@ describe("production-shaped forecast materialization in Workerd D1", () => {
     expect(run.recorded).toBe(true);
     const rows = await persistNwsRows(env.DB, run.id, result.rows, created, true);
     expect(rows.errors).toEqual([]);
-    const forecast = await buildForecastResponse({ DB: env.DB } as Env, "stinson", GENERATED_AT, "1h", {
-      failOnReadError: true
-    });
-    const windows = forecast.windows.slice(12, 17);
+    const published = await materializeForecastReadModelForSpot({ DB: env.DB } as Env, "stinson", GENERATED_AT);
+    expect(published).toMatchObject({ forecastRowsWritten: 2, errors: [] });
+    const models = await readModels("stinson");
+    const windows = models.get("1h")!.windows.slice(12, 24);
+    const three = models.get("3h")!;
     expect(windows.map(w => w.windSpeedKt)).toEqual(speeds);
     expect(windows.map(w => w.windGustKt)).toEqual(gusts);
-    expect(windows.map(w => w.resolution?.wind.validFrom)).toEqual(times.slice(12, 17));
-    const three = await buildForecastResponse({ DB: env.DB } as Env, "stinson", GENERATED_AT, "3h", {
-      failOnReadError: true
-    });
+    expect(windows.map(w => w.resolution?.wind.validFrom)).toEqual(
+      times.slice(12, 24).map((at, i) => speeds[i] === null ? null : at)
+    );
     expect(three.windows[4]).toMatchObject({
       windSpeedKt: 10, windGustKt: null, resolution: { wind: { validFrom: times[14] } }
     });
+    expect(windows[7]).toMatchObject({ windSpeedKt: 6, surfaceCondition: "clean", score: 100 });
+    for (const [hour, block, direction, gust, surface] of [
+      [6, 6, null, 45, "unknown"], [10, 7, 90, 49, "choppy"]
+    ] as const) {
+      for (const window of [windows[hour], three.windows[block]]) {
+        expect(window).toMatchObject({
+          windSpeedKt: 38, windGustKt: gust, windDirectionDeg: direction,
+          score: 0, qualityLabel: "poor", surfaceCondition: surface,
+          resolution: { wind: { validFrom: times[12 + hour] } }
+        });
+      }
+    }
   });
 
   it("keeps elapsed exact wind from the previous issue while preserving current-issue gaps", async () => {

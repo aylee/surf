@@ -10,12 +10,17 @@ export function directionInCircularWindow(value: number, min: number, max: numbe
   return min <= max ? value >= min && value <= max : value >= min || value <= max;
 }
 
+// A calm measurement carries speed but has no meaningful bearing.
+export function calmWind(speedKt: number | null): boolean {
+  return speedKt !== null && speedKt >= 0 && speedKt < 0.5;
+}
+
 export function relativeWind(
   sector: SpotProfile["offshoreWindFromDeg"],
   row?: { windSpeedKt: number | null; windDirectionDeg: number | null }
 ) {
   if (row?.windSpeedKt == null) return "Unavailable";
-  if (row.windSpeedKt < 0.5) return "Calm";
+  if (calmWind(row.windSpeedKt)) return "Calm";
   if (row.windDirectionDeg == null) return "Unknown";
   const { minDeg, maxDeg } = sector;
   const from = row.windDirectionDeg % 360;
@@ -39,15 +44,17 @@ export function surfaceConditionForWind(
 ): SurfaceCondition {
   const speed = window.windSpeedKt;
   const direction = window.windDirectionDeg;
-  if (speed === null || direction === null) return "unknown";
+  if (speed === null) return "unknown";
+  if (calmWind(speed)) return "clean";
+  if (direction === null) return "unknown";
+  if (speed > spot.maxOkWindKt) return "choppy";
   if (speed <= 3) return "clean";
   if (
     directionInCircularWindow(
       direction,
       spot.offshoreWindFromDeg.minDeg,
       spot.offshoreWindFromDeg.maxDeg
-    ) &&
-    speed <= spot.maxOkWindKt
+    )
   ) {
     return "clean";
   }

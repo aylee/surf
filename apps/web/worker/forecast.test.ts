@@ -7,6 +7,7 @@ import {
 } from "@surf/contracts";
 import { estimateBreakingWaveHeight } from "@surf/forecast-core";
 import { buildForecastResponse, buildSynchronizedForecastResponses } from "./forecast";
+import { ktToMs } from "./wind-units";
 import type { Env } from "./index";
 import {
   forecastDisplayHorizonEnd,
@@ -737,8 +738,9 @@ describe("forecast assembly", () => {
     const forecast = await read(issue);
     const target = requireWindow(forecast, at);
     // 90 coverage - 5 calibration - 157/120 freshness - 13.29/5 horizon = 81, vs 66 from -s.
+    // The 18.2 kt cross-shore wind exceeds the 15 kt limit. 70 − 3.2 × 8 rounds to 44.
     expect(target).toMatchObject({
-      score: 86, confidence: 81, sourceFreshnessMinutes: 157,
+      score: 44, surfaceCondition: "choppy", qualityLabel: "fair", confidence: 81, sourceFreshnessMinutes: 157,
       waveProvenance: { seriesStartAt: series, modelCycleAt: null, sourceIssuedAt: issue }
     });
     expect(target.sourceFreshness).toContainEqual(expect.objectContaining({
@@ -747,7 +749,7 @@ describe("forecast assembly", () => {
     expect(requireWindow(forecast, "2026-12-28T01:00:00.000Z").waveHeightFt).toBe(target.waveHeightFt);
     expect(forecast.recommendations?.map((r) => r.representative.forecastAt)).toEqual([at]);
     expect(requireWindow(await read(issue, "2026-12-24T00:00:00.000Z"), at).confidence).toBe(81);
-    expect(requireWindow(await read("2026-12-27T13:42:38.000Z"), at)).toMatchObject({ confidence: 79, score: 86 });
+    expect(requireWindow(await read("2026-12-27T13:42:38.000Z"), at)).toMatchObject({ confidence: 79, score: 44 });
     // Last-Modified can be much older. Falling back to that timestamp would produce 78.
     expect(requireWindow(await read(null, series, "2026-12-27T20:18:00.000Z"), at)).toMatchObject({
       sourceFreshnessMinutes: 360, confidence: 79
@@ -936,6 +938,27 @@ describe("forecast assembly", () => {
     const roughestWindow = requireWindow(response);
     expect(roughestWindow.windDirectionDeg).toBe(145);
     expect(roughestWindow.windSpeedKt).toBeCloseTo(12, 8);
+  });
+
+  it.each([
+    { variable: 38, known: 20, expected: 38, direction: null },
+    { variable: 20, known: 38, expected: 38, direction: 90 },
+    { variable: 38, known: 38, expected: 38, direction: 90 },
+    // Both readings persist as 7.717 m/s. Compare the original knots.
+    { variable: 15.0001, known: 15, expected: 15.0001, direction: null },
+    { variable: 15, known: 6, expected: 6, direction: 90 }
+  ])("compares $variable kt variable and $known kt offshore in one OB block", async ({
+    variable, known, expected, direction
+  }) => {
+    const rows = liveRows();
+    rows.wind = [variable, known, null].map((kt, i) => ({
+      forecast_at: new Date(Date.parse(forecastAt) + i * 3_600_000).toISOString(),
+      wind_speed_ms: ktToMs(kt), original_speed_kt: kt, wind_direction_deg: i === 1 ? 90 : null
+    }));
+    const response = await buildForecastResponse(
+      env(queryDb(rows)), "obsf-north", new Date("2026-07-10T02:53:07Z"), "3h"
+    );
+    expect(requireWindow(response)).toMatchObject({ windSpeedKt: expected, windDirectionDeg: direction });
   });
 
   it("preserves first-row tie behavior while using indexed tide, wind, wave, hazard, and source-run lookups", async () => {

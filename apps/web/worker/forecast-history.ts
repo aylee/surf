@@ -1,8 +1,8 @@
 import type { ForecastResponse, ScoredForecastWindow, SpotProfile } from "@surf/contracts";
 import { surfaceConditionForWind, surfSizeRange } from "@surf/forecast-core";
 
-export const FORECAST_ENGINE_VERSION = "cdip-mop-hs-v1+nws-fallback-v1+objective-score-v3-cdip-publication+nws-wind-qv-v1+coops-6min-v1";
-export const FORECAST_PRESENTATION_VERSION = "wave-semantics-v2+surface-condition-v1+size-band-v2";
+export const FORECAST_ENGINE_VERSION = "cdip-mop-hs-v1+nws-fallback-v2+objective-score-v4-wind-limits+nws-wind-qv-v1+coops-6min-v1";
+export const FORECAST_PRESENTATION_VERSION = "wave-semantics-v2+surface-condition-v2+size-band-v2";
 export const FORECAST_SNAPSHOT_SCHEMA_VERSION = 1;
 
 export type ForecastSnapshotPersistenceResult = {

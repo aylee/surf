@@ -1,5 +1,4 @@
 import { useEffect, useEffectEvent, useRef, useState } from "react";
-import type { Break } from "./model";
 import config from "./mapkit-config.json";
 
 type Coordinate = { latitude: number; longitude: number };
@@ -100,7 +99,7 @@ type Camera = {
 };
 
 export function useAppleMap(
-  list: Break[],
+  list: { spot: { id: string; lat: number; lon: number } }[],
   region: Region,
   width: number,
   height: number,

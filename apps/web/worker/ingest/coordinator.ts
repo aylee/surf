@@ -10,6 +10,7 @@ import { fetchNdbcRealtimeObservationsForStations } from "../adapters/ndbc";
 import { fetchNwsContextForSpots } from "../adapters/nws";
 import { fetchNwsGridWaveForSpots } from "../adapters/nws-grid-wave";
 import { withPublicFeedUserAgent } from "../adapters/http";
+import { traceSource } from "../telemetry";
 import type { SourceCaveat, SourceFetch } from "../adapters/types";
 import { combineStatus } from "../adapters/types";
 import { sha256StableJson } from "../forecast-history";
@@ -340,32 +341,32 @@ export async function runNorcalIngest(
   const sourceFetcher = (index: number, maxBytes?: number): SourceFetch =>
     captureRaw ? capturingFetcher(baseFetcher, captures[index]!, maxBytes, captureBatchCount) : baseFetcher;
   const [coops, nws, nwsWave, cdipMop, ndbc] = await Promise.all([
-    fetchCoopsTidePredictionsForSpots(spots, {
+    traceSource(() => fetchCoopsTidePredictionsForSpots(spots, {
       fetcher: sourceFetcher(0),
       now: windowStart,
       horizonHours: providerHorizon.hours,
       horizonEndAt: providerHorizon.endAt
-    }),
-    fetchNwsContextForSpots(spots, {
+    })),
+    traceSource(() => fetchNwsContextForSpots(spots, {
       fetcher: sourceFetcher(1)
-    }),
-    fetchNwsGridWaveForSpots(spots, {
+    })),
+    traceSource(() => fetchNwsGridWaveForSpots(spots, {
       fetcher: sourceFetcher(2),
       now,
       horizonHours: DISPLAY_HORIZON_HOURS,
       horizonEndAt: providerHorizon.endAt
-    }),
-    fetchCdipMopForecastsForSpots(spots, {
+    })),
+    traceSource(() => fetchCdipMopForecastsForSpots(spots, {
       fetcher: sourceFetcher(3, CDIP_RAW_CAPTURE_LIMIT_BYTES),
       now,
       windowStart,
       horizonHours: providerHorizon.hours,
       horizonEndAt: providerHorizon.endAt
-    }),
-    fetchNdbcRealtimeObservationsForStations(ndbcRealtimeStations, {
+    })),
+    traceSource(() => fetchNdbcRealtimeObservationsForStations(ndbcRealtimeStations, {
       fetcher: sourceFetcher(4),
       now
-    })
+    }))
   ]);
 
   const fetchedAt = new Date().toISOString();
@@ -411,7 +412,8 @@ export async function runNorcalIngest(
     ndbcRun.id,
     ndbc.rows,
     fetchedAt,
-    spots
+    spots,
+    ndbc.winds
   );
   const artifactPersistence = [
     await persistRawArtifacts(env.RAW_ARTIFACTS, env.DB, coopsRun, captures[0], idSuffix, fetchedAt),

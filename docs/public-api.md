@@ -21,6 +21,28 @@ This includes county and zone products for that land point. Both point checks
 must succeed. An event's `shoreZone` identifies the shore lookup.
 Check NWS for actual warning boundaries. A failed check can retain earlier notices.
 
+## Buoys and offshore forecasts
+
+`GET /api/buoys` returns the catalog's NOAA NDBC stations and the latest
+usable observations. Read `observedAt` and `status` for waves, and
+`windObservedAt` and `windStatus` for wind. A wave-only station can have
+fresh waves and no wind. Heights are in feet, periods in seconds and wind
+in knots. The station link identifies the source.
+
+`GET /api/ocean/waves` serves significant wave height in feet and the peak
+wave direction from [PacIOOS WaveWatch III](https://pae-paha.pacioos.hawaii.edu/erddap/griddap/ww3_global.html).
+`GET /api/ocean/wind` serves wind speed in knots and direction at 10 m from
+[NOAA GFS via PacIOOS](https://pae-paha.pacioos.hawaii.edu/erddap/griddap/ncep_global.html).
+These fields describe the region. They never feed the break ratings.
+
+Each three-hour frame has a UTC `validAt` and parallel `values` and
+`directions` arrays. Read 18 columns from west to east, then 15 rows from
+north to south, starting at 41° N, 129° W with a 0.5° step. Directions give
+the true bearing the waves or wind come **from**. The map arrows point the
+way they travel. A null cell has no reading. `fetchedAt` records retrieval.
+The composite series has no single issue time. An unavailable or expired
+layer returns HTTP 503 with `Retry-After`.
+
 ## Cowell’s Beach camera
 
 `GET /api/cowells/snapshot` and `GET /api/cowells/exposure` serve the latest
@@ -36,8 +58,37 @@ Check `tools/list` for the running version and argument schemas.
 - Hosted · `https://surf.alexlee.ai/api/mcp`
 - Local Worker · `http://127.0.0.1:8787/api/mcp`
 
-Earlier releases expose the first three tools. The [smoke test](../apps/web/scripts/smoke-public.mjs)
-has runnable requests for all five.
+Five tools read forecasts and history. A sixth, `send_feedback`, can send a
+short report to Surf's maintainers. The [smoke test](../apps/web/scripts/smoke-public.mjs)
+checks discovery and exercises the five reads without submitting feedback.
+
+### Connecting and limits
+
+Send one JSON-RPC request per POST with `Content-Type: application/json` and
+`Accept: application/json, text/event-stream`. On a 403, verify HTTPS
+(HTTP is accepted on loopback), a matching `Host` including any non-default
+port, and an exact match between `Origin` and the URL's origin. Server clients
+can omit `Origin`. No particular `User-Agent` is required. MCP does not offer
+cross-origin browser access.
+
+Each Worker isolate accepts up to 60 requests per client address and 600
+total per UTC minute. `RateLimit-Limit` and `RateLimit-Remaining` report the
+local client allowance. `RateLimit-Reset` gives seconds to the next minute.
+These headers are advisory. On HTTP 429, wait for `Retry-After` seconds.
+Requests are limited to 16 KiB. Tool results are limited to 96 KiB.
+The server measures `resultBytes` as UTF-8 bytes of the JSON tool result,
+excluding JSON-RPC and streaming overhead.
+
+### Response size
+
+All five read tools default to `verbosity: "standard"`, with unrounded forecast
+readings and a text copy of the facts. A large full comparison may carry
+brief facts in text. Clients that consume `structuredContent` can opt into
+`verbosity: "minimal"` for a one-line text summary and displayed measurements
+rounded to two decimal places. Criteria and matching use the original numbers.
+For instance, 11.999 kt passes a strict 12 kt limit and displays as 12.
+In minimal mode, both spot and window `hazardIndexes` point directly into
+the top-level `hazards` array. All indexes start at zero.
 
 ### Reading an hour
 
@@ -50,10 +101,12 @@ Hours before `replayBefore` are model estimates that can differ from both
 the original forecast and observed conditions. Read `structuredContent`
 with its `units`. A null sample marks a gap.
 `format: "brief"` includes wave and wind context. The default `full` adds
-regional swell, buoys, tide events and evidence. One wave sample can span
-three hourly readings. Check `validFrom` and `validTo` before counting
-distinct samples. Large responses use zero-based `sourceFreshnessRefs` and
-`waveProvenanceRef` into the corresponding `evidence` arrays.
+regional swell, buoys, tide events and evidence. Check `waveState.validFrom`
+and `validTo` for the height interval. NWS can combine many hours of equal
+height while period and direction vary. Use `regionalSwell`'s own timestamps
+for regional swell components. Large full responses and all minimal full
+responses use zero-based `sourceFreshnessRefs` and `waveProvenanceRef` into
+the corresponding `evidence` arrays.
 
 When available, `waveState.pointPower` gives modeled wave power at the
 CDIP `modelPointId`. `kwPerM` (`powerKwPerM` in brief samples) is the
@@ -72,11 +125,19 @@ Each full daylight hour must still be ahead with fresh wave and wind data.
 Lower bounds are inclusive, upper bounds and end times exclusive. Filters
 use unrounded values. Fair includes clean. Calm is outside offshore.
 
+For two or more hours at 2 to under 6 ft with prevailing wind below 12 kt,
+pass `minimumHours: 2`, `waveAtLeastFt: 2`, `waveBelowFt: 6`, `windBelowKt: 12`
+and `surface: "fair"`. `gust.maxKt` covers only `gust.reportedHours`.
+Set `gustBelowKt` to require reported gusts below a separate limit every hour.
+`waveSamples` counts distinct height intervals. A window's `link` carries
+the original issue, exact interval and filters into Surf. Surf checks those
+hours again against the current forecast and flags gaps or changes.
+
 `excludedHours` counts failures by filter, which can overlap. Gaps appear
 under `unusableHours`. `longestMatchHours` is measured before the minimum
-duration filter. Check `alertCheck` for every result and use `hazardIndexes`
-to find overlapping entries in the break’s `hazards` list. Follow `link`
-for the provider’s wording.
+duration filter. Check `alertCheck` for every result. In standard mode a
+window's `hazardIndexes` select overlapping entries in the break’s `hazards`
+list. Follow `link` for the provider’s wording.
 
 ### Similar mornings
 
@@ -84,8 +145,36 @@ Pass `spotId` and `at` to `similar_mornings`. Surf matches a fresh CDIP
 point to 7 am Pacific reconstructions from 2000–2024, then compares
 other points on the same dates. Read the returned tolerances, rounding
 and counts. Fewer than 30 pairs yields no statistics. Several mornings
-can belong to one storm. A cove can share an offshore point. Bolinas has
-no matching point. Use a separate forecast call for current conditions.
+can belong to one storm. A cove can share an offshore point.
+`list_spots` reports point coverage as `similarMornings`. Bolinas has no
+mapped point. Even at a mapped break, a stale or incomplete reading or an
+NWS fallback can return `no_point_match`. Use `get_spot_forecast` for current
+conditions.
+
+### Report a problem
+
+At the end of a task, call `send_feedback` once if a tool was missing, an
+answer was misleading or you worked around a limitation. Skip ordinary
+retries and correct empty results. Give enough detail to reproduce it.
+
+```json
+{
+  "what_happened": "Comparing four dates with the same wind limit took four calls and a manual merge. I wanted the longest window across the weekend.",
+  "tool_name": "find_windows",
+  "blocked": false
+}
+```
+
+`what_happened` takes up to 1,000 characters. `tool_name` is a forecast tool or
+`other` (the default). `blocked` means you could not finish. Include relevant
+break IDs, dates and filters. Leave out credentials and unrelated conversation.
+The note goes into a dedicated trace in the operator's private logs. Only
+this tool submits report text. It cannot change forecasts or read reports.
+
+The response confirms acceptance for best-effort delivery. There is no ticket
+or guarantee of review. Continue without retrying even if the trace is
+unavailable. Feedback also has its own limit of two requests per client
+and twelve in total per isolate per UTC minute.
 
 ### Verify a release
 

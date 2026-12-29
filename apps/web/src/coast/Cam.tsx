@@ -1,3 +1,4 @@
+import { fetchSurf } from "../telemetry";
 import { useEffect, useState } from "react";
 import { ArrowUpRight, ChevronsLeftRight, RotateCw } from "lucide-react";
 import { frameTime, paired } from "./camera";
@@ -26,7 +27,7 @@ function useView(view: "snapshot" | "exposure") {
     // WebKit can reuse an old <img> for a reopened sheet even after the
     // provider replaced it. Each user-initiated check needs a fresh pair.
     async function load() {
-      const result = await fetch("/api/cowells/" + view, {
+      const result = await fetchSurf("camera", "/api/cowells/" + view, {
         cache: "no-store",
         signal: request.signal,
       });

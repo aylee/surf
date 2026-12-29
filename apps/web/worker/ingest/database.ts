@@ -2,7 +2,8 @@ import { errorMessage } from "../adapters/types";
 import type { PendingStatement, PersistenceResult } from "./types";
 
 export type BulkStatement = PendingStatement & {
-  rowsWritten: number;
+  // Conditional upserts can skip older inputs, so use the D1 change count.
+  rowsWritten: number | "changes";
 };
 
 /**
@@ -18,9 +19,10 @@ export async function runBulkStatements(
 
   if (typeof db.batch === "function" && pending.length > 1) {
     try {
-      await db.batch(pending.map(({ statement }) => statement));
+      const results = await db.batch(pending.map(({ statement }) => statement));
       return {
-        rowsWritten: pending.reduce((total, item) => total + item.rowsWritten, 0),
+        rowsWritten: pending.reduce((total, item, i) =>
+          total + (item.rowsWritten === "changes" ? results[i]!.meta.changes : item.rowsWritten), 0),
         errors: []
       };
     } catch (error) {
@@ -35,8 +37,8 @@ export async function runBulkStatements(
   const errors: string[] = [];
   for (const item of pending) {
     try {
-      await item.statement.run();
-      rowsWritten += item.rowsWritten;
+      const result = await item.statement.run();
+      rowsWritten += item.rowsWritten === "changes" ? result.meta.changes : item.rowsWritten;
     } catch (error) {
       errors.push(`${item.label}: ${errorMessage(error)}`);
     }
