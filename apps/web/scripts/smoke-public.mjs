@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import { NORCAL_SPOTS } from "../../../packages/forecast-core/src/spot-registry.ts";
 
-const baseUrl = new URL(process.argv[2] ?? "http://127.0.0.1:8787");
+const args = process.argv.slice(2);
+const requirePower = args.includes("--require-power");
+const [origin, date] = args.filter((arg) => arg !== "--require-power");
+const baseUrl = new URL(origin ?? "http://127.0.0.1:8787");
 const coastUrl = new URL("/api/coast", baseUrl);
 const mcpUrl = new URL("/api/mcp", baseUrl);
 const accept = "application/json, text/event-stream";
@@ -12,7 +15,7 @@ const localDate = new Intl.DateTimeFormat("en-CA", {
   month: "2-digit",
   day: "2-digit"
 }).format(new Date());
-coastUrl.searchParams.set("date", process.argv[3] ?? localDate);
+coastUrl.searchParams.set("date", date ?? localDate);
 
 let nextId = 0;
 let version;
@@ -185,11 +188,23 @@ for (let attempt = 0; attempt < 3; attempt++) {
   assert.equal(compared.units.windSpeed, "kt");
   assert.equal(brief.spots[0].samples.length, 3);
   assert.equal(brief.spots[0].observations, undefined);
+  if (requirePower) {
+    assert.ok(inspected.spots[0].samples.some(({ sample }) =>
+      sample?.waveState?.pointPower?.seasonal && sample.waveState.pointPower.energy
+    ), "Expected a CDIP seasonal rank and energy after fresh ingestion");
+  }
   for (const [i, { forecastAt, sample }] of brief.spots[0].samples.entries()) {
     const full = inspected.spots[0].samples[i];
     assert.equal(forecastAt, full.forecastAt);
     assert.equal(sample?.waveHeightFt, full.sample?.waveHeightFt);
     assert.equal(sample?.relativeWind, full.sample?.relativeWind);
+    const power = full.sample?.waveState?.pointPower;
+    assert.equal(sample?.powerKwPerM ?? null, power?.kwPerM ?? null);
+    if (power?.energy || power?.seasonal || sample?.powerPointId) {
+      assert.equal(sample?.powerPointId, power?.modelPointId);
+      assert.deepEqual(sample?.powerEnergy, power?.energy ?? null);
+      assert.deepEqual(sample?.powerSeasonal, power?.seasonal ?? null);
+    }
     assert.equal(sample?.sourceFreshness, undefined);
   }
   assert.equal(matches.date, coast.date);

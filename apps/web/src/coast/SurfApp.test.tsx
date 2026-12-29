@@ -393,6 +393,71 @@ describe("One clock across surfaces", () => {
     expect(container.querySelector(".power b")?.textContent).toBe("—");
   });
 
+  it("keeps seasonal power tied to the selected Pacific hour while a spectrum spans noon", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(now);
+    const data = fixture();
+    const windows = data.spots[0]!.windows;
+    for (let i = 0; i <= 6; i++) {
+      const w = windows[10 + i]!;
+      const first = Math.floor(i / 3) * 3;
+      w.sourceClocks = { wave: { updatedAt: iso(-1), expectedCadenceMinutes: 360 } };
+      w.waveState = {
+        semantics: "direct_nearshore", calibrationStatus: "modeled_uncalibrated",
+        validFrom: iso(first), validTo: iso(first + 3), sourceResolutionHours: 3,
+        modeledNearshoreHeightFt: 4, breakingSurfHeightFt: null, periodSec: 10, directionDeg: 270,
+        pointPower: {
+          modelPointId: "SF043", kwPerM: 24.18, longPeriodPct: 45,
+          energy: i === 5 ? undefined : { kj: 234.546, periodSec: 9.7 },
+          seasonal: {
+            month: i === 4 ? 1 : 12, part: i <= 1 || i === 3 ? "morning" : "afternoon",
+            percentile: [82, 100, 0, 50, 70, 68, 71][i]!, samples: 4572,
+          },
+        },
+      };
+    }
+    windows[16]!.sourceStatus.wave = "stale";
+    vi.stubGlobal("fetch", async (path: string) => Response.json(path.includes("spots") ? catalog : data));
+    history.replaceState(null, "", "/?view=graph&spot=obsf-north&at=" + iso(0));
+    const { container } = render(<SurfApp />);
+    const toggle = await screen.findByRole("button", { name: /Swell & energy/ });
+    expect(toggle.textContent).toContain("24.2 kW/m · Seasonal rank 82%");
+    expect(container.querySelectorAll(".trace")).toHaveLength(3);
+    fireEvent.click(toggle);
+    const note = screen.getByRole("region", { name: "Wave power at the model point" });
+    const slider = screen.getByRole("slider", { name: "Forecast hour on charts" });
+    const next = () => fireEvent.keyDown(slider, { key: "ArrowRight" });
+    expect(note.textContent).toContain("82% of modeled December morning hours had this much power or less");
+    expect(note.textContent).toContain("6am–noon PT · 2000–2024");
+    expect(note.textContent).toContain("235 kJ across 1 m of crest over 9.7\u00a0s");
+    expect(container.querySelector(".power b")?.textContent).toBe("24.2 kW/m");
+    expect(screen.getByText("45% · 12s+")).toBeTruthy();
+    fireEvent.click(within(note).getByText("How to read wave power"));
+    expect(note.querySelector("details")?.open).toBe(true);
+    expect(note.textContent).toContain("4,572 reconstructed hours");
+    expect(note.textContent).toContain("energy period (Te)");
+    next();
+    expect(note.textContent).toContain(">99% of modeled December morning hours");
+    next();
+    expect(note.textContent).toContain("<1% of modeled December afternoon hours");
+    expect(note.textContent).toContain("noon–6pm PT");
+    for (const _mismatch of ["part", "month"]) {
+      next();
+      expect(note.textContent).toContain("Seasonal comparison unavailable");
+      expect(note.textContent).toContain("235 kJ");
+      expect(note.querySelector(".power-rank")).toBeNull();
+    }
+    next();
+    expect(note.textContent).toContain("68% of modeled December afternoon hours");
+    expect(note.textContent).not.toContain("kJ");
+    next();
+    expect(note.textContent).toContain("The wave forecast is out of date");
+    expect(note.querySelector(".power-context")).toBeNull();
+    expect(container.querySelector(".power b")?.textContent).toBe("—");
+    fireEvent.click(toggle);
+    expect(toggle.textContent).not.toMatch(/rank|kW/);
+  });
+
   it("links the expanded power chart, keeps the hour and leaves a gap when its sample ends", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(now);

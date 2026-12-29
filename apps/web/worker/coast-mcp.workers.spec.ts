@@ -181,8 +181,15 @@ describe("coast and MCP public reads in workerd", () => {
         .bind(spotId, now.toISOString()).run();
     });
     const date = localDateForTime(now.toISOString(), "America/Los_Angeles");
-    const slots = coastDay(date).hours.slice(7, 13);
-    const power = { modelPointId: "SC117", kwPerM: 17.351, longPeriodPct: 77.21 };
+    // Always 10 am through 3 pm, including 23- and 25-hour Pacific dates.
+    const slots = coastDay(date).hours.slice(-14, -8);
+    const power = {
+      modelPointId: "SC117", kwPerM: 17.351, longPeriodPct: 77.21,
+      energy: { kj: 195.3184719, periodSec: 11.2569 },
+    };
+    const month = Number(date.slice(5, 7));
+    const morning = { ...power, seasonal: { month, part: "morning" as const, samples: 4200, percentile: 0 } };
+    const afternoon = { ...power, seasonal: { month, part: "afternoon" as const, samples: 4190, percentile: 100 } };
     await publishAt(now, slots, spotId, (at) => {
       const i = slots.indexOf(at);
       return {
@@ -196,27 +203,37 @@ describe("coast and MCP public reads in workerd", () => {
           semantics: "cove_proxy", calibrationStatus: "proxy_uncalibrated", sourceResolutionHours: 3,
           validFrom: slots[i < 4 ? 0 : 3]!, validTo: i < 4 ? slots[3]! : new Date(Date.parse(slots[3]!) + 3 * HOUR_MS).toISOString(),
           modeledNearshoreHeightFt: 4, breakingSurfHeightFt: null, periodSec: 12, directionDeg: 235,
-          pointPower: i === 5 ? { ...power, kwPerM: -1 } : power
+          pointPower: i === 5 ? { ...afternoon, kwPerM: -1 } : i < 2 ? morning : afternoon
         }
       };
     });
     const day = (await getCoast(date)).spots.find(s => s.spotId === spotId)!;
-    const expected = [power, power, power, null, null, null];
+    const expected = [morning, morning, afternoon, null, null, null];
     expect(day.windows.map(w => w.waveState?.pointPower ?? null)).toEqual(expected);
     expect(day.windows.every(w => w.tideFt === 2.4)).toBe(true);
     const aged = ageCoastSpot(day, new Date(now.getTime() + 10 * HOUR_MS));
     expect(aged.windows.every(w => !w.waveState?.pointPower)).toBe(true);
-    for (const format of ["full", "brief"]) {
+    for (const format of ["full", "brief"]) for (const verbosity of ["standard", "minimal"]) {
       const result = await rpcMessage(await rpc("tools/call", {
-        name: "get_spot_forecast", arguments: { spotId, at: slots[0], hours: 6, format }
+        name: "get_spot_forecast", arguments: { spotId, at: slots[0], hours: 6, format, verbosity }
       }));
       const payload = result.result.structuredContent;
       expect(payload.units.pointPower).toContain("12 s");
+      expect(payload.units.pointPower).toMatch(/CDIP.*kW\/m.*cove_proxy/);
+      expect(payload.units.powerEnergy).toMatch(/kJ.*1 m.*Te.*periodSec/);
+      expect(payload.units.powerSeasonal).toMatch(/2000–2024.*≤.*forecastAt.*00\/06\/12\/18.*<1%.*>99%/);
+      expect(payload.units.powerSeasonal).toContain("Model differences can shift the rank");
       for (const [i, { sample }] of payload.spots[0].samples.entries()) {
         const state = format === "full" ? sample.waveState : sample;
-        if (format === "full") expect(state.pointPower ?? null).toEqual(expected[i]);
+        const source = expected[i];
+        const display = source && verbosity === "minimal"
+          ? { ...source, kwPerM: 17.35, energy: { kj: 195.32, periodSec: 11.26 } }
+          : source;
+        if (format === "full") expect(state.pointPower ?? null).toEqual(display);
         else expect(sample).toMatchObject({
-          powerKwPerM: expected[i]?.kwPerM ?? null, power12sPct: expected[i]?.longPeriodPct ?? null
+          powerPointId: display?.modelPointId ?? null, powerKwPerM: display?.kwPerM ?? null,
+          power12sPct: display?.longPeriodPct ?? null, powerEnergy: display?.energy ?? null,
+          powerSeasonal: display?.seasonal ?? null
         });
         expect(state.semantics ?? state.waveBasis).toBe("cove_proxy");
       }
@@ -598,10 +615,12 @@ describe("coast and MCP public reads in workerd", () => {
     expect(JSON.parse(r.content[0].text)).toEqual(r.structuredContent);
   });
 
-  it("fits all 24 populated samples in the full MCP result and keeps readable fallback text", async () => {
+  it.each([false, true])("fits all 24 populated samples and keeps readable fallback text, seasonal data %s", async (withSeasonal) => {
     const now = new Date();
     const date = localDateForTime(now.toISOString(), "America/Los_Angeles");
-    const slots = coastDay(date).hours.slice(9, 15);
+    const slots = coastDay(date).hours.slice(-15, -9);
+    const energy = { kj: 1200.91125, periodSec: 11.6452 };
+    const seasonal = { month: Number(date.slice(5, 7)), samples: 4200, percentile: 94 };
     const spotIds = ["obsf-north", "montara", "poplar-beach", "pescadero"];
     for (const spotId of spotIds) {
       const point = NORCAL_SPOTS.find(s => s.id === spotId)!.sourceMap.cdipMop.modelPoint!;
@@ -649,7 +668,12 @@ describe("coast and MCP public reads in workerd", () => {
             pointRelationship: "direct_nearshore_point"
           },
           waveState: {
-            pointPower: { modelPointId: point.id, kwPerM: 103.125, longPeriodPct: 67.432 },
+            pointPower: {
+              modelPointId: point.id, kwPerM: 103.125, longPeriodPct: 67.432,
+              ...(withSeasonal && {
+                energy, seasonal: { ...seasonal, part: validFrom < slots[3]! ? "morning" : "afternoon" }
+              })
+            },
             semantics: "direct_nearshore",
             calibrationStatus: "modeled_uncalibrated",
             validFrom, validTo, sourceResolutionHours: 1,
@@ -681,6 +705,20 @@ describe("coast and MCP public reads in workerd", () => {
     expect(result.content[0].text).toContain("See structuredContent");
     expect(result.content[0].text).toContain("6/6 samples");
     const textOnly = JSON.parse(result.content[0].text.split("\n").at(-1));
+    if (withSeasonal) {
+      const { sampleColumns } = textOnly;
+      expect(sampleColumns).toContain("powerSeasonal");
+      for (const spot of textOnly.spots) for (const row of spot.samples) {
+        expect(row.sample).toHaveLength(sampleColumns.length);
+        row.sample = Object.fromEntries(sampleColumns.map((key: string, i: number) => [key, row.sample[i]]));
+      }
+      const brief = await rpcMessage(await rpc("tools/call", {
+        name: "compare_spots", arguments: { spotIds, at: slots[0], hours: slots.length, format: "brief" }
+      }));
+      expect(textOnly.spots).toEqual(brief.result.structuredContent.spots);
+    } else {
+      expect(textOnly.sampleColumns).toBeUndefined();
+    }
     expect(textOnly.spots.map((s: { link: string }) => s.link)).toEqual(
       result.structuredContent.spots.map((s: { link: string }) => s.link)
     );
@@ -689,7 +727,12 @@ describe("coast and MCP public reads in workerd", () => {
     expect(textOnly.spots[0].samples[0].sample.relativeWind).toBe("Calm");
     expect(textOnly.spots[0].samples[0].sample.validFrom).toBe(slots[0]);
     expect(textOnly.spots[0].samples[0].sample.waveBasis).toBe("direct_nearshore");
-    expect(textOnly.spots[0].samples[0].sample).toMatchObject({ powerKwPerM: 103.125, power12sPct: 67.432 });
+    const first = textOnly.spots[0].samples[0].sample;
+    expect(first).toMatchObject({ powerKwPerM: 103.125, power12sPct: 67.432 });
+    if (withSeasonal) expect(first).toMatchObject({
+      powerPointId: "SF043", powerEnergy: energy, powerSeasonal: { ...seasonal, part: "morning" },
+    });
+    else expect(first).not.toHaveProperty("powerSeasonal");
     expect(JSON.stringify(textOnly)).not.toContain(PROVIDER_TEXT);
     const { evidence, spots } = result.structuredContent;
     expect(spots).toHaveLength(4);
@@ -702,7 +745,8 @@ describe("coast and MCP public reads in workerd", () => {
     expect(minimal.structuredContent.evidence).toEqual(evidence);
     expect(minimal.structuredContent.spots).toHaveLength(4);
     expect(minimal.structuredContent.spots[0].samples[0].sample.waveState.pointPower).toMatchObject({
-      kwPerM: 103.13, longPeriodPct: 67.43
+      kwPerM: 103.13, longPeriodPct: 67.43,
+      ...(withSeasonal && { energy: { kj: 1200.91, periodSec: 11.65 }, seasonal: { ...seasonal, part: "morning" } })
     });
     for (const spot of spots) {
       const compact = minimal.structuredContent.spots.find((s: { spotId: string }) => s.spotId === spot.spotId);
@@ -713,6 +757,9 @@ describe("coast and MCP public reads in workerd", () => {
           sourceFreshnessRefs: sample.sourceFreshnessRefs
         });
         expect(sample.waveState.validFrom).toBe(forecastAt);
+        if (withSeasonal) expect(sample.waveState.pointPower).toMatchObject({
+          energy, seasonal: { ...seasonal, part: index < 3 ? "morning" : "afternoon" }
+        });
         expect(sample.resolution.wave.validFrom).toBe(forecastAt);
         expect(sample.regionalSwell.secondary.heightFt).toBe(1.2);
         expect(evidence.waveProvenance[sample.waveProvenanceRef]).toMatchObject({

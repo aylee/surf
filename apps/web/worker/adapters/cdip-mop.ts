@@ -1,5 +1,5 @@
-import type { PointPower, SpotId } from "@surf/contracts";
-import { cdipPower, POWER_QUERY_SUFFIX } from "./cdip-power";
+import type { SpotId } from "@surf/contracts";
+import { cdipAttribute, cdipPower, POWER_QUERY_SUFFIX, type CdipPower, type PowerPoint } from "./cdip-power";
 import { estimateBreakingWaveHeight, type NorcalSpotProfile } from "@surf/forecast-core";
 import type { AdapterOutcome, AdapterStatus, SourceCaveat, SourceFetch } from "./types";
 import { combineStatus, errorMessage } from "./types";
@@ -20,7 +20,7 @@ const ARRAY_NAMES = ["waveTime", "waveHs", "waveTp", "waveDp", "waveDm"] as cons
 type CdipArrayName = (typeof ARRAY_NAMES)[number];
 
 export type ParsedCdipMopSample = {
-  pointPower?: PointPower;
+  pointPower?: CdipPower;
   epochSeconds: number;
   significantHeightM: number;
   peakPeriodS: number;
@@ -36,7 +36,7 @@ export type ParsedCdipMopAscii = {
 };
 
 export type CdipMopForecastRow = {
-  pointPower?: PointPower;
+  pointPower?: CdipPower;
   spotId: SpotId;
   sourceId: typeof CDIP_MOP_SOURCE_ID;
   sourceUrl: string;
@@ -145,7 +145,7 @@ function isFill(value: number): boolean {
 
 export function parseCdipMopAscii(
   text: string,
-  spectrum?: { das: string; point: { id: string; waterDepthM: number } }
+  spectrum?: { das: string; point: PowerPoint }
 ): ParsedCdipMopAscii {
   const arrays = Object.fromEntries(
     ARRAY_NAMES.map((name) => [name, parseArraySection(text, name)])
@@ -259,13 +259,7 @@ function parseCdipMetadata(text: string, pointId: string, updatedAt: string, asO
   if (globals.length !== 1) throw new Error("CDIP DAS expected exactly one NC_GLOBAL block.");
   const attributes = globals[0]![1]!;
   const seriesStartAt = parseSeriesStartAt(attributes);
-  // The history prose also mentions date_modified. Count declarations only.
-  const attribute = (name: string) => {
-    const declarations = [...attributes.matchAll(new RegExp(`(?:^|;)\\s*(\\w+)\\s+${name}\\s+([^;]*)(?=;)`, "g"))];
-    return declarations.length === 1 && declarations[0]![1] === "String"
-      ? /^"([^"]+)"$/.exec(declarations[0]![2]!.trim())?.[1]
-      : undefined;
-  };
+  const attribute = (name: string) => cdipAttribute(attributes, name);
   if (attribute("MOP_output_site_definitions") !== pointId ||
       attribute("MOP_initialization_file") !== "WW3_forecast.INPUT") {
     throw new Error(`CDIP DAS expected the forecast product for ${pointId}.`);

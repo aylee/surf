@@ -112,6 +112,7 @@
 }
 .forecast-tools {
   justify-content: space-between;
+  container-type: inline-size;
   margin-bottom: 12px;
   font-size: 0.865rem;
 }
@@ -134,7 +135,8 @@
   color: var(--blue);
   gap: 3px;
 }
-.swell-toggle span {
+.swell-toggle .power-preview {
+  white-space: nowrap;
   color: var(--muted);
   font-weight: 470;
   margin-inline: 5px;
@@ -407,8 +409,77 @@
   color: var(--ink);
   font-weight: 590;
 }
-.power-note span {
+.power-span {
+  white-space: nowrap;
+}
+.power-context {
+  margin-top: 10px;
+  font-size: 0.93rem;
+  color: var(--ink);
+}
+.power-context p:has(> b, > strong) {
+  display: grid;
+  grid-template-columns: clamp(86px, 18%, 122px) 1fr;
+  align-items: baseline;
+  gap: 7px;
+}
+.power-context p + p {
+  margin-top: 10px;
+  font-size: 0.86rem;
+  color: var(--muted);
+}
+.power-context small {
   display: block;
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: 0.82rem;
+  font-weight: 460;
+}
+.power-rank {
+  font-size: 1.24rem;
+  font-weight: 610;
+  color: var(--blue);
+  line-height: 1.2;
+}
+.power-rank span {
+  position: relative;
+  display: block;
+  height: 3px;
+  width: min(80%, 82px);
+  margin: 9px 4px 5px;
+  background: linear-gradient(to right, #cee1db, #609a92);
+}
+.power-rank span::before,
+.power-rank i {
+  position: absolute;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  background: var(--blue);
+}
+.power-rank span::before {
+  content: "";
+  width: 1px;
+  height: 7px;
+  left: 50%;
+}
+.power-rank i {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  box-shadow: 0 0 0 2px var(--paper);
+}
+.power-note details {
+  border: none;
+  padding: 0;
+}
+.power-note summary {
+  color: var(--blue);
+  font-weight: 530;
+  line-height: 44px;
+}
+.power-note details p {
+  max-width: 72ch;
+  margin-bottom: 8px;
 }
 .provenance {
   justify-content: start;
@@ -1582,9 +1653,8 @@
   .swell-toggle {
     gap: 1px;
   }
-  .swell-toggle span {
+  .swell-toggle .power-preview {
     margin-inline: 5px 0;
-    white-space: nowrap;
   }
   .forecast-tools .seg button {
     font-size: inherit;
@@ -1645,5 +1715,28 @@
 @container (max-width: 348px) {
   .outlook button em {
     display: block;
+  }
+}
+
+@container (max-width: 525px) {
+  .swell-toggle:has(.power-preview) {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    text-align: right;
+    align-content: center;
+    justify-items: end;
+    gap: 1px 3px;
+    line-height: 1.32;
+  }
+  .swell-toggle .power-preview {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    margin: 0;
+    font-size: 0.775rem;
+  }
+}
+@container (max-width: 284px) {
+  .power-preview span {
+    display: none;
   }
 }

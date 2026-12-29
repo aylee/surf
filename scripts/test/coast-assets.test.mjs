@@ -54,6 +54,27 @@ test("each break has a unique bundled print and a light preview", async () => {
     }
 });
 
+test("seasonal power holds validated monthly cutoffs for each catalog point", async () => {
+  const file = await bytes("worker/power-climate.json");
+  assert.equal(createHash("sha256").update(file).digest("hex"),
+    "2cad5c4d38ef0c827cba8e0ab0f25ed98dcfd1dc94d597e18ec3f4034e3ff0b6");
+  const table = JSON.parse(file);
+  const points = NORCAL_SPOTS.flatMap((spot) => spot.sourceMap.cdipMop.modelPoint ?? []);
+  assert.deepEqual(new Set(Object.keys(table)), new Set(points.map((p) => p.id)));
+  for (const p of points) {
+    const site = table[p.id];
+    for (const key of ["lat", "lon", "waterDepthM"]) assert.equal(site[key], p[key]);
+    assert.equal(site.blocks.length, 48);
+    for (const { samples, limits } of site.blocks) {
+      assert.ok(Number.isInteger(samples) && samples >= 4_200 && samples <= 4_650);
+      assert.equal(limits.length, 100);
+      assert.ok(limits.every((n, i) => Number.isFinite(n) && n > 0 && (!i || n >= limits[i - 1])));
+    }
+  }
+  const all = Object.values(table).flatMap((p) => p.blocks);
+  assert.equal(all.reduce((total, block) => total + block.samples, 0), 2_410_103);
+});
+
 test("7am history covers only exact catalog points and counts each morning once", async () => {
   const history = await json("src/coast/climate.json");
   assert.equal(history.source, "CDIP MOP alongshore hindcast");

@@ -105,7 +105,38 @@ function successfulFetcher(text = asciiFixture(), metadata = ""): SourceFetch {
 }
 
 describe("CDIP MOP forecast adapter", () => {
-  const options = { das: spectralMetadata, point: { id: "SF043", waterDepthM: 10 } };
+  const options = {
+    das: spectralMetadata + " NC_GLOBAL { Float32 geospatial_lat_min 37.7839; Float32 geospatial_lat_max 37.7839;" +
+      ' String geospatial_lat_units "degrees_north"; Float32 geospatial_lon_min -122.51468;' +
+      ' Float32 geospatial_lon_max -122.51468; String geospatial_lon_units "degrees_east"; }',
+    point: getSpotProfile("obsf-north").sourceMap.cdipMop.modelPoint!
+  };
+
+  it("attests the forecast grid and keeps power independent of seasonal coverage", () => {
+    const data = spectralFixture();
+    const native = data
+      .replaceAll(Array.from({ length: 28 }, (_, i) => (i + 4) / 100).join(", "), [
+        .04, .045, .05, .055, .06, .065, .07, .075, .08, .085, .09, .095, .1013,
+        .11, .12, .13, .14, .15, .16, .17, .18, .19, .2, .21, .22, .23, .24, .25
+      ].join(", "))
+      .replace(Array(28).fill(.01).join(", "), [...Array(12).fill(.005), .0075, ...Array(15).fill(.01)].join(", "))
+      .replaceAll(", 25, ", ", 50, ");
+    const spectrum = (text: string) => parseCdipMopAscii(text, options).samples[0]?.pointPower;
+    expect(spectrum(native)?.grid).toBe("mop28-v1");
+    expect(spectrum(native)?.energyPeriodSec).toBeCloseTo(1 / .045);
+    for (const das of [spectralMetadata, options.das.replace("37.7839", "37.78"),
+      options.das.replaceAll("-122.51468", "-122.51"), options.das.replace("degrees_east", "degrees_west")]) {
+      const relocated = parseCdipMopAscii(native, { ...options, das }).samples[0]?.pointPower;
+      expect(relocated?.grid).toBeUndefined();
+      expect(relocated?.kwPerM).toBe(spectrum(native)?.kwPerM);
+      expect(relocated?.energyPeriodSec).toBe(spectrum(native)?.energyPeriodSec);
+    }
+    expect(spectrum(data)?.grid).toBeUndefined();
+    expect(spectrum(data)?.energyPeriodSec).toBeCloseTo(20);
+    const changed = spectrum(native.replace("0.0075, 0.01", "0.0074, 0.01"));
+    expect(changed?.grid).toBeUndefined();
+    expect(changed?.kwPerM).toBe(spectrum(native)?.kwPerM);
+  });
 
   it("keeps a missing mean direction independent and never shifts a later spectrum over a skipped hour", () => {
     const text = spectralFixture();

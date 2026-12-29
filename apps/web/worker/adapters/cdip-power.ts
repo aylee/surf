@@ -1,5 +1,6 @@
-import type { PointPower } from "@surf/contracts";
+import { PointPowerSchema } from "@surf/contracts";
 import { wavePowerCalculator } from "@surf/forecast-core";
+import { z } from "zod";
 
 export const POWER_QUERY_SUFFIX = "," + [
   "metaWaterDepth", "waveFrequency", "waveBandwidth", "waveFrequencyFlagPrimary",
@@ -7,7 +8,44 @@ export const POWER_QUERY_SUFFIX = "," + [
   "waveEnergyDensity", "waveModelBinInputCoverage"
 ].join(",");
 
-const BANDS = 28;
+// Prove the live spectrum matches the support used by the offline climatology.
+// A grid change must not silently make a seasonal comparison or erase valid power.
+const centers = [
+  .04, .045, .05, .055, .06, .065, .07, .075, .08, .085, .09, .095, .1013,
+  .11, .12, .13, .14, .15, .16, .17, .18, .19, .2, .21, .22, .23, .24, .25
+];
+const BANDS = centers.length;
+export const CdipPowerSchema = PointPowerSchema.pick({
+  modelPointId: true, kwPerM: true, longPeriodPct: true
+}).extend({
+  energyPeriodSec: z.number().positive().max(40).optional().catch(undefined),
+  grid: z.literal("mop28-v1").optional().catch(undefined)
+});
+export type CdipPower = z.infer<typeof CdipPowerSchema>;
+export type PowerPoint = { id: string; waterDepthM: number; lat: number; lon: number };
+
+// History prose can mention these names too. Accept one typed declaration only.
+export function cdipAttribute(attributes: string, name: string, type: "String" | "Float32" = "String") {
+  const declarations = [...attributes.matchAll(new RegExp('(?:^|;)\\s*(\\w+)\\s+' + name + '\\s+([^;]*)(?=;)', "g"))];
+  if (declarations.length !== 1 || declarations[0]![1] !== type) return;
+  const value = declarations[0]![2]!.trim();
+  return type === "String" ? /^"([^"]+)"$/.exec(value)?.[1] : value;
+}
+
+// Read the actual single-point coordinates from the same CDIP metadata as
+// the grid. A relocated station can keep its ID and depth.
+function matchesPosition(das: string, point: PowerPoint) {
+  const globals = [...das.matchAll(/\bNC_GLOBAL\s*\{([^{}]*)\}/g)];
+  if (globals.length !== 1) return false;
+  const fields = globals[0]![1]!;
+  return (["lat", "lon"] as const).every((axis) => {
+    const name = "geospatial_" + axis;
+    return cdipAttribute(fields, name + "_units") === (axis === "lat" ? "degrees_north" : "degrees_east")
+      && Number(cdipAttribute(fields, name + "_min", "Float32")) === point[axis]
+      && Number(cdipAttribute(fields, name + "_max", "Float32")) === point[axis];
+  });
+}
+
 const numeric = (line: string) => line.split(",").map((token) =>
   /^[+-]?\d+(?:\.\d*)?(?:[eE][+-]?\d+)?$/.test(token.trim()) ? Number(token) : NaN
 );
@@ -21,10 +59,10 @@ function requireGrid(ok: boolean): asserts ok {
 export function cdipPower(
   text: string,
   das: string,
-  point: { id: string; waterDepthM: number },
+  point: PowerPoint,
   times: number[],
   heights: number[]
-): (PointPower | undefined)[] {
+): (CdipPower | undefined)[] {
   try {
     const check = (name: string, expected: Record<string, string>) => {
       const fields = [...das.matchAll(new RegExp(`\\b${name}\\s*\\{([^{}]*)\\}`, "g"))];
@@ -81,6 +119,8 @@ export function cdipPower(
     requireGrid(depths.length === 1 && Number(depths[0]![1]) === point.waterDepthM);
     const hz = vector("waveFrequency", BANDS);
     const widths = vector("waveBandwidth", BANDS);
+    const matched = matchesPosition(das, point) && centers.every((f, i) => f === hz[i] &&
+      widths[i] === (i < 12 ? .005 : i === 12 ? .0075 : .01));
     requireGrid(vector("waveFrequencyFlagPrimary", BANDS).every((v) => v === 1));
     requireGrid(vector("waveFrequencyFlagSecondary", BANDS).every((v) => v === 0));
     const primary = vector("waveFlagPrimary", n);
@@ -106,8 +146,11 @@ export function cdipPower(
       if (!result) return;
       return {
         modelPointId: point.id,
-        kwPerM: Number(result.kwPerM.toPrecision(6)),
-        longPeriodPct: Number(result.longPeriodPct.toFixed(3))
+        // Keep full precision until energy and the public power reading are derived.
+        kwPerM: result.kwPerM,
+        longPeriodPct: Number(result.longPeriodPct.toFixed(3)),
+        energyPeriodSec: result.energyPeriodSec,
+        ...(matched && { grid: "mop28-v1" as const })
       };
     });
   } catch {

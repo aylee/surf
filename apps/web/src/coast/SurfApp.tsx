@@ -19,7 +19,7 @@ import { useCoast } from "./useCoast";
 import { Table } from "./Table";
 import { Compare } from "./Compare";
 import { defaultFilters, recheckAt } from "./windows";
-import { powerReading } from "./Charts";
+import { PowerPreview } from "./Power";
 import { WindowSummary } from "./WindowSummary";
 import { Forecast } from "./Forecast";
 import { Outlook } from "./Outlook";
@@ -429,7 +429,6 @@ export function SurfApp() {
         : list
       : [current];
   const fullDay = tab === "table" || (tab === "graph" && !!choice.session);
-  const power = current.window?.waveState?.pointPower;
   const start = fullDay ? slots[0]! : at;
   const end = tab === "table" || tab === "graph" ? slots.at(-1)! + 3600000 : at + 3600000;
   const count = notices(scope, start, end);
@@ -694,10 +693,10 @@ export function SurfApp() {
                           onClick={() => go({ swell: !choice.swell })}
                           aria-expanded={!!choice.swell}
                           disabled={!data}
-                          title="Regional swell, wave power and long-period share"
+                          title="Regional swell, wave power, seasonal rank and long-period share"
                         >
-                          Swell &amp; energy
-                          {power && !choice.swell && <span>{powerReading(power.kwPerM)} kW/m</span>}
+                          <span>Swell &amp; energy</span>
+                          {!choice.swell && <PowerPreview current={current} at={at} />}
                           <ChevronDown size={16} />
                         </button>
                       ) : (

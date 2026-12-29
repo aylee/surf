@@ -94,7 +94,11 @@ excluding JSON-RPC and streaming overhead.
 
 All six read tools default to `verbosity: "standard"`, with unrounded forecast
 readings and a text copy of the facts. A large full comparison may carry
-brief facts in text. Clients that consume `structuredContent` can opt into
+brief facts in text. If that copy contains `sampleColumns`, pair its names
+in order with the values in each non-null `sample` array. The structured
+samples keep their usual object fields.
+
+Clients that consume `structuredContent` can opt into
 `verbosity: "minimal"` for a one-line text summary and displayed measurements
 rounded to two decimal places. Criteria and matching use the original numbers.
 For instance, 11.999 kt passes a strict 12 kt limit and displays as 12.
@@ -126,14 +130,51 @@ for regional swell components. Large full responses and all minimal full
 responses use zero-based `sourceFreshnessRefs` and `waveProvenanceRef` into
 the corresponding `evidence` arrays.
 
-When available, `waveState.pointPower` gives modeled wave power at the
-CDIP `modelPointId`. `kwPerM` (`powerKwPerM` in brief samples) is the
-all-direction energy flux per metre of wave crest. `longPeriodPct` is
-the percentage of that flux (`power12sPct`) in bands centered at periods of 12 seconds
-or longer. These values describe the unscaled point, which can lie
-outside a cove. They share the native wave interval. Missing or stale
-spectra leave power unavailable. The full forecast endpoint returns
-the original published snapshot with its source clocks.
+### Modeled wave power
+
+`get_spot_forecast` and `compare_spots` report CDIP MOP estimates at the
+unscaled model point. A `cove_proxy` uses a point outside the cove.
+Cowell’s shares a point with Steamer Lane, and Jack’s shares one with
+Pleasure Point. The estimates describe energy moving past the point. They
+cannot predict the impact of a breaking wave.
+
+| Full sample under `waveState.pointPower` | Brief sample | Meaning |
+| --- | --- | --- |
+| `modelPointId` | `powerPointId` | CDIP point used for the estimate and its historical comparison |
+| `kwPerM` | `powerKwPerM` | Power from all directions in kW per metre of wave crest |
+| `longPeriodPct` | `power12sPct` | Percentage of power in bands centered at periods of at least 12 seconds |
+| `energy` | `powerEnergy` | `kj` crossing 1 m of crest over one spectral energy period Te, given by `periodSec` |
+| `seasonal` | `powerSeasonal` | Historical `month`, time block (`part`), number of hourly `samples` and `percentile` |
+
+Energy in kJ equals kW/m × 1 m × Te in seconds. Te comes from the wave
+spectrum and can differ from the peak period. The percentile is the
+rounded percentage of matching 2000–2024 CDIP model hours with power at
+or below the forecast value. Report 0 as <1% and 100 as >99%.
+
+Match the Pacific month and six-hour block of the selected `forecastAt`.
+Overnight, morning, afternoon and evening begin at 00, 06, 12 and 18 PT.
+One held power reading can have different percentiles across a boundary.
+Missing history leaves the rank unavailable. Missing or stale spectra
+leave power unavailable. The brief response adds `powerPointId`,
+`powerEnergy` and `powerSeasonal` when any sample has energy or a rank,
+using null for missing fields. Older responses can omit them.
+The full forecast endpoint returns the published snapshot with its source clocks.
+
+The reference uses [CDIP MOP](https://cdip.ucsd.edu/documents/index/product_docs/mops/mop_intro.html)
+hourly reconstructions at the same coordinates and depth. Each block needs
+90% coverage overall and at least 20 years with 90% coverage each. The
+historical and forecast spectra use different bands. After checking height
+against the full spectrum, integrate energy flux across the forecast range
+(0.0375–0.255 Hz) using the published widths and finite-depth group speeds.
+The calculation assumes uniform energy density within each band, so only
+0.03 Hz of the historical 0.225–0.275 Hz band counts. Differences between
+the forecast and historical models can shift the rank. It describes the
+reconstructed hours and does not predict the chance of a future event.
+
+To rebuild the Worker’s lookup table from the public archive, run
+`uv run --project services/extractor --locked --extra grib python -m surf_extractor.power_climate`.
+The build checks each source revision against the point catalog and prints
+the archive IDs and input digests. No historical download runs on a forecast request.
 
 ### Finding sessions
 
@@ -226,3 +267,7 @@ node apps/web/scripts/smoke-public.mjs http://127.0.0.1:8787
 This compares published data across APIs. Check `generatedAt`, `waveBasis`
 and `sourceStatus` for an older issue or fallback. Check the ingest result
 separately for feed failures.
+
+After ingesting fresh CDIP spectra, append `--require-power` to require
+a seasonal rank and energy in the selected forecast. The default also
+accepts older publications and periods without spectral data.

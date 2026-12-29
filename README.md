@@ -10,7 +10,11 @@ An ad-free, self-hosted forecast for 14 Northern California surf breaks.
 
 **Forecast** opens at the current hour. Slide along the graph, tap an hour or
 use the arrow keys. Switch to [Table](docs/assets/table.png) to keep the same
-break and time. **Swell & energy** shows modeled power where CDIP provides it.
+break and time. Open **Swell & energy** to see how unusual the modeled wave
+power (kW/m) is at the spot’s CDIP model point for that month and time of
+day. Where CDIP provides a spectrum, you can also see
+[energy in kJ](docs/public-api.md#modeled-wave-power) over one representative
+period.
 
 Check up to seven Pacific dates at a break. Days six and seven are tentative.
 Wave, wind and tide coverage can end at different hours. Open **16-day swell**
