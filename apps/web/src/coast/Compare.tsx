@@ -254,14 +254,19 @@ export function Compare(props: Props) {
     setAnchor(slots[next]);
     select({ at: slots[next + index - left] });
   };
-  const reveal = (spot = id, time?: number, day = date) => {
+  const reveal = (run?: Run, day = date) => {
     show(false);
     select(
       {
         view: "graph",
         compare: false,
-        spot,
-        ...(time === undefined ? {} : { at: time }),
+        spot: run?.id ?? id,
+        ...(run && {
+          at: run.start,
+          issue: run.issue,
+          stride: 1,
+          session: { start: run.start, end: run.end, filters },
+        }),
         date: day,
       },
       true,
@@ -312,11 +317,6 @@ export function Compare(props: Props) {
           <b>
             <span>Surf </span>ft · <span>Wind </span>kt
           </b>
-          {(["clean", "fair", "choppy"] as const).map((v) => (
-            <span key={v} data-surface={v}>
-              <Surface value={v} /> {v}
-            </span>
-          ))}
           {rows.some((b) =>
             b.day?.windows.some(
               (w) => w.sourceStatus.wave !== "fresh" || w.sourceStatus.wind !== "fresh",
@@ -549,7 +549,7 @@ function Finder({
   now: Date;
   filters: Filters;
   setFilters: (f: Filters) => void;
-  reveal: (spot: string, at: number, date: string) => void;
+  reveal: (run: Run, date: string) => void;
 }) {
   type Read = { data?: CoastResponse; status: "checking" | "failed" | "ok" };
   const [results, setResults] = useState<Record<string, Read>>({});
@@ -650,7 +650,7 @@ function Finder({
           );
         }}
       >
-        {choices.map((v) => (
+        {[...new Set([...choices, filters[key]])].map((v) => (
           <option
             key={v}
             value={v}
@@ -686,9 +686,9 @@ function Finder({
         {spots.length === 1 ? "break" : "breaks"} · Daylight · Pacific time
       </p>
       <div className="limits">
-        {control("duration", "Duration", [1, 2, 3, 4], "")}
+        {control("duration", "Duration", [1, 2, 3, 4, 5, 6], "")}
         {control("surface", "Surface", ["fair", "clean"], "")}
-        {control("wind", "Wind", [6, 8, 10, 15, 20], " kt")}
+        {control("wind", "Wind", [6, 8, 10, 12, 15, 20], " kt")}
         {control("gust", "Gusts", [Infinity, 10, 15, 20, 25, 30], " kt")}
         {control("direction", "Wind direction", ["any", "offshore"], "")}
         <button className="resetlimits" onClick={() => setFilters(defaultFilters)}>
@@ -748,7 +748,7 @@ function Finder({
                       const click = Date.now();
                       if (click > item.start) advance(click);
                       if (click >= recheckAt(results[date]?.data)) retry([date]);
-                      else if (click <= item.start) reveal(item.id, item.start, date);
+                      else if (click <= item.start) reveal(item, date);
                     }}
                   />
                 ))}
@@ -761,7 +761,7 @@ function Finder({
       <p>
         Each full hour must be ahead of you, fall between first and last light and have fresh wind
         and wave data. Filters use unrounded estimates. The ranges shown are rounded to tenths.
-        Alerts cover the full window. Tap to open its first hour.
+        Alerts cover the full window. Tap to highlight those hours up to, but excluding, the end time.
       </p>
     </div>
   );

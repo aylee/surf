@@ -8,6 +8,7 @@ import {
 } from "@surf/contracts";
 import { localDateParts } from "../forecast-view";
 import { forecastSlotTimestamps, nextLocalDateKey } from "../features/workbench/workbench-time";
+import { readSession, writeSession, type LinkedSession } from "./window-link";
 
 export const zone = "America/Los_Angeles";
 const renderedDays = new Map<string, number[]>();
@@ -29,6 +30,7 @@ export function hoursOf(date: string) {
 export type View = "atlas" | "table" | "graph";
 export type Selection = {
   swell?: boolean;
+  session?: LinkedSession;
   issue?: string;
   unavailable?: boolean;
   spot: string;
@@ -163,12 +165,13 @@ export function readSelection(search: string, now = new Date()): Selection {
   return {
     ...(q.get("swell") === "1" && { swell: true }),
     unavailable,
+    session: validTime ? readSession(q, hoursOf(date)) : undefined,
     issue: !unavailable && Number.isFinite(issue) ? new Date(issue).toISOString() : undefined,
     spot: q.get("spot") || "obsf-north",
     date,
     at,
     view:
-      v === "atlas"
+      v === "atlas" || v === "map"
         ? "atlas"
         : v === "table" || v === "compare" || (!v && q.has("spot"))
           ? "table"
@@ -188,6 +191,7 @@ export function selectionUrl(s: Selection) {
   if (s.compare) q.set("compare", "1");
   if (s.swell) q.set("swell", "1");
   if (s.issue) q.set("issue", s.issue);
+  if (s.session) writeSession(q, s.session);
   return "?" + q;
 }
 

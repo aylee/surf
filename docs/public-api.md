@@ -39,6 +39,34 @@ Check `tools/list` for the running version and argument schemas.
 Earlier releases expose the first three tools. The [smoke test](../apps/web/scripts/smoke-public.mjs)
 has runnable requests for all five.
 
+### Connecting and limits
+
+Send one JSON-RPC request per POST with `Content-Type: application/json` and
+`Accept: application/json, text/event-stream`. On a 403, verify HTTPS
+(HTTP is accepted on loopback), a matching `Host` including any non-default
+port, and an exact match between `Origin` and the URL's origin. Server clients
+can omit `Origin`. No particular `User-Agent` is required. MCP does not offer
+cross-origin browser access.
+
+Each Worker isolate accepts up to 60 requests per client address and 600
+total per UTC minute. `RateLimit-Limit` and `RateLimit-Remaining` report the
+local client allowance. `RateLimit-Reset` gives seconds to the next minute.
+These headers are advisory. On HTTP 429, wait for `Retry-After` seconds.
+Requests are limited to 16 KiB. Tool results are limited to 96 KiB.
+The server measures `resultBytes` as UTF-8 bytes of the JSON tool result,
+excluding JSON-RPC and streaming overhead.
+
+### Response size
+
+All five tools default to `verbosity: "standard"`, with unrounded forecast
+readings and a text copy of the facts. A large full comparison may carry
+brief facts in text. Clients that consume `structuredContent` can opt into
+`verbosity: "minimal"` for a one-line text summary and displayed measurements
+rounded to two decimal places. Criteria and matching use the original numbers.
+For instance, 11.999 kt passes a strict 12 kt limit and displays as 12.
+In minimal mode, both spot and window `hazardIndexes` point directly into
+the top-level `hazards` array. All indexes start at zero.
+
 ### Reading an hour
 
 Use `list_spots` for IDs. Pass `nextOffset` as `offset` to continue.
@@ -50,10 +78,12 @@ Hours before `replayBefore` are model estimates that can differ from both
 the original forecast and observed conditions. Read `structuredContent`
 with its `units`. A null sample marks a gap.
 `format: "brief"` includes wave and wind context. The default `full` adds
-regional swell, buoys, tide events and evidence. One wave sample can span
-three hourly readings. Check `validFrom` and `validTo` before counting
-distinct samples. Large responses use zero-based `sourceFreshnessRefs` and
-`waveProvenanceRef` into the corresponding `evidence` arrays.
+regional swell, buoys, tide events and evidence. Check `waveState.validFrom`
+and `validTo` for the height interval. NWS can combine many hours of equal
+height while period and direction vary. Use `regionalSwell`'s own timestamps
+for regional swell components. Large full responses and all minimal full
+responses use zero-based `sourceFreshnessRefs` and `waveProvenanceRef` into
+the corresponding `evidence` arrays.
 
 When available, `waveState.pointPower` gives modeled wave power at the
 CDIP `modelPointId`. `kwPerM` (`powerKwPerM` in brief samples) is the
@@ -72,11 +102,19 @@ Each full daylight hour must still be ahead with fresh wave and wind data.
 Lower bounds are inclusive, upper bounds and end times exclusive. Filters
 use unrounded values. Fair includes clean. Calm is outside offshore.
 
+For two or more hours at 2 to under 6 ft with prevailing wind below 12 kt,
+pass `minimumHours: 2`, `waveAtLeastFt: 2`, `waveBelowFt: 6`, `windBelowKt: 12`
+and `surface: "fair"`. `gust.maxKt` covers only `gust.reportedHours`.
+Set `gustBelowKt` to require reported gusts below a separate limit every hour.
+`waveSamples` counts distinct height intervals. A window's `link` carries
+the original issue, exact interval and filters into Surf. Surf checks those
+hours again against the current forecast and flags gaps or changes.
+
 `excludedHours` counts failures by filter, which can overlap. Gaps appear
 under `unusableHours`. `longestMatchHours` is measured before the minimum
-duration filter. Check `alertCheck` for every result and use `hazardIndexes`
-to find overlapping entries in the break’s `hazards` list. Follow `link`
-for the provider’s wording.
+duration filter. Check `alertCheck` for every result. In standard mode a
+window's `hazardIndexes` select overlapping entries in the break’s `hazards`
+list. Follow `link` for the provider’s wording.
 
 ### Similar mornings
 
@@ -84,8 +122,11 @@ Pass `spotId` and `at` to `similar_mornings`. Surf matches a fresh CDIP
 point to 7 am Pacific reconstructions from 2000–2024, then compares
 other points on the same dates. Read the returned tolerances, rounding
 and counts. Fewer than 30 pairs yields no statistics. Several mornings
-can belong to one storm. A cove can share an offshore point. Bolinas has
-no matching point. Use a separate forecast call for current conditions.
+can belong to one storm. A cove can share an offshore point.
+`list_spots` reports point coverage as `similarMornings`. Bolinas has no
+mapped point. Even at a mapped break, a stale or incomplete reading or an
+NWS fallback can return `no_point_match`. Use `get_spot_forecast` for current
+conditions.
 
 ### Verify a release
 

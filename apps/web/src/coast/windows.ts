@@ -4,7 +4,7 @@ import { checkDelayed, hoursOf, notices, type Break } from "./model";
 
 export { sessionDefaults as defaultFilters } from "@surf/forecast-core";
 export type Filters = SessionFilters;
-export type Run = Session & { id: string; name: string; alerts: string[] };
+export type Run = Session & { id: string; name: string; alerts: string[]; issue?: string };
 
 type Exclusions = NonNullable<ReturnType<typeof daylightSessions>>["excludedHours"];
 export type Miss = {
@@ -70,7 +70,7 @@ export function findWindows(date: string, list: Break[], now: Date, filters: Fil
         ({ notice }) => notice.eventType || notice.headline,
       );
       if (checkDelayed(item)) alerts.push("NWS check delayed");
-      runs.push({ ...session, id: spot.id, name: spot.name, alerts });
+      runs.push({ ...session, id: spot.id, name: spot.name, alerts, issue: day?.generatedAt ?? undefined });
     }
   }
   return { date, misses, runs: runs.sort((a, b) => a.start - b.start), checked, unavailable, gaps };

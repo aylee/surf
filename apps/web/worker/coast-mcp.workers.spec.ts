@@ -669,9 +669,24 @@ describe("coast and MCP public reads in workerd", () => {
     const { evidence, spots } = result.structuredContent;
     expect(spots).toHaveLength(4);
     expect(evidence.sourceFreshness).toHaveLength(16);
+    const { result: minimal } = await rpcMessage(await rpc("tools/call", {
+      name: "compare_spots",
+      arguments: { spotIds, at: slots[0], hours: slots.length, verbosity: "minimal" }
+    }));
+    expect(minimal.isError).toBeUndefined();
+    expect(minimal.structuredContent.evidence).toEqual(evidence);
+    expect(minimal.structuredContent.spots).toHaveLength(4);
+    expect(minimal.structuredContent.spots[0].samples[0].sample.waveState.pointPower).toMatchObject({
+      kwPerM: 103.13, longPeriodPct: 67.43
+    });
     for (const spot of spots) {
+      const compact = minimal.structuredContent.spots.find((s: { spotId: string }) => s.spotId === spot.spotId);
       expect(spot.samples).toHaveLength(6);
       for (const [index, { forecastAt, sample }] of spot.samples.entries()) {
+        expect(compact.samples[index].sample).toMatchObject({
+          waveProvenanceRef: sample.waveProvenanceRef,
+          sourceFreshnessRefs: sample.sourceFreshnessRefs
+        });
         expect(sample.waveState.validFrom).toBe(forecastAt);
         expect(sample.resolution.wave.validFrom).toBe(forecastAt);
         expect(sample.regionalSwell.secondary.heightFt).toBe(1.2);
@@ -768,14 +783,21 @@ describe("coast and MCP public reads in workerd", () => {
       ).bind(spot.id, spot.name, spot.lat, spot.lon, spot.timezone).run();
     }
     await addNotices(ids, 26, coastDay(date).hours[0]!, now);
-    const read = async (spotIds?: string[]) =>
-      (await rpcMessage(await rpc("tools/call",{name:"find_windows",arguments:{date,spotIds}}))).result;
+    const read = async (spotIds?: string[], verbosity?: "minimal") =>
+      (await rpcMessage(await rpc("tools/call",{name:"find_windows",arguments:{date,spotIds,verbosity}}))).result;
     const full = await read();
     expect(full.isError).toBe(true);
     expect(full.structuredContent.code).toBe("forecast_result_too_large");
     const smaller = await read(["obsf-north"]);
     expect(smaller.isError).toBeUndefined();
     expect(JSON.parse(smaller.content[0].text).spots[0].hazards).toHaveLength(26);
+    const minimal = await read(undefined, "minimal");
+    expect(minimal.isError).toBeUndefined();
+    expect(minimal.structuredContent.spots).toHaveLength(ids.length);
+    for (const spot of minimal.structuredContent.spots) {
+      const notices = spot.hazardIndexes.map((i: number) => minimal.structuredContent.hazards[i]);
+      expect(notices.filter((h: { kind: string }) => h.kind === "high_surf_warning")).toHaveLength(26);
+    }
   });
 
   it("refuses invalid selections and non-public tools", async () => {
@@ -820,13 +842,20 @@ describe("coast and MCP public reads in workerd", () => {
         controller.close();
       }
     }))).status).toBe(413);
-    const statuses = await Promise.all(Array.from({ length: 61 }, () =>
+    const responses = await Promise.all(Array.from({ length: 61 }, () =>
       rpc("tools/list", undefined, {
         "CF-Connecting-IP": "192.0.2.252",
         "Content-Type": "text/plain"
-      }).then((response) => response.status)
+      })
     ));
+    const statuses = responses.map((r) => r.status);
     expect(statuses.filter((status) => status === 429)).toHaveLength(1);
     expect(statuses.filter((status) => status === 415)).toHaveLength(60);
+    const { headers } = responses.find((r) => r.status === 429)!;
+    expect(headers.get("RateLimit-Limit")).toBe("60");
+    expect(headers.get("RateLimit-Remaining")).toBe("0");
+    expect(headers.get("RateLimit-Reset")).toBe(headers.get("Retry-After"));
+    expect(Number(headers.get("Retry-After"))).toBeGreaterThan(0);
+    expect(Number(headers.get("Retry-After"))).toBeLessThanOrEqual(60);
   });
 });

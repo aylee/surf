@@ -37,6 +37,9 @@ async function rpc(method, params) {
   assert.equal(response.status, 200, body);
   assert.equal(response.headers.get("Cache-Control"), "no-store");
   assert.equal(response.headers.get("Access-Control-Allow-Origin"), null);
+  assert.equal(response.headers.get("RateLimit-Limit"), "60");
+  assert.match(response.headers.get("RateLimit-Remaining"), /^(?:[0-9]|[1-5][0-9])$/);
+  assert.match(response.headers.get("RateLimit-Reset"), /^(?:[1-9]|[1-5][0-9]|60)$/);
   const message = response.headers.get("Content-Type")?.includes("text/event-stream")
     ? body.split(/\r?\n/).filter((line) => line.startsWith("data: {"))
       .map((line) => JSON.parse(line.slice(6))).find((event) => event.id === id)
@@ -48,6 +51,9 @@ async function rpc(method, params) {
 async function tool(name, args) {
   const message = await rpc("tools/call", { name, arguments: args });
   assert.ok(message.result && !message.result.isError, JSON.stringify(message));
+  if (args.verbosity === "minimal") {
+    assert.match(message.result.content[0].text, /^.+See structuredContent\.$/);
+  }
   return message.result.structuredContent;
 }
 
@@ -63,7 +69,9 @@ const discovery = await rpc("tools/list");
 assert.deepEqual(discovery.result.tools.map(({ name }) => name).sort(), [
   "compare_spots", "find_windows", "get_spot_forecast", "list_spots", "similar_mornings"
 ]);
-assert.ok((await tool("list_spots", {})).spots.length > 1);
+const spots = (await tool("list_spots", {})).spots;
+assert.ok(spots.length > 1);
+assert.equal(spots.find(s => s.spotId === "bolinas")?.similarMornings, false);
 const catalog = await fetch(new URL("/api/spots", baseUrl), { signal: AbortSignal.timeout(15_000) });
 assert.equal(catalog.status, 200);
 assert.deepEqual(
@@ -102,6 +110,10 @@ for (let attempt = 0; attempt < 3; attempt++) {
   const inspected = await tool("get_spot_forecast", { spotId: first.spotId, at, hours: 3 });
   const brief = await tool("get_spot_forecast", { spotId: first.spotId, at, hours: 3, format: "brief" });
   const matches = await tool("find_windows", { date: coast.date, spotIds: plan.map(({ spotId }) => spotId) });
+  const compact = await tool("find_windows", {
+    date: coast.date, minimumHours: 2, waveAtLeastFt: 2, waveBelowFt: 6,
+    windBelowKt: 12, surface: "fair", verbosity: "minimal"
+  });
   const history = (await rpc("tools/call", {
     name: "similar_mornings", arguments: { spotId: first.spotId, at }
   })).result;
@@ -129,7 +141,8 @@ for (let attempt = 0; attempt < 3; attempt++) {
   }
   if (plan.some(({ generationId }, index) =>
       generationId !== compared.spots[index].generationId || generationId !== matches.spots[index].generationId) ||
-      first.generationId !== inspected.spots[0].generationId || first.generationId !== brief.spots[0].generationId) {
+      first.generationId !== inspected.spots[0].generationId || first.generationId !== brief.spots[0].generationId ||
+      compact.spots.some(s => coast.spots.find(row => row.spotId === s.spotId)?.generationId !== s.generationId)) {
     continue; // Retry when ingest publishes between the browser and tool reads.
   }
   const state = selected.waveState;
@@ -154,6 +167,29 @@ for (let attempt = 0; attempt < 3; attempt++) {
   }
   assert.equal(matches.date, coast.date);
   assert.equal(matches.spots.length, plan.length);
+  assert.deepEqual(compact.spots.map(s => s.spotId).sort(), NORCAL_SPOTS.map(s => s.id).sort());
+  for (const spot of compact.spots) {
+    const row = coast.spots.find(s => s.spotId === spot.spotId);
+    assert.ok(spot.hazardIndexes.every(i => compact.hazards[i]));
+    for (const match of spot.windows) {
+      const url = new URL(match.link);
+      assert.equal(url.origin, baseUrl.origin);
+      assert.deepEqual(Object.fromEntries(url.searchParams), {
+        spot: spot.spotId, view: "graph", interval: "1h", at: match.startAt, issue: row.generatedAt,
+        start: match.startAt, end: match.endAt, duration: "2", minimum: "2", size: "6", wind: "12",
+        gust: "none", direction: "any", surface: "fair"
+      });
+      assert.ok(match.hazardIndexes.every(i => spot.hazardIndexes.includes(i)));
+      const readings = row.windows.filter(w => w.forecastAt >= match.startAt && w.forecastAt < match.endAt);
+      assert.equal(readings.length, match.hours);
+      assert.ok(match.hours >= 2 && Date.parse(match.endAt) - Date.parse(match.startAt) === match.hours * hour);
+      for (const w of readings) {
+        assert.ok(w.waveHeightFt >= 2 && w.waveHeightFt < 6);
+        assert.ok(Number.isFinite(w.windSpeedKt) && w.windSpeedKt < 12);
+        assert.ok(["fair", "clean"].includes(w.surfaceCondition));
+      }
+    }
+  }
   for (const [i, spot] of matches.spots.entries()) {
     assert.equal(spot.spotId, plan[i].spotId);
     for (const match of spot.windows) {
@@ -190,6 +226,7 @@ for (let attempt = 0; attempt < 3; attempt++) {
   }
   confirmed = {
     date: coast.date, at, spots: plan.map(({ spotId }) => spotId),
+    linkedWindows: compact.spots.reduce((total, s) => total + s.windows.length, 0),
     published: plan.map((spot) => {
       const reading = spot.windows.find((w) => w.forecastAt === at);
       return {
@@ -212,6 +249,10 @@ const refusal = await rpc("tools/call", {
   arguments: { spotIds: [confirmed.spots[0], confirmed.spots[0]], at: confirmed.at }
 });
 assert.ok(refusal.error || refusal.result?.isError);
+const unmapped = await rpc("tools/call", {
+  name: "similar_mornings", arguments: { spotId: "bolinas", at: confirmed.at }
+});
+assert.equal(unmapped.result?.structuredContent?.code, "no_point_match");
 const denied = await post({ id: ++nextId, method: "tools/list" }, "https://unexpected.example");
 assert.equal(denied.status, 403);
 assert.equal(denied.headers.get("Access-Control-Allow-Origin"), null);

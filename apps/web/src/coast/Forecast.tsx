@@ -1,10 +1,10 @@
-import { ChevronDown, ChevronRight, Info, Sunrise, Sunset } from "lucide-react";
+import { ChevronRight, Info, Sunrise, Sunset } from "lucide-react";
 import type { ForecastResponse } from "@surf/contracts";
 import { cardinalDirection } from "../forecast-view";
 import { Charts } from "./Charts";
 import { Buoys } from "./Buoys";
 import { Arrow } from "./Controls";
-import { clock, number, source, stamp, tides, type Break } from "./model";
+import { clock, number, source, stamp, tides, type Break, type Selection } from "./model";
 import { modelAt, noteFor } from "./field";
 import { exact, floored, replayNote, waveSpan, windRelation } from "./timetable";
 import { catalogPoint, samplePoint } from "./point";
@@ -12,7 +12,7 @@ import { CoastView } from "./CoastView";
 
 type Props = {
   expanded: boolean;
-  expand: (show: boolean) => void;
+  session?: Selection["session"];
   current: Break;
   detail?: ForecastResponse | null;
   slots: number[];
@@ -22,7 +22,7 @@ type Props = {
   evidence: () => void;
   history: () => void;
 };
-export function Forecast({ current, detail, slots, at, now, setAt, evidence, history, expanded, expand }: Props) {
+export function Forecast({ current, detail, slots, at, now, setAt, evidence, history, expanded, session }: Props) {
   const { spot, window: w, day } = current;
   const power = w?.waveState?.pointPower;
   const powerSource = power ? w.waveState : day?.windows.find((r) => r.waveState?.pointPower)?.waveState;
@@ -39,32 +39,13 @@ export function Forecast({ current, detail, slots, at, now, setAt, evidence, his
   return (
     <>
       <div className="signals">
-        <Charts {...{ current, slots, at, expanded }} onSelect={setAt} />
-        <div className="legendrow">
-          <span>
-            <i className="clean" />
-            Clean
-          </span>
-          <span>
-            <i className="fair" />
-            Fair
-          </span>
-          <span>
-            <i className="choppy" />
-            Choppy
-          </span>
-          {(!day ||
-            day.windows.length < slots.length ||
-            day.windows.some((w) => w.surfaceCondition === "unknown")) && (
-            <span>
-              <i className="unknown" />
-              Unknown
-            </span>
-          )}
-          <button onClick={() => expand(!expanded)} aria-expanded={expanded} title="Swell components and wave power">
-            Swell lines <ChevronDown size={16} />
-          </button>
-        </div>
+        <Charts {...{ current, slots, at, expanded, session }} onSelect={setAt} />
+        {(!day || day.windows.length < slots.length ||
+          day.windows.some((w) => !w.surfaceCondition || w.surfaceCondition === "unknown")) && (
+          <div className="legendrow">
+            <span><i className="unknown" /> Unknown</span>
+          </div>
+        )}
         {expanded && (
           <p className="power-note">
             {powerSource?.pointPower && (
@@ -72,7 +53,10 @@ export function Forecast({ current, detail, slots, at, now, setAt, evidence, his
                 <b>CDIP {powerSource.pointPower.modelPointId}</b>
                 {powerSource.semantics === "cove_proxy" ? " modeled outside the cove" : " nearshore model"}
                 {power && held && " · " + held}
-                <span>Darker fill shows power from waves with periods of 12 seconds or longer.</span>
+                <span>
+                  Wave power (kW/m) measures modeled energy flow per metre of wave crest.
+                  Darker fill shows the share from periods of 12 seconds or longer.
+                </span>
               </>
             )}
             {!power && (
@@ -135,7 +119,7 @@ export function Forecast({ current, detail, slots, at, now, setAt, evidence, his
           <span>
             {source(w)}
             {w?.confidence != null && " · Confidence " + w.confidence + "/100"}
-            {held && " · Waves " + held}
+            {held && " · Height " + held}
           </span>
           <ChevronRight size={16} />
         </button>
