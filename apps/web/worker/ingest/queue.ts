@@ -439,10 +439,12 @@ export async function sourceGenerationIsCurrent(
   // source_runs.started_at stores the latest logical generation timestamp for
   // each lineage, not a retry's wall-clock completion time. Exact retries keep
   // it stable; a deliberately reused lineage may advance it but never regress.
+  // The D1 planner can otherwise sort all retained runs on every queue
+  // delivery, including each individual spot in the same publication.
   const row = await db
     .prepare(
       `select started_at as latest_generation_at
-       from source_runs
+       from source_runs indexed by source_runs_started_at_idx
        where run_kind = 'ingest'
        order by started_at desc
        limit 1`

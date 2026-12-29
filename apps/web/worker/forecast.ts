@@ -954,9 +954,9 @@ function prepareAlertsForSpots(
   // Use coast/model.ts notice priority for the cap, then return the retained
   // rows chronologically. Padded labels let SQLite GLOB match whole words.
   return preparedQuery(db, `with requested as (select value as spot_id from json_each(?)),
-    recent_runs as (
-      select id, started_at, completed_at, metadata_json
-      from source_runs
+    recent_runs as materialized (
+      select id, started_at, completed_at, jsonb(metadata_json) as metadata_json
+      from source_runs indexed by source_runs_started_at_idx
       where started_at >= ? and started_at <= ? and source_id = '${NWS_POINT_SOURCE_ID}'
         and completed_at is not null and json_valid(metadata_json)
     ), alert_attempts as (

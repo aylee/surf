@@ -46,7 +46,14 @@ describe("source-run generation fencing in workerd D1", () => {
       .bind(sourceId)
       .run();
 
+    await expect(sourceGenerationIsCurrent(env.DB, t1)).resolves.toBe(true);
+    await env.DB.prepare(
+      `insert into source_runs (id, run_key, source_id, run_kind, started_at, status)
+       values ('later-probe', 'later-probe', ?, 'probe', '2026-08-05T00:00:00.000Z', 'running')`
+    ).bind(sourceId).run();
     await expect(record(t1)).resolves.toMatchObject({ recorded: true });
+    // Ignore a later non-ingest, but include the in-flight generation.
+    await expect(sourceGenerationIsCurrent(env.DB, t1)).resolves.toBe(true);
     await expect(record(t2)).resolves.toMatchObject({ recorded: true });
 
     const afterAdvance = await env.DB.prepare(

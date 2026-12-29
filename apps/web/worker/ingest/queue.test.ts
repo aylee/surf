@@ -1606,9 +1606,10 @@ describe("forecast materialization queue orchestration", () => {
 
   it("compares child lineage with the latest indexed logical source generation", async () => {
     const dbFor = (latestGenerationAt: string | null) => ({
-      prepare: () => ({
-        first: async () => ({ latest_generation_at: latestGenerationAt })
-      })
+      prepare: (sql: string) => {
+        expect(sql).toContain("from source_runs indexed by source_runs_started_at_idx");
+        return { first: async () => ({ latest_generation_at: latestGenerationAt }) };
+      }
     }) as unknown as D1Database;
 
     await expect(
