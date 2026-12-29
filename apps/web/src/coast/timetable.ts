@@ -1,6 +1,6 @@
-import type { CoastWindow, ForecastResponse } from "@surf/contracts";
+import type { CoastWindow } from "@surf/contracts";
 import { relativeWind } from "@surf/forecast-core";
-import { clock, hoursOf, moveDay, type Break, zone } from "./model";
+import { clock, hoursOf, moveDay, tentative, type Break, zone } from "./model";
 
 const dateLabel = new Intl.DateTimeFormat("en-US", {
   weekday: "short",
@@ -51,35 +51,45 @@ export const replayNote =
 export const floored = (now: Date) => Math.floor(now.getTime() / hourMs) * hourMs;
 
 // Never carry a held forecast beyond its validity interval or fill an empty slot.
-export const hourly = (
-  slots: number[],
-  data?: Pick<CoastWindow, "forecastAt" | "waveHeightFt">[],
-) => {
-  const byTime = new Map(data?.map((w) => [Date.parse(w.forecastAt), w.waveHeightFt]));
-  return slots.map((t) => byTime.get(t) ?? null);
-};
+type Reading = Pick<CoastWindow, "forecastAt" | "waveHeightFt" | "windSpeedKt" | "tideFt">;
+const hourly = (rows?: Reading[]) =>
+  new Map(rows?.map((w) => [Date.parse(w.forecastAt), w]));
 
 export function outlook(
   days: string[],
   date: string,
   at: number,
   current: Break,
-  detail?: ForecastResponse | null,
+  detail?: { windows: Reading[] } | null,
 ) {
+  const issue = hourly(detail?.windows);
+  const active = current.day ? hourly(current.day.windows) : issue;
   const forecast = days.map((d) => {
     const selected = date === d;
     const times = hoursOf(d);
     const target = selected ? at : moveDay(at, d);
-    const values = hourly(times, selected && current.day ? current.day.windows : detail?.windows);
+    const samples = times.map((t) => (selected ? active : issue).get(t));
+    const values = samples.map((w) => w?.waveHeightFt ?? null);
     return {
       date: d,
       selected,
       times,
       values,
+      hasData: samples.some(
+        (w) => w?.waveHeightFt != null || w?.windSpeedKt != null || w?.tideFt != null,
+      ),
+      covered: values.filter((v) => v != null).length,
       target,
       height: values[times.indexOf(target)] ?? null,
     };
   });
+  // Legacy issues can end early. Newer issues may contain entirely empty
+  // rows. Keep intermediate gaps, wind/tide-only days and direct links.
+  while (detail && tentative(forecast.length - 1)) {
+    const last = forecast.at(-1)!;
+    if (last.selected || last.hasData) break;
+    forecast.pop();
+  }
   const max = Math.max(1, ...forecast.flatMap((d) => d.values.map((v) => v ?? 0)));
   return { forecast, max };
 }

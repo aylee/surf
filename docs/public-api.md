@@ -13,6 +13,10 @@ on its own origin.
   its evidence. Its `ETag` matches the coast row's `generationId` when both come
   from the same forecast.
 
+Each publication covers seven Pacific dates starting on the day of issue.
+The last two are tentative. Height, period, direction, wind, gust and tide
+can end at different hours. Consult the individual fields and source clocks.
+
 A row's status is `available`, `missing` or `invalid`. An available row can still
 have missing hours or fields. The forecast issue time and the latest alert check
 are independent. Missing or delayed checks can hide alerts. On the coast and
@@ -43,6 +47,13 @@ way they travel. A null cell has no reading. `fetchedAt` records retrieval.
 The composite series has no single issue time. An unavailable or expired
 layer returns HTTP 503 with `Retry-After`.
 
+`GET /api/swell-outlook/{spotId}` returns [16 Pacific dates](#offshore-swell-outlook)
+from the latest usable [NOAA GFS-Wave](https://nomads.ncep.noaa.gov/pub/data/nccf/com/gfs/prod/)
+station bulletin. The outlook is independent of the map grids. A station
+number locates the model point. Buoy observations come from `/api/buoys`.
+Surf marks an issue late after 18 hours and returns 503 with `Retry-After`
+after 36 hours or if no valid issue is available. An unknown break returns 404.
+
 ## Cowell’s Beach camera
 
 `GET /api/cowells/snapshot` and `GET /api/cowells/exposure` serve the latest
@@ -58,9 +69,9 @@ Check `tools/list` for the running version and argument schemas.
 - Hosted · `https://surf.alexlee.ai/api/mcp`
 - Local Worker · `http://127.0.0.1:8787/api/mcp`
 
-Five tools read forecasts and history. A sixth, `send_feedback`, can send a
+Six tools read forecasts and history. A seventh, `send_feedback`, can send a
 short report to Surf's maintainers. The [smoke test](../apps/web/scripts/smoke-public.mjs)
-checks discovery and exercises the five reads without submitting feedback.
+checks discovery and exercises the reads without submitting feedback.
 
 ### Connecting and limits
 
@@ -81,7 +92,7 @@ excluding JSON-RPC and streaming overhead.
 
 ### Response size
 
-All five read tools default to `verbosity: "standard"`, with unrounded forecast
+All six read tools default to `verbosity: "standard"`, with unrounded forecast
 readings and a text copy of the facts. A large full comparison may carry
 brief facts in text. Clients that consume `structuredContent` can opt into
 `verbosity: "minimal"` for a one-line text summary and displayed measurements
@@ -93,9 +104,16 @@ the top-level `hazards` array. All indexes start at zero.
 ### Reading an hour
 
 Use `list_spots` for IDs. Pass `nextOffset` as `offset` to continue.
+`spotDates.from` through `spotDates.through` give the seven Pacific dates
+you can request, including today. Days 6 and 7 start at `tentativeFrom`
+and carry `tentative: true` and a caveat. Recheck closer to the day.
+
 `get_spot_forecast` reads one break. `compare_spots` lines up two to four
 breaks. Give `at` as an ISO timestamp on the hour with a UTC offset.
 Request up to six hours in one Pacific day. Split at Pacific midnight.
+Each break's `freshHours` counts requested hours with fresh wave height,
+wind speed and direction, and tide height separately. A row can contain
+only a tide prediction. Older forecasts may have no rows for later dates.
 
 Hours before `replayBefore` are model estimates that can differ from both
 the original forecast and observed conditions. Read `structuredContent`
@@ -119,7 +137,7 @@ the original published snapshot with its source clocks.
 
 ### Finding sessions
 
-Use `find_windows` once per Pacific date from today through the next four
+Use `find_windows` once per Pacific date from today through the next six
 days. Omit `spotIds` for the whole coast. Split oversized queries by break.
 Each full daylight hour must still be ahead with fresh wave and wind data.
 Lower bounds are inclusive, upper bounds and end times exclusive. Filters
@@ -138,6 +156,26 @@ under `unusableHours`. `longestMatchHours` is measured before the minimum
 duration filter. Check `alertCheck` for every result. In standard mode a
 window's `hazardIndexes` select overlapping entries in the break’s `hazards`
 list. Follow `link` for the provider’s wording.
+
+### Offshore swell outlook
+
+Call `get_swell_outlook` with `{"spotId":"obsf-north"}` or another ID from
+`list_spots`. It returns 16 Pacific dates starting today at a representative
+offshore station. Nearby breaks can share a station. Check `issuedAt`,
+`fetchedAt`, `validFrom`, `validThrough` and `freshness`. Accuracy declines
+farther out. Open `link` for today or substitute a returned `date` for
+`{date}` in `dayLinkTemplate`.
+
+Each `peak` is the largest listed NOAA GFS-Wave component that day without
+a probable local wind flag. Height is in feet, period in seconds and direction
+in degrees true, measured from where the swell comes. `peak.at` identifies
+the model sample. Use spot forecasts for surf heights and session times.
+
+Zero `samples` means the date has no data. A positive count below
+`expectedSamples` means partial coverage. `swellSamples` counts samples
+with a separate swell. A null peak on a sampled day means none was
+identified. If the outlook is unavailable, the tool returns
+`swell_outlook_unavailable`. Missing data never establishes flat surf.
 
 ### Similar mornings
 

@@ -17,6 +17,7 @@ function ageStation(station: BuoyStation, now: Date): BuoyStation {
 
 export function useBuoyStations(enabled: boolean, refresh: number, now: Date) {
   const { feed, retry } = useMapFeed(
+    "buoys",
     enabled ? "/api/buoys" : undefined,
     refresh,
     BuoysResponseSchema.parse,

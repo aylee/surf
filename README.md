@@ -12,8 +12,14 @@ An ad-free, self-hosted forecast for 14 Northern California surf breaks.
 use the arrow keys. Switch to [Table](docs/assets/table.png) to keep the same
 break and time. **Swell & energy** shows modeled power where CDIP provides it.
 
+Check up to seven Pacific dates at a break. Days six and seven are tentative.
+Wave, wind and tide coverage can end at different hours. Open **16-day swell**
+to compare daily peaks at the break’s offshore NOAA GFS-Wave point. Use
+that view to spot a swell worth watching, then check the local forecast
+closer to the day.
+
 Use [Compare](docs/assets/compare.png) to find consecutive daylight hours
-across five days. Open a match to review the full window and its filters.
+across the week. Open a match to review the full window and its filters.
 Links from an [agent](docs/public-api.md#mcp) work the same way. On the
 [Map](docs/assets/dashboard.png), tap a [break](docs/assets/atlas-mobile.png)
 or switch to **Buoys** for observations and **Ocean** for offshore forecasts.

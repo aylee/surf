@@ -23,6 +23,7 @@ import {
   source,
   zone,
   tideReference,
+  tentative,
   type Break,
   type Selection,
 } from "./model";
@@ -709,7 +710,10 @@ function Finder({
         const status = results[date]?.status;
         return (
           <section key={date}>
-            <h3>{longDay.format(Date.parse(date + "T12:00Z"))}</h3>
+            <h3>
+              {longDay.format(Date.parse(date + "T12:00Z"))}
+              {tentative(i) && <small> · Tentative</small>}
+            </h3>
             {!result ? (
               <p>{status === "failed" ? "Couldn’t verify this forecast." : "Checking…"}</p>
             ) : (

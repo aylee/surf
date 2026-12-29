@@ -7,7 +7,7 @@ const event = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("paint"), view, ms: elapsed }),
   z.strictObject({
     kind: z.literal("request"),
-    route: z.enum(["coast", "catalog", "forecast", "buoys", "waves", "wind", "camera", "archive"]),
+    route: z.enum(["coast", "catalog", "forecast", "swell", "buoys", "waves", "wind", "camera", "archive"]),
     ms: elapsed,
     status: z.union([z.literal(0), z.number().int().min(100).max(599)]),
     requestId: z.uuidv4().optional(),

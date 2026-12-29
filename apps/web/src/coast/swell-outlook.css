@@ -1,0 +1,163 @@
+.overview .when {
+  container-type: inline-size;
+}
+.overview .return-now {
+  margin-left: 0;
+}
+.outlook-toggle {
+  color: var(--blue);
+  margin-left: auto;
+  min-height: 44px;
+  gap: 3px;
+  font-size: 0.86rem;
+  white-space: nowrap;
+}
+.outlook-toggle[aria-expanded="true"] svg {
+  transform: rotate(180deg);
+}
+@container (max-width: 442px) {
+  .when:has(.return-now) .outlook-label {
+    display: none;
+  }
+  .outlook-toggle {
+    font-size: 0.79rem;
+  }
+}
+@container (max-width: 345px) {
+  .when:has(.return-now) .whenDate > span {
+    display: none;
+  }
+  .when:has(.return-now) time {
+    font-size: 1rem;
+  }
+  .when:not(:has(.return-now)) .outlook-label {
+    margin-right: -3px;
+  }
+}
+@container (max-width: 315px) {
+  .when:has(.return-now) .outlook-toggle svg {
+    display: none;
+  }
+}
+.swell-status,
+.swell-outlook {
+  color: var(--muted);
+  font-size: 0.84rem;
+  margin-bottom: 14px;
+  border-block: 1px solid var(--edge);
+}
+.swell-status button {
+  min-height: 44px;
+  color: var(--blue);
+}
+.swell-outlook {
+  container-type: inline-size;
+  padding-block: 14px;
+}
+.swell-outlook header,
+.swell-reading {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px 10px;
+  align-items: baseline;
+}
+.swell-outlook header {
+  justify-content: space-between;
+}
+.swell-outlook h2 {
+  color: var(--ink);
+  font-size: 1.05rem;
+  font-weight: 620;
+  letter-spacing: -0.03em;
+}
+.swell-outlook h2 small {
+  color: var(--muted);
+  font-weight: 460;
+}
+.swell-days {
+  display: grid;
+  grid-template-columns: repeat(16, minmax(0, 1fr));
+  row-gap: 8px;
+  margin-block: 12px;
+}
+.swell-days button {
+  flex-direction: column;
+  font-size: 0.76rem;
+  padding-block: 5px;
+  gap: 2px;
+  line-height: 1.25;
+  min-width: 0;
+}
+.swell-days button[data-weekend] {
+  background: #f6ecde;
+  color: #754419;
+}
+.swell-days button:hover {
+  background: var(--soft);
+}
+.swell-days button[aria-pressed="true"] {
+  background: var(--selection);
+  color: var(--blue);
+  box-shadow: inset 0 -2px var(--blue);
+}
+.swell-days button b {
+  font-weight: 630;
+}
+.swell-bar {
+  width: 100%;
+  height: 48px;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  margin: 2px 0 3px;
+  border-bottom: 1px solid #c3ceca;
+}
+.swell-bar i {
+  width: min(56%, 30px);
+  background: #8cbab1;
+  border-radius: 2px 2px 0 0;
+}
+.swell-days button[aria-pressed="true"] i {
+  background-color: var(--blue);
+}
+.swell-days button[data-partial] i {
+  background-image: repeating-linear-gradient(-45deg, #ffffff59 0 2px, transparent 2px 5px);
+}
+.swell-reading {
+  color: var(--ink);
+  font-size: 1rem;
+  margin-bottom: 9px;
+}
+.swell-reading strong {
+  color: var(--blue);
+  font-weight: 580;
+}
+.swell-reading small {
+  font-weight: 460;
+  color: var(--muted);
+  flex-basis: 100%;
+}
+.swell-outlook p + p {
+  margin-top: 5px;
+}
+.swell-outlook p strong {
+  color: #97500d;
+}
+.swell-outlook time {
+  white-space: nowrap;
+}
+.swell-outlook a {
+  white-space: nowrap;
+  font-weight: 550;
+}
+@container (max-width: 550px) {
+  .swell-days {
+    grid-template-columns: repeat(8, minmax(0, 1fr));
+  }
+  .swell-bar {
+    height: 34px;
+  }
+  .swell-reading {
+    font-size: 0.9rem;
+  }
+}
