@@ -517,11 +517,18 @@ function createSurfServer(
             outlook.days.some((day, index) => day.date !== localDatePlusDays(today, index))) return unavailable();
         const missing = outlook.days.filter((d) => d.samples === 0).length;
         const partial = outlook.days.filter((d) => d.samples > 0 && d.samples < d.expectedSamples).length;
-        // A cycle starting today cannot include hours before its issue.
-        // Report that gap to the reader without treating it as a feed failure.
-        const issuedToday = localDateForTime(outlook.issuedAt, COAST_TIMEZONE) === today;
-        const degraded = outlook.freshness === "late" || outlook.days.some((d, i) =>
-          !d.samples || (d.samples < d.expectedSamples && (i > 0 || !issuedToday)));
+        // A fresh cycle can start or end mid-day in Pacific time. Report
+        // those partial dates, and flag missing hours inside the model run.
+        const start = Date.parse(outlook.validFrom);
+        const end = Date.parse(outlook.validThrough);
+        const degraded = outlook.freshness === "late" || outlook.days.some((day) => {
+          if (!day.samples) return true;
+          if (day.samples === day.expectedSamples) return false;
+          return day.samples !== coastDay(day.date).hours.filter((at) => {
+            const time = Date.parse(at);
+            return time >= start && time <= end;
+          }).length;
+        });
         const base = new URL("/", origin);
         base.search = new URLSearchParams({ spot: spotId, view: "graph" }).toString();
         return success({

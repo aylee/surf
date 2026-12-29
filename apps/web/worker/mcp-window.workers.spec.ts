@@ -252,6 +252,25 @@ it("reports an expected partial first day without flagging a failed feed at the 
   }
 });
 
+it.each([[9, 17], [14, 23]])("separates normal partial day 16 from missing samples at %i UTC", async (utc, samples) => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  try {
+    vi.setSystemTime(new Date(Date.UTC(2026, 11, 30, utc)));
+    for (const missing of [0, 1]) {
+      const get: SwellReader = async (spot, clock) => {
+        const data = outlook(spot, clock);
+        Object.assign(data.days[15]!, { samples: samples - missing, swellSamples: 12 });
+        return data;
+      };
+      const reply = await call("get_swell_outlook", { spotId: "obsf-north", ...minimal }, reader, {}, undefined, get);
+      expect(reply.result.content[0].text).toContain("1 partial");
+      expect(reply.event.outcome).toBe(missing ? "degraded" : "ok");
+    }
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it("keeps all 16 Pacific dates and distinguishes missing, partial and no separate offshore swell", async () => {
   const spotId = "obsf-north";
   const read = vi.fn(reader);

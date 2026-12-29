@@ -76,6 +76,17 @@ describe("independent GFS-Wave cycles", () => {
     }
   );
 
+  it("tolerates slight fetch skew and repairs an issue dated after its own fetch", async () => {
+    const now = after(6);
+    await refreshDueSwell(env, now, sources(issue));
+    expect((await readSwellOutlook(env.DB, spot, new Date(+now - 1)))?.issuedAt).toBe(issue);
+    expect(await readSwellOutlook(env.DB, spot, new Date(+now - 61_000))).toBeNull();
+    await env.DB.prepare("update swell_outlooks set issued_at = '2099-01-01T00:00:00.000Z' where station_id = '46026'").run();
+    expect(await readSwellOutlook(env.DB, spot, now)).toBeNull();
+    expect(await refreshDueSwell(env, after(7), sources(issue))).toEqual({ updated: 1, failed: 0 });
+    expect((await readSwellOutlook(env.DB, spot, after(7)))?.issuedAt).toBe(issue);
+  });
+
   it("does not let an earlier refresh that finishes last replace a newer issue", async () => {
     // Delay the first group after reading its empty cache. R2 accepts both
     // writes here so this specifically exercises D1's conditional update.

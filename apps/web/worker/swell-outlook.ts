@@ -36,7 +36,8 @@ function decode(row: Stored | null, now: Date) {
   const start = Date.parse(issuedAt);
   const fetched = Date.parse(fetchedAt);
   const freshness = swellFreshness(issuedAt, now);
-  if (freshness === "expired" || start % GFS_CYCLE_MS !== 0 || !(start <= fetched && fetched <= +now) ||
+  // Reader and publisher clocks can differ slightly. Never serve a future issue.
+  if (freshness === "expired" || start % GFS_CYCLE_MS !== 0 || !(start <= fetched && fetched <= +now + 60_000) ||
       issuedAt !== new Date(start).toISOString() || fetchedAt !== new Date(fetched).toISOString()) return null;
   try {
     return { issuedAt, fetchedAt, start, freshness, samples: GfsSamples.parse(JSON.parse(row.samples_json)) };
@@ -85,14 +86,15 @@ async function refreshPoint(env: SwellEnv, point: GfsPoint, now: Date, fetcher: 
     const prior = await stored(env.DB, point);
     // A delayed invocation may carry a clock older than the last completed
     // refresh, even for the same issue. Never move either clock backwards.
-    if (prior && Date.parse(prior.fetched_at) > +now) return "unchanged";
+    // A malformed clock must not pin an unreadable row indefinitely.
+    if (prior && Date.parse(prior.fetched_at) > +now && decode(prior, new Date(prior.fetched_at))) return "unchanged";
     const current = decode(prior, now);
     // The complete station files generally arrive a little over five hours
     // after analysis. Try the prior cycle once if publication is in progress.
     const candidate = Math.floor((+now - 5 * HOUR) / GFS_CYCLE_MS) * GFS_CYCLE_MS;
     const started = Date.now();
     for (const start of [candidate, candidate - GFS_CYCLE_MS]) {
-      if ((current && current.start >= start) || (prior && Date.parse(prior.issued_at) > start)) return "unchanged";
+      if (current && current.start >= start) return "unchanged";
       const issuedAt = new Date(start).toISOString();
       const bulletin = await fetchBulletin(point, issuedAt, fetcher);
       if (!bulletin) continue;
