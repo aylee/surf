@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import { NORCAL_SPOTS } from "../../../packages/forecast-core/src/spot-registry.ts";
 
-const baseUrl = new URL(process.argv[2] ?? "http://127.0.0.1:8787");
+const args = process.argv.slice(2);
+const requirePower = args.includes("--require-power");
+const [origin, date] = args.filter((arg) => arg !== "--require-power");
+const baseUrl = new URL(origin ?? "http://127.0.0.1:8787");
 const coastUrl = new URL("/api/coast", baseUrl);
 const mcpUrl = new URL("/api/mcp", baseUrl);
 const accept = "application/json, text/event-stream";
@@ -12,8 +15,7 @@ const localDate = new Intl.DateTimeFormat("en-CA", {
   month: "2-digit",
   day: "2-digit"
 }).format(new Date());
-const requirePower = process.argv.includes("--require-power");
-coastUrl.searchParams.set("date", process.argv.slice(3).find((arg) => arg !== "--require-power") ?? localDate);
+coastUrl.searchParams.set("date", date ?? localDate);
 
 let nextId = 0;
 let version;
