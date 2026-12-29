@@ -1377,7 +1377,10 @@ describe("Optional Apple basemap", () => {
     expect(script()).toBeNull();
     vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
     vi.setSystemTime(now);
-    fireEvent.click(screen.getByText("Map"));
+    await act(async () => {
+      fireEvent.click(screen.getByText("Map"));
+      await import("./Atlas");
+    });
     expect(view.container.querySelector(".geo")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Satellite" })).toBeNull();
     return view;

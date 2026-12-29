@@ -409,7 +409,11 @@ export function OceanChart({ modePicker, spot, at, now, refresh }: Props) {
               <span>{stamp(frames.at(-1)!.validAt)}</span>
             </div>
             <p>
-              <strong>{source}</strong> via NOAA CoastWatch
+              <a href={layer === "waves"
+                ? "https://pae-paha.pacioos.hawaii.edu/erddap/griddap/ww3_global.html"
+                : "https://pae-paha.pacioos.hawaii.edu/erddap/griddap/ncep_global.html"}>
+                <strong>{source}</strong>
+              </a>{layer === "wind" && " via PacIOOS"}
             </p>
             <p>
               0.5° grid · 3-hour steps. Offshore conditions can differ from the surf at a break.

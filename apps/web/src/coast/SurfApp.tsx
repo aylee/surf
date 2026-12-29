@@ -15,7 +15,6 @@ import {
 } from "lucide-react";
 import { trackView } from "../telemetry";
 import { useCoast } from "./useCoast";
-import { Atlas } from "./Atlas";
 import { Table } from "./Table";
 import { Compare } from "./Compare";
 import { defaultFilters, recheckAt } from "./windows";
@@ -47,6 +46,7 @@ import {
   type Break,
 } from "./model";
 
+const Atlas = lazy(() => import("./Atlas").then(({ Atlas }) => ({ default: Atlas })));
 const Cam = lazy(() => import("./Cam"));
 
 const tabs = [
@@ -534,25 +534,27 @@ export function SurfApp() {
         {fallback}
         {status}
         {view === "atlas" ? (
-          <Atlas
-            key={reset}
-            {...{
-              list,
-              current,
-              slots,
-              at,
-              setAt,
-              pick,
-              favorites,
-              toggle,
-              dates,
-              picker,
-              flags,
-              refresh,
-              now,
-              returnNow,
-            }}
-          />
+          <Suspense fallback={<p role="status" className="shell">Opening map…</p>}>
+            <Atlas
+              key={reset}
+              {...{
+                list,
+                current,
+                slots,
+                at,
+                setAt,
+                pick,
+                favorites,
+                toggle,
+                dates,
+                picker,
+                flags,
+                refresh,
+                now,
+                returnNow,
+              }}
+            />
+          </Suspense>
         ) : (
           <div className={"shell page-" + tab}>
             {forecast ? (
