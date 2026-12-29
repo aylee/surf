@@ -364,7 +364,8 @@ function waveValidityForRow(
   let validToMs = validFromMs + 3 * 60 * 60 * 1000;
   if (row.source_id === NWS_GRID_WAVE_SOURCE_ID) {
     const localValidity = threeHourValidityFor(row.forecast_at, timeZone);
-    if (new Date(localValidity.validFrom).getTime() === validFromMs) {
+    if (new Date(localValidity.validFrom).getTime() === validFromMs ||
+        parseWavePayload(row.payload_json).waveHeightLayer !== undefined) {
       validToMs = new Date(localValidity.validTo).getTime();
     }
   }
@@ -380,6 +381,13 @@ function compareWaveSelections(
   left: IndexedWaveSelection,
   right: IndexedWaveSelection
 ): number {
+  // A split leading NWS row may overlap an older, complete block. Honor
+  // the newer issue's coverage even if it explicitly withdrew a reading.
+  if (left.row.source_id === NWS_GRID_WAVE_SOURCE_ID && right.row.source_id === left.row.source_id &&
+      left.row.model_cycle_at !== right.row.model_cycle_at) {
+    const newer = left.row.model_cycle_at > right.row.model_cycle_at ? left : right;
+    if (parseWavePayload(newer.row.payload_json).waveHeightLayer !== undefined) return newer === left ? -1 : 1;
+  }
   const leftComplete =
     left.row.nearshore_height_m !== null &&
     left.row.peak_period_s !== null &&

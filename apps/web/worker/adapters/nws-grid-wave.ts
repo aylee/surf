@@ -322,18 +322,21 @@ async function fetchSpotGridWave(
   const layers = REGIONAL_SWELL_LAYERS.map((name) => ({ name, ...gridLayer(properties, name) }));
   const heights = gridLayer(properties, "waveHeight");
   const times = stableThreeHourForecastTimes(now, horizonHours, spot.timezone);
-  const rows = times.flatMap((forecastAt, index) => {
-    const startMs = Date.parse(forecastAt);
-    if (horizonEndMs !== null && startMs >= horizonEndMs) return [];
-    const nextAt = times[index + 1] ?? threeHourValidityFor(forecastAt, spot.timezone).validTo;
+  // A newer issue can begin partway through a block. Keep elapsed hours
+  // before its coverage on the prior issue. From the first covered hour
+  // onward, even explicit gaps in this issue take precedence.
+  const replayBefore = heights.firstStartMs === undefined ? -Infinity
+    : Math.floor(Math.min(heights.firstStartMs, now.getTime()) / 3_600_000) * 3_600_000;
+  const rows = times.flatMap((blockAt, index) => {
+    const startMs = Math.max(Date.parse(blockAt), replayBefore);
+    const nextAt = times[index + 1] ?? threeHourValidityFor(blockAt, spot.timezone).validTo;
     const endMs = Math.min(Date.parse(nextAt), horizonEndMs ?? Number.POSITIVE_INFINITY);
+    if (startMs >= endMs) return [];
+    const forecastAt = new Date(startMs).toISOString();
     const regionalSwellLayers = Object.fromEntries(layers.map(({ name, unit, samples }) => {
       return [name, { unit, samples: samples.filter((sample) => sample.startMs < endMs && sample.endMs > startMs) }];
     })) as RegionalSwellLayers;
     const { values } = regionalSwellValuesAt(regionalSwellLayers, startMs, startMs, endMs);
-    // Preserve past replay before the first sample. Store later gaps explicitly
-    // so a missing slot cannot borrow a value from an older issue.
-    if (heights.firstStartMs !== undefined && endMs <= heights.firstStartMs && endMs <= now.getTime()) return [];
     const waveHeightLayer = {
       unit: heights.unit,
       samples: heights.samples.filter((sample) => sample.startMs < endMs && sample.endMs > startMs)

@@ -171,13 +171,13 @@ describe("NWS coastal-grid wave adapter", () => {
     });
 
     expect(outcome.status).toBe("success");
-    // The source starts an hour into the preceding three-hour block. Retain
-    // that partial block without inventing a height for the empty first hour.
+    // Keep the first elapsed hour available to the previous issue. This
+    // issue's first row starts at the actual boundary, one hour into the block.
     expect(outcome.rows).toHaveLength(6);
     expect(outcome.rows[0]).toMatchObject({
-      forecastAt: "2026-07-09T13:00:00.000Z",
-      significantHeightM: null,
-      estimatedBreakingHeightM: null,
+      forecastAt: "2026-07-09T14:00:00.000Z",
+      significantHeightM: 1.2,
+      estimatedBreakingHeightM: 0.78,
       waveHeightLayer: { unit: "wmoUnit:m", samples: [{
         startMs: Date.parse("2026-07-09T14:00:00Z"), value: 1.2
       }] }
@@ -210,7 +210,7 @@ describe("NWS coastal-grid wave adapter", () => {
       const heights = wet.rows
         .filter((row) => row.spotId === spot.id)
         .map((row) => row.estimatedBreakingHeightM);
-      expect(heights, spot.id).toEqual([null, ...Array(5).fill(Number((1.2 * scale).toFixed(5)))]);
+      expect(heights, spot.id).toEqual(Array(6).fill(Number((1.2 * scale).toFixed(5))));
     }
     const dry = await fetchNwsGridWaveForSpots(NORCAL_SPOTS, {
       ...options,
