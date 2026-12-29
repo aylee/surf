@@ -11,7 +11,7 @@ const expectedVersionId = "11111111-2222-4333-8444-555555555555";
 const expectedWorkerName = "surf";
 const otherVersionId = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
 const workerVersionKeyHeader = "Cloudflare-Workers-Version-Key";
-const windows = Array.from({ length: 5 }, (_, day) => ({
+const windows = Array.from({ length: 7 }, (_, day) => ({
   forecastAt: new Date(Date.UTC(2026, 6, 10 + day, 16)).toISOString(),
   ratingStatus: "scored",
   waveHeightFt: 2.5
@@ -58,7 +58,7 @@ function pendingFixture(valid = true) {
   };
 }
 
-test("strict smoke verifies every spot has a five-day sourced forecast", async () => {
+test("strict smoke verifies every spot has a seven-day sourced forecast", async () => {
   const originalFetch = globalThis.fetch;
   globalThis.fetch = fetchFixture(windows);
   try {
@@ -104,6 +104,17 @@ test("setup smoke rejects untyped forecast failures", async () => {
     );
   } finally {
     globalThis.fetch = originalFetch;
+  }
+});
+
+test("strict smoke detects both a stale five-day publication and a skipped date", async (t) => {
+  const mock = t.mock.method(globalThis, "fetch", fetchFixture(windows.slice(0, 5)));
+  for (const sample of [windows.slice(0, 5),
+    [...windows.slice(0, 6), { ...windows[6], forecastAt: "2026-07-17T16:00:00Z" }]]) {
+    mock.mock.mockImplementation(fetchFixture(sample));
+    await assert.rejects(smokeForecastInstance("https://surf.example", {
+      label: "test", requireForecastData: true
+    }), /7 consecutive local dates/);
   }
 });
 

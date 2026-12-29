@@ -109,7 +109,7 @@ function adapterOutcome<Row>(
 }
 
 describe("source-batch persistence in real Workerd D1", () => {
-  it("persists production-shaped 120/121-hour rows with buoy winds in 36 source D1 statements", async () => {
+  it("persists production-shaped 168/169-hour rows with buoy winds in 36 source D1 statements", async () => {
     const configured = NORCAL_SOURCE_BATCHES[0]!;
     const spots = configured.spotIds.map((spotId) =>
       NORCAL_SPOTS.find(({ id }) => id === spotId)!
@@ -117,7 +117,7 @@ describe("source-batch persistence in real Workerd D1", () => {
     await seedBatchReferences(spots);
 
     const tideRows: TidePredictionRow[] = spots.flatMap((spot, spotIndex) =>
-      Array.from({ length: spotIndex % 2 === 0 ? 121 : 120 }, (_, hour) => ({
+      Array.from({ length: spotIndex % 2 === 0 ? 169 : 168 }, (_, hour) => ({
         spotId: spot.id,
         stationId: spot.sourceMap.coopsTide.stationId,
         forecastAt: instantAtHour(hour),
@@ -128,7 +128,7 @@ describe("source-batch persistence in real Workerd D1", () => {
     const tideEvents: TideEventRow[] = spots.map((spot) => ({
       spotId: spot.id,
       stationId: spot.sourceMap.coopsTide.stationId,
-      eventAt: instantAtHour(121),
+      eventAt: instantAtHour(169),
       tideFtMllw: 4.8,
       eventType: "high"
     }));
@@ -142,7 +142,7 @@ describe("source-batch persistence in real Workerd D1", () => {
       gridY: 100,
       forecastZone: "PZZ545",
       alertsFetchSucceeded: true,
-      windForecasts: Array.from({ length: spotIndex % 2 === 0 ? 121 : 120 }, (_, hour) => ({
+      windForecasts: Array.from({ length: spotIndex % 2 === 0 ? 169 : 168 }, (_, hour) => ({
         spotId: spot.id,
         issuedAt: GENERATED_AT,
         forecastAt: instantAtHour(hour),
@@ -166,7 +166,7 @@ describe("source-batch persistence in real Workerd D1", () => {
       }]
     }));
     const nwsWaveRows: NwsGridWaveForecastRow[] = spots.flatMap((spot) =>
-      Array.from({ length: 41 }, (_, index) => ({
+      Array.from({ length: 57 }, (_, index) => ({
         spotId: spot.id,
         sourceId: "nws:mtr-grid-wave",
         sourceUrl: spot.sourceMap.nwsWaveGrid.forecastGridData,
@@ -188,7 +188,7 @@ describe("source-batch persistence in real Workerd D1", () => {
     const cdipRows: CdipMopForecastRow[] = spots.flatMap((spot) => {
       const point = spot.sourceMap.cdipMop.modelPoint;
       if (!point) return [];
-      return Array.from({ length: 41 }, (_, index) => ({
+      return Array.from({ length: 57 }, (_, index) => ({
         spotId: spot.id,
         sourceId: "cdip:mop-forecast",
         sourceUrl: point.forecastAsciiUrl,
@@ -353,7 +353,7 @@ describe("source-batch persistence in real Workerd D1", () => {
     ).toEqual({ count: SOURCE_IDS.length * 2 });
     expect(
       await env.DB.prepare("select event_at from tide_events order by event_at desc limit 1").first()
-    ).toMatchObject({ event_at: instantAtHour(121) });
+    ).toMatchObject({ event_at: instantAtHour(169) });
     expect(
       await env.DB.prepare(
         "select ends_at from hazard_events where spot_id = ? order by updated_at desc limit 1"

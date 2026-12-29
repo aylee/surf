@@ -1,4 +1,4 @@
-import type { ForecastResponse, ScoredForecastWindow, SpotProfile } from "@surf/contracts";
+import { PRIMARY_SPOT_DAYS, type ForecastResponse, type ScoredForecastWindow, type SpotProfile } from "@surf/contracts";
 import { surfaceConditionForWind, surfSizeRange } from "@surf/forecast-core";
 
 export const FORECAST_ENGINE_VERSION = "cdip-mop-hs-v1+nws-fallback-v2+objective-score-v4-wind-limits+nws-wind-qv-v1+coops-6min-v1";
@@ -151,9 +151,12 @@ export async function persistForecastSnapshots(
   const issuedAt = iso("issuedAt", options.issuedAt);
   const spotConfigJson = stableJson(response.spot);
   const spotConfigHash = await sha256StableJson(response.spot);
-  const historyWindows = response.windows.filter((window) =>
-    isDaylightWindow(response.spot, window.forecastAt)
-  );
+  // Preserve the existing archive budget. The three-hour series has four
+  // daylight slots per date (06, 09, 12, 15), including across DST. The two
+  // tentative dates are available live without adding 40% to 400 days of history.
+  const historyWindows = response.windows
+    .filter((window) => isDaylightWindow(response.spot, window.forecastAt))
+    .slice(0, PRIMARY_SPOT_DAYS * 4);
   const sourceIssueFingerprint =
     options.sourceIssueFingerprint ?? (await forecastSourceIssueFingerprint(response));
   const issueId = `sha256:${await sha256StableJson({
@@ -198,8 +201,7 @@ export async function persistForecastSnapshots(
     capturedAt
   );
 
-  const statement = db.prepare(
-    `insert into forecast_snapshots (
+  const insertSnapshots = `insert into forecast_snapshots (
       spot_id, issue_id, captured_at, issued_at, valid_at, lead_hours,
       rating_status, quality_label, surface_condition, displayed_height_ft,
       displayed_height_label, score, confidence, wave_score, wind_score,
@@ -209,11 +211,9 @@ export async function persistForecastSnapshots(
       raw_facts_json, spot_config_json, spot_config_hash,
       forecast_engine_version, presentation_version, snapshot_schema_version,
       created_at
-    ) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    on conflict(spot_id, issue_id, valid_at) do nothing`
-  );
+    ) values`;
 
-  const statements = historyWindows.map((window) => {
+  const rows = historyWindows.map((window) => {
     const validAt = iso("forecastAt", window.forecastAt);
     const surfaceCondition = snapshotSurfaceCondition(response.spot, window);
     const displayedHeightLabel = snapshotHeightLabel(window.waveHeightFt);
@@ -233,7 +233,7 @@ export async function persistForecastSnapshots(
       : [];
     const rawFactsJson = stableJson(issueIdentityWindow(response.spot, window));
 
-    return statement.bind(
+    return [
       response.spot.id,
       issueId,
       capturedAt,
@@ -268,8 +268,20 @@ export async function persistForecastSnapshots(
       FORECAST_PRESENTATION_VERSION,
       FORECAST_SNAPSHOT_SCHEMA_VERSION,
       capturedAt
-    );
+    ];
   });
+
+  // Two 34-column rows fit D1's 100 parameter limit. This keeps history capture
+  // plus seven dates of publication reads/writes under 50 statements,
+  // without splitting the atomic issue batch or rounding numeric facts.
+  const statements: D1PreparedStatement[] = [];
+  for (let i = 0; i < rows.length; i += 2) {
+    const pair = rows.slice(i, i + 2);
+    const values = pair.map((row) => `(${row.map(() => "?").join(", ")})`).join(", ");
+    statements.push(db.prepare(
+      `${insertSnapshots} ${values} on conflict(spot_id, issue_id, valid_at) do nothing`
+    ).bind(...pair.flat()));
+  }
 
   if (typeof db.batch === "function") {
     try {

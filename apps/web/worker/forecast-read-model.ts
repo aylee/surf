@@ -16,11 +16,10 @@ import { localDateForTime } from "./time";
 import { measure } from "./telemetry";
 
 export const FORECAST_READ_MODEL_SCHEMA_VERSION = 1 as const;
-// D1 rejects strings/rows at 2,000,000 bytes. Production-shaped hourly rows
-// are currently about 519 kB. A 768 KiB cap
-// leaves growth room while remaining well below half of D1's 2,000,000-byte
-// string/row ceiling and still bounds request-time result serialization.
-export const MAX_FORECAST_READ_MODEL_BYTES = 768 * 1024;
+// Seven Pacific dates with hourly provenance can exceed 1 MB. Migration
+// 0010 keeps a short projection marker in the same row, leaving over 400 kB
+// for metadata below D1's 2,000,000-byte string/row ceiling.
+export const MAX_FORECAST_READ_MODEL_BYTES = 1536 * 1024;
 export const MAX_FORECAST_FACT_BUNDLE_BYTES = 256 * 1024;
 
 const textEncoder = new TextEncoder();
@@ -493,7 +492,7 @@ export async function persistForecastMaterialization(options: {
     `insert into forecast_read_models (
        spot_id, interval, generation_id, generated_at, source_issue_fingerprint,
        schema_version, forecast_json, materialized_at, coast_input
-     ) values (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, case when ?2 = '1h' then ?7 end)
+     ) values (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, case when ?2 = '1h' then 'projected-v2' end)
      on conflict(spot_id, interval) do update set
        generation_id = excluded.generation_id,
        generated_at = excluded.generated_at,

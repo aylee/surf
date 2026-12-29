@@ -2,6 +2,7 @@ import type { SpotId } from "@surf/contracts";
 import type { NorcalSpotProfile } from "@surf/forecast-core";
 import type { AdapterOutcome, AdapterStatus, SourceCaveat, SourceFetch } from "./types";
 import { combineStatus, errorMessage } from "./types";
+import { DISPLAY_HORIZON_HOURS } from "../time";
 
 export type TideTrend = "rising" | "falling" | "steady" | "unknown";
 
@@ -222,7 +223,7 @@ export async function fetchCoopsTidePredictionsForSpots(
     throw new Error("CO-OPS horizonEndAt must be a valid instant after now");
   }
   const end = explicitEndMs === null
-    ? new Date(now.getTime() + (options.horizonHours ?? 72) * 60 * 60 * 1000)
+    ? new Date(now.getTime() + (options.horizonHours ?? DISPLAY_HORIZON_HOURS) * HOUR)
     : new Date(explicitEndMs);
   const stationIds = [
     ...new Set(spots.flatMap(({ sourceMap: { coopsTide: tide } }) => tide.localSubordinateStation

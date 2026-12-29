@@ -589,6 +589,20 @@ test("migration scanner fails closed on every statement outside the additive all
   }
 });
 
+test("only the exact coast projection invalidator is approved for a routine release", () => {
+  const guard = readFileSync("packages/db/migrations/0010_coast_projection_guard.sql", "utf8");
+  assert.equal(scanRoutineMigrationSql(guard).safeForRoutineRelease, true);
+  for (const changed of [
+    guard.replace("delete from coast_days", "delete from spots"),
+    guard.replace(" where spot_id = old.spot_id", ""),
+    guard + "delete from coast_days;",
+    guard.replace("after update", "before update"),
+    guard + " "
+  ]) {
+    assert.deepEqual(scanRoutineMigrationSql(changed).findingCodes, ["statement-not-allowlisted"]);
+  }
+});
+
 test("migration scanner accepts every checked-in migration", () => {
   const migrationDirectory = join(process.cwd(), "packages/db/migrations");
   for (const name of readdirSync(migrationDirectory).filter((entry) =>

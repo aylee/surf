@@ -589,10 +589,10 @@ describe("CDIP MOP forecast adapter", () => {
   });
 
   it.each([
-    ["normal", "2026-07-01T07:17:00.000Z", "2026-07-06T07:00:00.000Z"],
-    ["spring-forward", "2026-03-08T08:17:00.000Z", "2026-03-13T07:00:00.000Z"],
-    ["fall-back", "2026-11-01T07:17:00.000Z", "2026-11-06T08:00:00.000Z"]
-  ])("keeps the CDIP %s source window through the exact fifth local midnight", async (
+    ["normal", "2026-07-01T07:17:00.000Z", "2026-07-08T07:00:00.000Z"],
+    ["spring-forward", "2026-03-08T08:17:00.000Z", "2026-03-15T07:00:00.000Z"],
+    ["fall-back", "2026-11-01T07:17:00.000Z", "2026-11-08T08:00:00.000Z"]
+  ])("keeps the CDIP %s source window through the exact seventh local midnight", async (
     _label,
     nowAt,
     horizonEndAt

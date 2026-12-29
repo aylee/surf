@@ -173,11 +173,11 @@ async function seedRetainedCycles(): Promise<{
   waveHorizonEnd: string;
   retainedRows: number;
 }> {
-  const times = stableHourlyForecastTimes(GENERATED_AT, 120, "America/Los_Angeles");
+  const times = stableHourlyForecastTimes(GENERATED_AT, 168, "America/Los_Angeles");
   const waveHorizonStart = new Date(Date.parse(times[0]!) - 3 * 60 * 60_000).toISOString();
   const waveHorizonEnd = new Date(Date.parse(times.at(-1)!) + 90 * 60_000).toISOString();
   const cycleCount = 160;
-  const slotCount = 41;
+  const slotCount = 57;
   const cycleStart = new Date(
     Date.parse(waveHorizonStart) - (cycleCount - 1) * 60 * 60_000
   ).toISOString();
@@ -258,8 +258,8 @@ async function readModels(spotId: string): Promise<Map<string, ForecastResponse>
 }
 
 async function seedDstFallbackRows(now: Date): Promise<void> {
-  const hourlyTimes = stableHourlyForecastTimes(now, 120, "America/Los_Angeles");
-  const anchors = stableThreeHourForecastTimes(now, 120, "America/Los_Angeles");
+  const hourlyTimes = stableHourlyForecastTimes(now, 168, "America/Los_Angeles");
+  const anchors = stableThreeHourForecastTimes(now, 168, "America/Los_Angeles");
   const recentCycleAt = new Date(Date.parse(hourlyTimes[0]!) - 3 * 60 * 60_000).toISOString();
   const olderCycleAt = new Date(Date.parse(recentCycleAt) - 60 * 60_000).toISOString();
   const rows = [olderCycleAt, recentCycleAt].flatMap((modelCycleAt) =>
@@ -339,7 +339,7 @@ describe("production-shaped forecast materialization in Workerd D1", () => {
 
   it("bounds retained-cycle reads while preserving exact older-cycle fallback", async () => {
     const { waveHorizonStart, waveHorizonEnd, retainedRows } = await seedRetainedCycles();
-    expect(retainedRows).toBe(13_120);
+    expect(retainedRows).toBe(18_240);
 
     const legacy = await env.DB.prepare(
       `select source_id, forecast_at, model_cycle_at, nearshore_height_m
@@ -366,13 +366,25 @@ describe("production-shaped forecast materialization in Workerd D1", () => {
       GENERATED_AT,
       {
         materializedAt: "2026-08-10T08:05:00.000Z",
-        ingestId: "rows-read-worker-spec"
+        ingestId: "rows-read-worker-spec",
+        captureHistory: true
       }
     );
     expect(result).toMatchObject({
       forecastRowsWritten: 2,
+      factBundleRowsWritten: 7,
+      snapshotRowsWritten: 20,
+      historyErrors: [],
       errors: []
     });
+    // Include the generation guard performed by the Queue before publication.
+    expect(measured.measurements.length + 1).toBeLessThan(50);
+    const snapshots = measured.measurements.filter(({ sql }) => sql.includes("insert into forecast_snapshots"));
+    expect(snapshots).toHaveLength(10);
+    expect(snapshots.every(({ bindings }) => bindings.length <= 100)).toBe(true);
+    expect(await env.DB.prepare(`select expected_window_count, count(*) as n
+      from forecast_issues join forecast_snapshots using (spot_id, issue_id)
+      where spot_id = 'stinson' group by issue_id`).first()).toEqual({ expected_window_count: 20, n: 20 });
 
     const sourceReadMeasurements = measured.measurements.filter(({ sql }) =>
       [
@@ -417,10 +429,10 @@ describe("production-shaped forecast materialization in Workerd D1", () => {
     const hourly = models.get("1h")!;
     const threeHour = models.get("3h")!;
     expect(hourly.windows.map(({ forecastAt }) => forecastAt)).toEqual(
-      stableHourlyForecastTimes(GENERATED_AT, 120, "America/Los_Angeles")
+      stableHourlyForecastTimes(GENERATED_AT, 168, "America/Los_Angeles")
     );
     expect(threeHour.windows.map(({ forecastAt }) => forecastAt)).toEqual(
-      stableThreeHourForecastTimes(GENERATED_AT, 120, "America/Los_Angeles")
+      stableThreeHourForecastTimes(GENERATED_AT, 168, "America/Los_Angeles")
     );
     expect(hourly.windows[0]).toMatchObject({
       ratingStatus: "scored",
@@ -452,11 +464,13 @@ describe("production-shaped forecast materialization in Workerd D1", () => {
         waveHeight: { uom: "wmoUnit:m", values: [
           { validTime: "2027-01-02T06:00:00Z/PT6H", value: 3.3528 },
           { validTime: "2027-01-02T12:00:00Z/PT12H", value: 2.7432 },
-          { validTime: "2027-01-03T00:00:00Z/PT6H", value: 2.1336 }
+          { validTime: "2027-01-03T00:00:00Z/PT6H", value: 2.1336 },
+          { validTime: "2027-01-03T06:00:00Z/PT6H", value: 2.4384 },
+          { validTime: "2027-01-03T12:00:00Z/P1DT18H", value: 2.7432 }
         ] },
         wavePeriod: { uom: "nwsUnit:s", values: [
           { validTime: "2027-01-02T00:00:00Z/PT18H", value: 15 },
-          { validTime: "2027-01-02T18:00:00Z/PT12H", value: 14 }
+          { validTime: "2027-01-02T18:00:00Z/PT18H", value: 14 }
         ] },
         primarySwellDirection: { uom: "wmoUnit:degree_(angle)", values: [
           { validTime: "2027-01-02T06:00:00Z/P1DT6H", value: 290 }
@@ -500,11 +514,29 @@ describe("production-shaped forecast materialization in Workerd D1", () => {
     });
     expect(at("2027-01-02T17:00:00.000Z")?.peakPeriodSec).toBe(15);
     expect(at("2027-01-02T18:00:00.000Z")?.peakPeriodSec).toBe(14);
-    expect(at("2027-01-03T06:00:00.000Z")).toMatchObject({
+    // Day six at 4 am PST loses period and direction. Height continues to
+    // 10 pm on day seven. Neither the hourly nor 3h model can extend a call.
+    expect(at("2027-01-03T11:00:00.000Z")).toMatchObject({
+      ratingStatus: "scored", peakPeriodSec: 14, primaryDirectionDeg: 290
+    });
+    expect(at("2027-01-03T12:00:00.000Z")).toMatchObject({
+      ratingStatus: "unknown", qualityLabel: "unknown", peakPeriodSec: null, primaryDirectionDeg: null
+    });
+    for (const { windows } of models.values()) {
+      const last = windows.find((w) => w.forecastAt === "2027-01-05T05:00:00.000Z");
+      expect(last?.waveHeightFt).toBeCloseTo(5.85, 2);
+      expect(last).toMatchObject({
+        ratingStatus: "unknown", qualityLabel: "unknown", confidence: 0,
+        peakPeriodSec: null, primaryDirectionDeg: null,
+        waveState: { validTo: "2027-01-05T06:00:00.000Z", periodSec: null, directionDeg: null },
+        waveProvenance: { sourceId: NWS_SOURCE_ID, sourceUpdatedAt }
+      });
+    }
+    expect(at("2027-01-05T06:00:00.000Z")).toMatchObject({
       ratingStatus: "unknown", waveHeightFt: null, waveState: null, waveProvenance: null,
       resolution: { wave: { method: "unavailable" } }
     });
-    expect(models.get("3h")!.windows).toHaveLength(40);
+    expect(models.get("3h")!.windows).toHaveLength(56);
     expect(models.get("3h")!.windows.find((w) => w.forecastAt === before?.forecastAt)?.waveHeightFt)
       .toBe(before?.waveHeightFt);
   });
@@ -643,7 +675,7 @@ describe("production-shaped forecast materialization in Workerd D1", () => {
     const firstAt = stableHourlyForecastTimes(GENERATED_AT)[0]!;
     const hourMs = 60 * 60_000;
     const atHour = (hour: number) => new Date(Date.parse(firstAt) + hour * hourMs).toISOString();
-    const layer = (uom: string, value: number) => ({ uom, values: [{ validTime: `${firstAt}/P5D`, value }] });
+    const layer = (uom: string, value: number) => ({ uom, values: [{ validTime: `${firstAt}/P7D`, value }] });
     const degrees = "wmoUnit:degree_(angle)";
     const sourceUpdatedAt = new Date(GENERATED_AT.getTime() - 2 * hourMs).toISOString();
     const result = await fetchNwsGridWaveForSpots([spot], {
@@ -655,11 +687,11 @@ describe("production-shaped forecast materialization in Workerd D1", () => {
         primarySwellDirection: layer(degrees, 0),
         wavePeriod: { uom: "nwsUnit:s", values: [
           { validTime: `${firstAt}/PT1H`, value: 9 },
-          { validTime: `${atHour(2)}/P5D`, value: 11 }
+          { validTime: `${atHour(2)}/P7D`, value: 11 }
         ] },
         secondarySwellHeight: layer("wmoUnit:m", 0.4),
         secondarySwellDirection: layer(degrees, 210),
-        wavePeriod2: { uom: "nwsUnit:s", values: [{ validTime: `${atHour(1)}/P5D`, value: 15 }] }
+        wavePeriod2: { uom: "nwsUnit:s", values: [{ validTime: `${atHour(1)}/P7D`, value: 15 }] }
       } })
     });
     expect(result.status).toBe("success");
@@ -668,11 +700,12 @@ describe("production-shaped forecast materialization in Workerd D1", () => {
     });
     expect(run.recorded).toBe(true);
     expect(await persistWaveForecasts(env.DB, run.id, result.rows, GENERATED_AT.toISOString())).toEqual({
-      rowsWritten: 40, errors: []
+      rowsWritten: 56, errors: []
     });
     await env.DB.prepare(`insert into wind_forecasts (
       spot_id, source_id, model_cycle_at, forecast_at, wind_speed_ms, wind_direction_deg, created_at
-    ) select ?, 'nws:point-forecast-alerts', ?, hour.value, 2, 45, ? from json_each(?) as hour`)
+    ) select ?, 'nws:point-forecast-alerts', ?, hour.value, 2,
+        case when hour.key % 24 < 12 then 45 else 230 end, ? from json_each(?) as hour`)
       .bind(spot.id, sourceUpdatedAt, GENERATED_AT.toISOString(), JSON.stringify(stableHourlyForecastTimes(GENERATED_AT)))
       .run();
     const published = await materializeForecastReadModelForSpot({ DB: env.DB } as Env, spot.id, GENERATED_AT);
@@ -700,7 +733,8 @@ describe("production-shaped forecast materialization in Workerd D1", () => {
     });
     const agedAt = new Date(GENERATED_AT.getTime() + 24 * hourMs);
     const threeHour = models.get("3h")!;
-    expect(threeHour.recommendations?.length).toBeGreaterThan(0);
+    expect(threeHour.recommendations).toHaveLength(14);
+    expect(hourly.recommendations).toEqual(threeHour.recommendations);
     const aged = ageForecastResponse(threeHour, agedAt);
     expect(aged.recommendations?.[0]?.representative.regionalSwell).toMatchObject({ freshness: "late", freshnessMinutes: 26 * 60 });
   });
@@ -803,7 +837,7 @@ describe("production-shaped forecast materialization in Workerd D1", () => {
   });
 
   it("uses NWS when mapped CDIP is absent and never consults CDIP for Bolinas", async () => {
-    const times = stableHourlyForecastTimes(GENERATED_AT, 120, "America/Los_Angeles");
+    const times = stableHourlyForecastTimes(GENERATED_AT, 168, "America/Los_Angeles");
     const forecastStart = new Date(Date.parse(times[0]!) - 3 * 60 * 60_000).toISOString();
     const insert = async (spotId: "stinson" | "bolinas", sourceId: string, heightM: number) => {
       await env.DB.prepare(
@@ -890,8 +924,8 @@ describe("production-shaped forecast materialization in Workerd D1", () => {
       const models = await readModels("stinson");
       const hourly = models.get("1h")!;
       const threeHour = models.get("3h")!;
-      const expectedHourly = stableHourlyForecastTimes(now, 120, "America/Los_Angeles");
-      const expectedThreeHour = stableThreeHourForecastTimes(now, 120, "America/Los_Angeles");
+      const expectedHourly = stableHourlyForecastTimes(now, 168, "America/Los_Angeles");
+      const expectedThreeHour = stableThreeHourForecastTimes(now, 168, "America/Los_Angeles");
       expect(hourly.windows.map(({ forecastAt }) => forecastAt)).toEqual(expectedHourly);
       expect(threeHour.windows.map(({ forecastAt }) => forecastAt)).toEqual(expectedThreeHour);
       for (const response of [hourly, threeHour]) {

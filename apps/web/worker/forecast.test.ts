@@ -382,9 +382,9 @@ describe("forecast assembly", () => {
       new Date("2026-07-10T02:53:07.000Z")
     );
 
-    expect(response.windows).toHaveLength(40);
+    expect(response.windows).toHaveLength(56);
     expect(response.windows[0]?.forecastAt).toBe("2026-07-09T07:00:00.000Z");
-    expect(response.windows.at(-1)?.forecastAt).toBe("2026-07-14T04:00:00.000Z");
+    expect(response.windows.at(-1)?.forecastAt).toBe("2026-07-16T04:00:00.000Z");
     expect(response.interval).toBe("3h");
     expect(() => ForecastResponseSchema.parse(response)).not.toThrow();
     const sourcedWindow = requireWindow(response);
@@ -480,8 +480,8 @@ describe("forecast assembly", () => {
     async (_dateKind, nowAt, interval) => {
       const now = new Date(nowAt);
       const times = interval === "1h"
-        ? stableHourlyForecastTimes(now, 120, "America/Los_Angeles")
-        : stableThreeHourForecastTimes(now, 120, "America/Los_Angeles");
+        ? stableHourlyForecastTimes(now, 168, "America/Los_Angeles")
+        : stableThreeHourForecastTimes(now, 168, "America/Los_Angeles");
       const displayEnd = forecastDisplayHorizonEnd(times, interval)!;
       const rows = liveRows();
       rows.tideEvent = [
@@ -1097,9 +1097,9 @@ describe("forecast assembly", () => {
     );
 
     expect(response.interval).toBe("1h");
-    expect(response.windows).toHaveLength(120);
+    expect(response.windows).toHaveLength(168);
     expect(response.windows[0]?.forecastAt).toBe("2026-07-09T07:00:00.000Z");
-    expect(response.windows.at(-1)?.forecastAt).toBe("2026-07-14T06:00:00.000Z");
+    expect(response.windows.at(-1)?.forecastAt).toBe("2026-07-16T06:00:00.000Z");
     expect(new Date(response.windows[0]!.forecastAt).getTime()).toBeLessThan(
       new Date("2026-07-10T03:01:00.000Z").getTime()
     );
@@ -1140,12 +1140,12 @@ describe("forecast assembly", () => {
     const now = new Date("2026-07-10T03:01:00.000Z");
     const hourlyTimes = stableHourlyForecastTimes(
       now,
-      120,
+      168,
       "America/Los_Angeles"
     );
     const threeHourTimes = stableThreeHourForecastTimes(
       now,
-      120,
+      168,
       "America/Los_Angeles"
     );
     rows.tide = hourlyTimes.map((forecastAtValue, index) => ({

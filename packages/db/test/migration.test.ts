@@ -54,7 +54,9 @@ const appliedMigrationHashes: Record<string, string> = {
   "0006_shared_raw_artifacts.sql": "bcc47e0eb5f2173770506a00cd6698ab5861e5c72b9430b22438cf6064618eb3",
   "0007_ocean_grids.sql": "fd0c8ffd609c96f0b8447a1f2f988c73a87c18f6829354852c34abd5f97788ed",
   "0008_coast_days.sql": "6539d637318e986c48944a8b3300a1875d71268754c9f455ff52e17879d5a525",
-  "0009_manifest_expiry.sql": "185488a6fc595b6d5f1c150240808611d357822a69499673e1c34890878abca6"
+  "0009_manifest_expiry.sql": "185488a6fc595b6d5f1c150240808611d357822a69499673e1c34890878abca6",
+  "0010_coast_projection_guard.sql": "72823c7adb43913b7e0678d91b31c11ab1a430f11448b6484f9285a47d4a1cbe",
+  "0011_swell_outlooks.sql": "2df832579b68778bcb3d494fd08a747f6f5812846d634df6570cecd4da1f6746"
 };
 
 const allMigrationSql = migrationFiles
@@ -81,6 +83,7 @@ describe("D1 migration", () => {
     tide_forecasts: ["station_id text not null", "forecast_at text not null", "tide_ft_mllw real not null", "tide_trend text"],
     wind_forecasts: ["forecast_at text not null", "wind_speed_ms real", "wind_direction_deg integer", "gust_ms real"],
     coast_days: ["spot_id text not null", "local_date text not null", "generation_id text not null", "samples text not null"],
+    swell_outlooks: ["station_id text primary key", "issued_at text not null", "fetched_at text not null", "samples_json text not null"],
     ocean_grids: ["layer text primary key", "fetched_at text not null", "grid_json text not null"],
     wind_observations: ["observed_at text not null", "wind_speed_ms real", "wind_direction_deg integer", "gust_ms real"],
     wave_observations: ["observed_at text not null", "wave_height_m real", "peak_period_s real", "water_temp_c real"],

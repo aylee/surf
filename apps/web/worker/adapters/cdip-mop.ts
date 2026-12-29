@@ -4,6 +4,7 @@ import { estimateBreakingWaveHeight, type NorcalSpotProfile } from "@surf/foreca
 import type { AdapterOutcome, AdapterStatus, SourceCaveat, SourceFetch } from "./types";
 import { combineStatus, errorMessage } from "./types";
 import { PUBLIC_FEED_USER_AGENT } from "./http";
+import { DISPLAY_HORIZON_HOURS } from "../time";
 
 export const CDIP_MOP_SOURCE_ID = "cdip:mop-forecast";
 export const CDIP_MOP_DOCUMENTATION_URL =
@@ -558,7 +559,7 @@ export async function fetchCdipMopForecastsForSpots(
   if (!Number.isFinite(windowStartMs) || windowStartMs > now.getTime()) {
     throw new Error("CDIP MOP windowStart must be a valid instant at or before now");
   }
-  const horizonHours = options.horizonHours ?? 120;
+  const horizonHours = options.horizonHours ?? DISPLAY_HORIZON_HOURS;
   const horizonEndMs = options.horizonEndAt === undefined
     ? now.getTime() + horizonHours * 60 * 60 * 1000
     : Date.parse(options.horizonEndAt);

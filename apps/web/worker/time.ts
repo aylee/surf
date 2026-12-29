@@ -1,3 +1,7 @@
+import { SPOT_FORECAST_DAYS } from "@surf/contracts";
+
+// Nominal only. The actual provider cutoff is midnight after the last date.
+export const DISPLAY_HORIZON_HOURS = SPOT_FORECAST_DAYS * 24;
 const ONE_HOUR_MS = 60 * 60 * 1000;
 const DEG_TO_RAD = Math.PI / 180;
 
@@ -13,16 +17,25 @@ function normalizeDegrees(value: number): number {
   return ((value % 360) + 360) % 360;
 }
 
-function localDateAt(date: Date, timeZone: string): string {
-  const parts = new Intl.DateTimeFormat("en-US", {
+function localClock(timeZone: string) {
+  return new Intl.DateTimeFormat("en-US", {
     timeZone,
     year: "numeric",
     month: "2-digit",
-    day: "2-digit"
-  }).formatToParts(date);
+    day: "2-digit",
+    hour: "2-digit",
+    hourCycle: "h23"
+  });
+}
+
+function dateFromParts(parts: Intl.DateTimeFormatPart[]): string {
   const part = (type: Intl.DateTimeFormatPartTypes) =>
     parts.find((candidate) => candidate.type === type)?.value;
   return `${part("year")}-${part("month")}-${part("day")}`;
+}
+
+function localDateAt(date: Date, timeZone: string): string {
+  return dateFromParts(localClock(timeZone).formatToParts(date));
 }
 
 function solarUtcHour(
@@ -108,7 +121,7 @@ export function localDateForTime(forecastAt: string, timeZone: string): string {
   return localDateAt(new Date(forecastAt), timeZone);
 }
 
-function localDatePlusDays(localDate: string, days: number): string {
+export function localDatePlusDays(localDate: string, days: number): string {
   const [year, month, day] = localDate.split("-").map(Number);
   if (!year || !month || !day) throw new Error(`Invalid local date: ${localDate}`);
   return new Date(Date.UTC(year, month - 1, day + days)).toISOString().slice(0, 10);
@@ -121,11 +134,11 @@ function completeLocalDateHours(
 ): Array<{ instant: string; localHour: number }> {
   if (!Number.isFinite(now.getTime())) return [];
 
-  // The public product promises five complete local forecast dates for the
-  // default 120-hour horizon. Round a custom horizon up to complete dates so a
-  // selectable edge date can never contain only a partial set of rows.
+  // Materialize complete local dates. Leave unsupported fields null in the
+  // edge hours so provider coverage can end before the last selectable date.
   const completeDateCount = Math.max(1, Math.ceil(Math.max(0, Math.floor(horizonHours)) / 24));
-  const firstLocalDate = localDateAt(now, timeZone);
+  const clock = localClock(timeZone);
+  const firstLocalDate = dateFromParts(clock.formatToParts(now));
   const localDates = new Set(
     Array.from({ length: completeDateCount }, (_, index) =>
       localDatePlusDays(firstLocalDate, index)
@@ -140,18 +153,12 @@ function completeLocalDateHours(
   // sides of a fall-back fold and omits the spring-forward gap.
   const scanStartMs = Date.UTC(year, month - 1, day) - 15 * ONE_HOUR_MS;
   const scanHourCount = completeDateCount * 24 + 30;
-  const hourFormatter = new Intl.DateTimeFormat("en-US", {
-    timeZone,
-    hour: "2-digit",
-    hourCycle: "h23"
-  });
   const hours: Array<{ instant: string; localHour: number }> = [];
   for (let index = 0; index <= scanHourCount; index += 1) {
     const candidate = new Date(scanStartMs + index * ONE_HOUR_MS);
-    if (!localDates.has(localDateAt(candidate, timeZone))) continue;
-    const localHour = Number(
-      hourFormatter.formatToParts(candidate).find((part) => part.type === "hour")?.value
-    );
+    const parts = clock.formatToParts(candidate);
+    if (!localDates.has(dateFromParts(parts))) continue;
+    const localHour = Number(parts.find((part) => part.type === "hour")?.value);
     if (!Number.isInteger(localHour)) continue;
     hours.push({ instant: candidate.toISOString(), localHour });
   }
@@ -160,7 +167,7 @@ function completeLocalDateHours(
 
 export function stableHourlyForecastTimes(
   now: Date,
-  horizonHours = 120,
+  horizonHours = DISPLAY_HORIZON_HOURS,
   timeZone = "America/Los_Angeles"
 ): string[] {
   return completeLocalDateHours(now, horizonHours, timeZone).map(({ instant }) => instant);
@@ -168,7 +175,7 @@ export function stableHourlyForecastTimes(
 
 export function stableThreeHourForecastTimes(
   now: Date,
-  horizonHours = 120,
+  horizonHours = DISPLAY_HORIZON_HOURS,
   timeZone = "America/Los_Angeles"
 ): string[] {
   return completeLocalDateHours(now, horizonHours, timeZone).flatMap(

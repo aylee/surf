@@ -1,3 +1,4 @@
+import { SPOT_FORECAST_DAYS } from "../../packages/contracts/src/horizons.ts";
 import {
   responseWorkerVersion,
   workerVersionRequestHeaders
@@ -244,8 +245,10 @@ function validateForecast(spot, interval, forecast, requireForecastData) {
       .map((window) => localDateKey(window?.forecastAt, spot.timezone))
       .filter(Boolean)
   );
-  if (localDates.size < 5) {
-    throw new Error(`Expected a five-day horizon for ${spot.id}; received ${localDates.size} local dates.`);
+  const dates = [...localDates].sort();
+  if (dates.length !== SPOT_FORECAST_DAYS ||
+      dates.some((date, i) => Date.parse(date) !== Date.parse(dates[0]) + i * 86_400_000)) {
+    throw new Error(`Expected ${SPOT_FORECAST_DAYS} consecutive local dates for ${spot.id}, received ${dates.length}.`);
   }
 
   if (

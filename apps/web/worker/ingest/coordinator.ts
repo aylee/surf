@@ -16,7 +16,7 @@ import { combineStatus } from "../adapters/types";
 import { sha256StableJson } from "../forecast-history";
 import { materializeForecastReadModels } from "../forecast-read-model";
 import type { Env } from "../index";
-import { forecastDisplayHorizonEnd, stableHourlyForecastTimes } from "../time";
+import { DISPLAY_HORIZON_HOURS, forecastDisplayHorizonEnd, stableHourlyForecastTimes } from "../time";
 import {
   persistCdipMopForecasts,
   persistIssuedForecasts,
@@ -59,7 +59,6 @@ export function shouldCaptureForecastHistory(kind: IngestKind, requestedAt: stri
   return !Number.isNaN(time.getTime()) && time.getUTCHours() % 6 === 0;
 }
 
-const DISPLAY_HORIZON_HOURS = 120;
 const ONE_HOUR_MS = 60 * 60 * 1000;
 
 export type SourceProviderHorizon = {
@@ -82,7 +81,7 @@ export function sourceProviderHorizon(
   );
   const endMs = Math.max(...horizonEnds.map((value) => Date.parse(value ?? "")));
   if (!Number.isFinite(endMs) || endMs <= now.getTime()) {
-    throw new Error("Source provider horizon could not resolve the fifth local-date boundary");
+    throw new Error("Source provider horizon could not resolve the final local-date boundary");
   }
   return {
     endAt: new Date(endMs).toISOString(),

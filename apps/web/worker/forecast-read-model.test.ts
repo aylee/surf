@@ -199,7 +199,7 @@ describe("forecast read model repository", () => {
     expect(persistedDates).toEqual(localDates);
   });
 
-  it("keeps production-shaped five-day forecast rows inside the conservative byte budgets", async () => {
+  it("keeps production-shaped seven-day forecast rows inside the conservative byte budgets", async () => {
     const fixture = fixtureResponses();
     // Production windows each carry four cadence-bearing source entries; the
     // budget guard must exercise that shape, not slimmer fixture rows.
@@ -215,8 +215,8 @@ describe("forecast read model repository", () => {
         ]
       }))
     });
-    const threeHour = withCadenceEntries(expandForecast(fixture.threeHour, "3h", 41));
-    const hourly = withCadenceEntries(expandForecast(fixture.threeHour, "1h", 121));
+    const threeHour = withCadenceEntries(expandForecast(fixture.threeHour, "3h", 56));
+    const hourly = withCadenceEntries(expandForecast(fixture.threeHour, "1h", 169));
     const localDates = [
       ...new Set(
         threeHour.windows.map((window) =>
@@ -698,12 +698,12 @@ describe("forecast read model repository", () => {
     const threeHour = {
       ...fixture,
       interval: "3h" as const,
-      windows: makeWindows(40, 3)
+      windows: makeWindows(56, 3)
     };
     const hourly = {
       ...fixture,
       interval: "1h" as const,
-      windows: makeWindows(120, 1)
+      windows: makeWindows(168, 1)
     };
     vi.mocked(buildSynchronizedForecastResponses).mockClear();
     vi.mocked(buildSynchronizedForecastResponses).mockResolvedValue({ threeHour, hourly });

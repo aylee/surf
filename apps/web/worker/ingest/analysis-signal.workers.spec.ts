@@ -81,8 +81,8 @@ function expandedForecast(
 ): ForecastResponse {
   const fixture = buildFixtureForecast("linda-mar", new Date(generatedAt));
   const times = interval === "1h"
-    ? stableHourlyForecastTimes(new Date(generatedAt), 120, fixture.spot.timezone)
-    : stableThreeHourForecastTimes(new Date(generatedAt), 120, fixture.spot.timezone);
+    ? stableHourlyForecastTimes(new Date(generatedAt), 168, fixture.spot.timezone)
+    : stableThreeHourForecastTimes(new Date(generatedAt), 168, fixture.spot.timezone);
   return {
     ...fixture,
     interval,
@@ -115,8 +115,8 @@ async function fixtureGeneration(generatedAt?: string) {
         localDateForTime(window.forecastAt, threeHour.spot.timezone)
       )
     )
-  ].slice(0, 5);
-  expect(localDates).toHaveLength(5);
+  ];
+  expect(localDates).toHaveLength(7);
   const factBundles = await Promise.all(
     localDates.map((localDate) => buildForecastFactBundle(hourly, { localDate }))
   );
@@ -309,7 +309,7 @@ describe("versioned Analysis signal query budgets", () => {
         ({ input }) => input.recommendationWindowIds.length > 0
       )
     ).toHaveLength(1);
-    expect(offCadenceSelection.deferredLocalDates).toHaveLength(4);
+    expect(offCadenceSelection.deferredLocalDates).toHaveLength(6);
 
     const onCadence = await fixtureGeneration("2099-08-02T13:00:00.000Z");
     const onCadenceSelection = selectSurfAnalysisBundlesForSignal({
@@ -317,11 +317,11 @@ describe("versioned Analysis signal query budgets", () => {
       generatedAt: onCadence.threeHour.generatedAt,
       timeZone: onCadence.threeHour.spot.timezone
     });
-    expect(onCadenceSelection.bundles).toHaveLength(5);
+    expect(onCadenceSelection.bundles).toHaveLength(7);
     expect(onCadenceSelection.deferredLocalDates).toEqual([]);
   });
 
-  it("keeps materialization and five-date signaling in separate sub-50 D1 invocations", async () => {
+  it("keeps materialization and seven-date signaling in separate sub-50 D1 invocations", async () => {
     const info = vi.spyOn(console, "info").mockImplementation(() => undefined);
     try {
       const generation = await fixtureGeneration();
@@ -369,9 +369,9 @@ describe("versioned Analysis signal query budgets", () => {
         dependencies
       );
 
-      // 9 source reads, 1 generation check, 2 forecast writes, 5 fact writes,
+      // 9 source reads, 1 generation check, 2 forecast writes, 7 fact writes,
       // then one prune and one set-based insert for all Pacific dates.
-      expect(materializationDb.queryCount()).toBe(9 + 1 + 2 + 5 + 2);
+      expect(materializationDb.queryCount()).toBe(9 + 1 + 2 + 7 + 2);
       expect(materializationDb.queryCount()).toBeLessThan(50);
       expect(signalMessages).toHaveLength(1);
       expect(signalMessages[0]).toMatchObject({
@@ -410,8 +410,8 @@ describe("versioned Analysis signal query budgets", () => {
 
       expect(ack).toHaveBeenCalledOnce();
       expect(retry).not.toHaveBeenCalled();
-      expect(narrativeMessages).toHaveLength(5);
-      expect(signalDb.queryCount()).toBe(36);
+      expect(narrativeMessages).toHaveLength(7);
+      expect(signalDb.queryCount()).toBe(1 + 7 * 6);
       expect(signalDb.queryCount()).toBeLessThan(50);
 
       const duplicateDb = countedDatabase(env.DB);
@@ -435,11 +435,11 @@ describe("versioned Analysis signal query budgets", () => {
         })
       );
       expect(duplicateAck).toHaveBeenCalledOnce();
-      expect(narrativeMessages).toHaveLength(5);
+      expect(narrativeMessages).toHaveLength(7);
       expect(duplicateDb.queryCount()).toBeLessThan(50);
       expect(
         await env.DB.prepare("select count(*) as count from narrative_jobs").first<{ count: number }>()
-      ).toEqual({ count: 5 });
+      ).toEqual({ count: 7 });
     } finally {
       info.mockRestore();
     }
@@ -542,7 +542,7 @@ describe("versioned Analysis signal query budgets", () => {
       );
       expect(secondAck).toHaveBeenCalledOnce();
       expect(secondRetry).not.toHaveBeenCalled();
-      expect(sends).toBeGreaterThan(5);
+      expect(sends).toBeGreaterThan(7);
       expect(
         await env.DB.prepare(
           "select count(*) as count from narrative_jobs where status = 'enqueue_failed'"

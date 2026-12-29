@@ -44,7 +44,7 @@ export function coastDay(date: string) {
   let day = clocks.get(date);
   if (!day) {
     day = dayClock(date);
-    if (clocks.size >= 8) clocks.delete(clocks.keys().next().value!);
+    if (clocks.size >= 18) clocks.delete(clocks.keys().next().value!);
     clocks.set(date, day);
   }
   return { ...day, hours: day.hours.slice() };
@@ -94,9 +94,9 @@ function project(includeEvidence = false) {
              and julianday(json_extract(event.value, '$.eventAt')) < request.ends) as local_tide_events`;
 }
 
-// This partial index is maintained by SQLite when a forecast is written.
-// Both pruning and reading must agree on precisely the same input.
-const currentInput = `model.coast_input = model.forecast_json
+// Match migration 0010's partial index. The trigger invalidates changed
+// documents even if the generation stays the same. Older writers store a copy.
+const currentInput = `(model.coast_input = 'projected-v2' or model.coast_input = model.forecast_json)
        and model.spot_id = days.spot_id and model.interval = days.interval
        and model.generation_id = days.generation_id and model.generated_at = days.generated_at
        and model.schema_version = days.schema_version`;
@@ -118,7 +118,7 @@ export function storeCoastDays(db: D1Database, hourly: ForecastResponse, generat
   // with its own inputs because this reads the persisted document.
   const prune = db.prepare(
     `delete from coast_days as days where spot_id = ? and not exists (
-       select 1 from forecast_read_models as model indexed by current_coast_inputs
+       select 1 from forecast_read_models as model indexed by current_coast_inputs_v2
        where ${currentInput}
      )`
   ).bind(hourly.spot.id);
@@ -148,7 +148,7 @@ export function readCoastRows(
   const useDays = fullDay && !includeEvidence;
   const ready = `ready as materialized (
        select days.* from coast_days as days
-       join forecast_read_models as model indexed by current_coast_inputs
+       join forecast_read_models as model indexed by current_coast_inputs_v2
          on ${currentInput}
        where days.local_date = ?3 and days.spot_id in (select value from json_each(?4))
      ),`;

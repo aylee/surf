@@ -69,6 +69,7 @@ import {
 import type { Env } from "./index";
 import { boundedErrorName } from "./logging";
 import {
+  DISPLAY_HORIZON_HOURS,
   forecastDisplayHorizonEnd,
   localDateForTime,
   solarPhasesForDates,
@@ -870,8 +871,8 @@ function unavailableWindows(
 ): ScoredForecastWindow[] {
   const spot = getSpotProfile(spotId);
   const forecastTimes = interval === "1h"
-    ? stableHourlyForecastTimes(now, 120, spot.timezone)
-    : stableThreeHourForecastTimes(now, 120, spot.timezone);
+    ? stableHourlyForecastTimes(now, DISPLAY_HORIZON_HOURS, spot.timezone)
+    : stableThreeHourForecastTimes(now, DISPLAY_HORIZON_HOURS, spot.timezone);
   return forecastTimes.map((forecastAt) => {
     const displayIntervalMinutes = interval === "1h" ? 60 : 180;
     const validTo = new Date(
@@ -1421,8 +1422,8 @@ export async function buildForecastResponse(
   try {
     const spot = getSpotProfile(spotId);
     const forecastTimes = interval === "1h"
-      ? stableHourlyForecastTimes(now, 120, spot.timezone)
-      : stableThreeHourForecastTimes(now, 120, spot.timezone);
+      ? stableHourlyForecastTimes(now, DISPLAY_HORIZON_HOURS, spot.timezone)
+      : stableThreeHourForecastTimes(now, DISPLAY_HORIZON_HOURS, spot.timezone);
     const {
       tideRows: loadedTideRows,
       tideEventRows: loadedTideEventRows,
@@ -2037,12 +2038,8 @@ export async function buildSynchronizedForecastResponses(
 
   try {
     const spot = getSpotProfile(spotId);
-    const forecastTimes = [
-      ...new Set([
-        ...stableHourlyForecastTimes(now, 120, spot.timezone),
-        ...stableThreeHourForecastTimes(now, 120, spot.timezone)
-      ])
-    ].sort();
+    // Every local three-hour anchor is also an hourly slot, including DST.
+    const forecastTimes = stableHourlyForecastTimes(now, DISPLAY_HORIZON_HOURS, spot.timezone);
     const sourceRows = await loadForecastSourceRows(
       env.DB,
       spotId,
