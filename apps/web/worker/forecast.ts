@@ -27,6 +27,7 @@ import {
   type WaveState
 } from "@surf/contracts";
 import {
+  calmWind,
   getOperationalObservedWaveSources,
   getSpotProfile,
   intervalOverlapsCivilLight,
@@ -472,7 +473,7 @@ function worstWindInWindowFromIndex(
     ) {
       fastest = { timedRow, speedKt };
     }
-    if (timedRow.row.wind_speed_ms === null || timedRow.row.wind_direction_deg === null) continue;
+    if (timedRow.row.wind_speed_ms === null || (timedRow.row.wind_direction_deg === null && !calmWind(speedKt))) continue;
     const surface = surfaceConditionForWind(spot, {
       windSpeedKt: speedKt,
       windDirectionDeg: timedRow.row.wind_direction_deg
@@ -1610,7 +1611,7 @@ export async function buildForecastResponse(
       }
       if (tide) activeCapabilities.push("tide");
       else caveats.push("CO-OPS tide row missing near this window.");
-      if (wind && windSpeedKt !== null && windDirectionDeg !== null) activeCapabilities.push("wind");
+      if (wind && windSpeedKt !== null && (windDirectionDeg !== null || calmWind(windSpeedKt))) activeCapabilities.push("wind");
       else caveats.push("NWS wind row missing or incomplete near this window.");
       const observationSupportsWindow = Boolean(
         observation?.isFresh &&

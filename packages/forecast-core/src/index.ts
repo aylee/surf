@@ -25,6 +25,7 @@ export { surfSizeRange } from "./surf-size";
 export { DEFAULT_BREAKER_INDEX, estimateBreakingWaveHeight, wavePowerCalculator } from "./wave-transform";
 export type { BreakingWaveEstimate, BreakingWaveInput } from "./wave-transform";
 export {
+  calmWind,
   circularDistanceDeg,
   circularWindowCenterDeg,
   distanceToCircularWindowDeg,

@@ -7,6 +7,7 @@ import type {
   SurfScore
 } from "@surf/contracts";
 import {
+  calmWind,
   circularDistanceDeg,
   distanceToCircularWindowDeg,
   directionInCircularWindow,
@@ -113,9 +114,10 @@ export function scoreSpotWindow(spot: SpotProfile, input: ForecastWindowInput): 
   const windSpeedScore = input.windSpeedKt === null ? 0
     : input.windSpeedKt <= spot.maxGoodWindKt ? 100 : clampScore(70 - excessKt * 8);
   let windScore = 0;
-  if (input.windSpeedKt !== null && input.windDirectionDeg !== null) {
-    const windDirectionScore = directionWindowScore(
-      input.windDirectionDeg,
+  const calm = calmWind(input.windSpeedKt);
+  if (input.windSpeedKt !== null && (calm || input.windDirectionDeg !== null)) {
+    const windDirectionScore = calm ? 100 : directionWindowScore(
+      input.windDirectionDeg!,
       spot.offshoreWindFromDeg.minDeg,
       spot.offshoreWindFromDeg.maxDeg
     );

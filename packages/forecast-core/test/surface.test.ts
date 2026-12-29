@@ -17,7 +17,9 @@ describe("surface conditions", () => {
       expect(at(spot.maxOkWindKt + 0.01, offshore)).toBe("choppy");
       for (const degrees of [0, 90, 180, 270, 360]) expect(at(38, degrees)).toBe("choppy");
       expect(at(38, null)).toBe("unknown");
-      expect(at(0, null)).toBe("unknown");
+      expect(at(0, null)).toBe("clean");
+      expect(at(0.49, null)).toBe("clean");
+      expect(at(0.5, null)).toBe("unknown");
       expect(at(0, 90)).toBe("clean");
     }
   });

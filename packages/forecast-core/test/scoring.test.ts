@@ -19,6 +19,8 @@ describe("scoreSpotWindow", () => {
         activeCapabilities: ["forecast_wave_nearshore", "tide", "wind"]
       });
 
+    expect(at(0, null)).toEqual(at(0, 90));
+    expect(at(0, null)).toMatchObject({ windScore: 100, score: 100 });
     const calm = at(6, 90);
     for (const direction of [180, 90, 270, null]) {
       const storm = at(38, direction);
@@ -38,7 +40,7 @@ describe("scoreSpotWindow", () => {
     const spot = getSpotProfile("obsf-north");
     for (const wind of [
       { windSpeedKt: null, windDirectionDeg: 90 },
-      { windSpeedKt: 0, windDirectionDeg: null },
+      { windSpeedKt: 0.5, windDirectionDeg: null },
       { windSpeedKt: 7, windDirectionDeg: null }
     ]) {
       const result = scoreSpotWindow(spot, {
