@@ -589,6 +589,20 @@ test("migration scanner fails closed on every statement outside the additive all
   }
 });
 
+test("only the exact coast projection invalidator is approved for a routine release", () => {
+  const guard = readFileSync("packages/db/migrations/0010_coast_projection_guard.sql", "utf8");
+  assert.equal(scanRoutineMigrationSql(guard).safeForRoutineRelease, true);
+  for (const changed of [
+    guard.replace("delete from coast_days", "delete from spots"),
+    guard.replace(" where spot_id = old.spot_id", ""),
+    guard + "delete from coast_days;",
+    guard.replace("after update", "before update"),
+    guard + " "
+  ]) {
+    assert.deepEqual(scanRoutineMigrationSql(changed).findingCodes, ["statement-not-allowlisted"]);
+  }
+});
+
 test("migration scanner accepts every checked-in migration", () => {
   const migrationDirectory = join(process.cwd(), "packages/db/migrations");
   for (const name of readdirSync(migrationDirectory).filter((entry) =>
@@ -726,6 +740,19 @@ test("inspection fails closed on missing applied history, gaps, malformed JSON a
         migrationPaths: [linked]
       }),
       /non-symlink regular file/
+    );
+  }));
+
+test("a leading BOM changes the enrolled trigger migration bytes", () =>
+  withTemporaryDirectory(async (directory) => {
+    const name = "0010_coast_projection_guard.sql";
+    const changed = migration(directory, name, "\uFEFF" + readFileSync(join("packages/db/migrations", name), "utf8"));
+    await assert.rejects(
+      createReleaseStorage({ commandContext: commandContext({ tableExists: false }) }).inspectPendingMigrations({
+        databaseName: "surf",
+        migrationPaths: [changed]
+      }),
+      /Routine release blocked.*statement-not-allowlisted/
     );
   }));
 

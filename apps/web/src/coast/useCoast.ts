@@ -1,6 +1,6 @@
 import { fetchSurf } from "../telemetry";
 import { useCallback, useMemo, useEffect, useRef, useState } from "react";
-import { SpotsResponseSchema, type ApiSpot, type CoastResponse } from "@surf/contracts";
+import { SPOT_FORECAST_DAYS, SpotsResponseSchema, type ApiSpot, type CoastResponse } from "@surf/contracts";
 import { loadDay, recheckAt } from "./windows";
 
 type Page = {
@@ -16,7 +16,7 @@ function storePage(pages: Record<string, Page>, page: Page) {
   if (old && (old.refresh > page.refresh || old.revision > page.revision)) return pages;
   // Retain unverified days for display only, including during a failed recheck.
   const updated = { ...pages, [page.data.date]: page };
-  for (const key of Object.keys(updated).sort().slice(0, -5)) delete updated[key];
+  for (const key of Object.keys(updated).sort().slice(0, -SPOT_FORECAST_DAYS)) delete updated[key];
   return updated;
 }
 
@@ -50,7 +50,7 @@ function trackIssues() {
   };
 }
 
-// A date change can overlap with a five-day window search.
+// A date change can overlap with a multi-day window search.
 // Share each in-flight read within one refresh, including its cancellation.
 function makeReader(refresh: number, check: ReturnType<typeof trackIssues>) {
   async function load(date: string, signal: AbortSignal): Promise<Page> {

@@ -1,12 +1,12 @@
 /// <reference types="@cloudflare/vitest-pool-workers/types" />
 import { env } from "cloudflare:workers";
 import { expect, it, vi } from "vitest";
-import { type CoastSpot, type ForecastHazard } from "@surf/contracts";
+import { SwellOutlookSchema, type CoastSpot, type ForecastHazard, type SwellOutlook } from "@surf/contracts";
 import { getSpotProfile, NORCAL_SPOTS, sessionDefaults } from "@surf/forecast-core";
 import { readSession } from "../src/coast/window-link";
 import { coastDay } from "./coast-read";
-import { serveSurfMcp, type ForecastReader, type McpObservation } from "./mcp";
-import { localDateForTime } from "./time";
+import { serveSurfMcp, type ForecastReader, type McpObservation, type SwellReader } from "./mcp";
+import { localDateForTime, localDatePlusDays } from "./time";
 
 const hour = 3600000;
 const date = localDateForTime(new Date(Date.now() + 36 * hour).toISOString(), "America/Los_Angeles");
@@ -53,7 +53,7 @@ const reader: ForecastReader = async ({ spotIds }) => ({
 
 async function call(
   name: string, args: object, read: ForecastReader = reader, headers = {},
-  extra?: (e: McpObservation) => void,
+  extra?: (e: McpObservation) => void, readSwell?: SwellReader,
 ) {
   const events: McpObservation[] = [];
   const response = await serveSurfMcp(new Request("https://surf.example.com/api/mcp", {
@@ -63,7 +63,7 @@ async function call(
       "MCP-Protocol-Version": "2025-11-25", "CF-Connecting-IP": "192.0.2.112", ...headers,
     },
     body: JSON.stringify({ id: 1, jsonrpc: "2.0", method: "tools/call", params: { name, arguments: args } }),
-  }), read, env.ASSETS, (event) => { events.push(event); extra?.(event); });
+  }), read, env.ASSETS, (event) => { events.push(event); extra?.(event); }, undefined, readSwell);
   const payload = await response.text();
   const line = payload.split("\n").find((line) => line.startsWith("data: {"));
   const { result, error } = JSON.parse(line?.slice(6) ?? payload);
@@ -193,4 +193,149 @@ it("accepts a client without User-Agent and tolerates a broken observer", async 
   expect(Number(response.headers.get("RateLimit-Remaining"))).toBeLessThan(60);
   expect(Number(response.headers.get("RateLimit-Reset"))).toBeGreaterThan(0);
   expect(Number(response.headers.get("RateLimit-Reset"))).toBeLessThanOrEqual(60);
+});
+
+function outlook(spotId: string, now: Date): SwellOutlook {
+  const timezone = "America/Los_Angeles";
+  const today = localDateForTime(now.toISOString(), timezone);
+  const issuedAt = new Date((Math.floor(+now / (6 * hour)) - 1) * 6 * hour).toISOString();
+  const ymd = issuedAt.slice(0, 10).replaceAll("-", "");
+  const cycle = issuedAt.slice(11, 13);
+  return SwellOutlookSchema.parse({
+    spotId, stationId: "46026", stationName: "San Francisco", source: "NOAA GFS-Wave",
+    sourceUrl: `https://nomads.ncep.noaa.gov/pub/data/nccf/com/gfs/prod/gfs.${ymd}/${cycle}/wave/station/bulls.t${cycle}z/gfswave.46026.bull`,
+    issuedAt, fetchedAt: now.toISOString(), validFrom: issuedAt,
+    validThrough: new Date(Date.parse(issuedAt) + 384 * hour).toISOString(),
+    freshness: "fresh", timezone,
+    days: Array.from({ length: 16 }, (_, i) => {
+      const date = localDatePlusDays(today, i);
+      const expectedSamples = coastDay(date).hours.length;
+      return {
+        date, samples: expectedSamples, expectedSamples, swellSamples: 18,
+        peak: { at: date + "T18:00:00.000Z", heightFt: 7.6283, periodSec: 15.8, directionDeg: 307 },
+      };
+    }),
+  });
+}
+
+it("keeps a tide-only day distinct from a complete search with no matches", async () => {
+  const reply = await call("find_windows", { date, spotIds: ["obsf-north"] }, async (query) => {
+    const r = await reader(query);
+    for (const w of r.coast.spots[0]!.windows) {
+      w.waveHeightFt = w.windSpeedKt = null;
+      w.sourceStatus.wave = w.sourceStatus.wind = "missing";
+    }
+    return r;
+  });
+  expect(reply.result.structuredContent.spots[0]).toMatchObject({
+    coverage: "unavailable", checkedHours: 0, longestMatchHours: null, excludedHours: null, windows: [],
+  });
+  expect(reply.result.structuredContent.spots[0].unusableHours).toHaveLength(11);
+  expect(reply.event.outcome).toBe("degraded");
+});
+
+it("reports an expected partial first day without flagging a failed feed at the autumn clock change", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  try {
+    vi.setSystemTime(new Date("2027-11-07T22:00:00Z"));
+    const get: SwellReader = async (spot, clock) => {
+      const data = outlook(spot, clock);
+      data.days[0]!.samples = 20;
+      return data;
+    };
+    const { result, event } = await call("get_swell_outlook", { spotId: "obsf-north", ...minimal }, reader, {}, undefined, get);
+    expect(result.structuredContent.days[0]).toMatchObject({ date: "2027-11-07", expectedSamples: 25, samples: 20 });
+    expect(result.content[0].text).toContain("1 partial");
+    expect(event.outcome).toBe("ok");
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it.each([[9, 17], [14, 23]])("separates normal partial day 16 from missing samples at %i UTC", async (utc, samples) => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  try {
+    vi.setSystemTime(new Date(Date.UTC(2026, 11, 30, utc)));
+    for (const missing of [0, 1]) {
+      const get: SwellReader = async (spot, clock) => {
+        const data = outlook(spot, clock);
+        Object.assign(data.days[15]!, { samples: samples - missing, swellSamples: 12 });
+        return data;
+      };
+      const reply = await call("get_swell_outlook", { spotId: "obsf-north", ...minimal }, reader, {}, undefined, get);
+      expect(reply.result.content[0].text).toContain("1 partial");
+      expect(reply.event.outcome).toBe(missing ? "degraded" : "ok");
+    }
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("keeps all 16 Pacific dates and distinguishes missing, partial and no separate offshore swell", async () => {
+  const spotId = "obsf-north";
+  const read = vi.fn(reader);
+  const get = vi.fn(async (spot: string, clock: Date) => {
+    const data = outlook(spot, clock);
+    Object.assign(data.days[2]!, { samples: 0, swellSamples: 0, peak: null });
+    Object.assign(data.days[3]!, { swellSamples: 0, peak: null });
+    Object.assign(data.days[15]!, { samples: 3, swellSamples: 2 });
+    return data;
+  });
+  for (const verbosity of ["standard", "minimal"]) {
+    const { result, event } = await call("get_swell_outlook", { spotId, verbosity }, read, {}, undefined, get);
+    const data = result.structuredContent;
+    const model = await get.mock.results.at(-1)!.value;
+    expect(event).toMatchObject({ tool: "get_swell_outlook", outcome: "degraded" });
+    expect(event.resultBytes).toBeLessThan(96 * 1024);
+    expect(data).toMatchObject({
+      spotId, stationId: "46026", source: model.source, sourceUrl: model.sourceUrl,
+      issuedAt: model.issuedAt, validThrough: model.validThrough, timezone: model.timezone,
+      units: { height: "ft", period: "s", direction: "degrees true, coming from" },
+      interpretation: expect.stringMatching(/offshore.*partial.*sample time.*Uncertainty/),
+    });
+    expect(data.days).toHaveLength(16);
+    expect(data.days[2]).toEqual(model.days[2]);
+    expect(data.days[3]).toEqual(model.days[3]);
+    expect(data.days[15]).toMatchObject({
+      samples: 3, expectedSamples: coastDay(data.days[15].date).hours.length, swellSamples: 2,
+      peak: { ...model.days[15]!.peak, heightFt: verbosity === "minimal" ? 7.63 : 7.6283 },
+    });
+    expect(data.link).toBe(`https://surf.example.com/?spot=${spotId}&view=graph&outlook=${data.days[0].date}`);
+    expect(new URL(data.dayLinkTemplate.replace("{date}", data.days[15].date)).searchParams.get("outlook"))
+      .toBe(data.days[15].date);
+    if (verbosity === "standard") {
+      expect(data.days).toEqual(model.days);
+      expect(JSON.parse(result.content[0].text)).toEqual(data);
+    } else {
+      expect(result.content[0].text).toMatch(/46026.*16 Pacific days.*1 missing, 1 partial.*Offshore/);
+    }
+  }
+  expect(get).toHaveBeenCalledTimes(2);
+  expect(read).not.toHaveBeenCalled();
+});
+
+it("keeps offshore requests read-only, bounded and independent of spot forecasts", async () => {
+  const spotId = "obsf-north";
+  const run = (get: SwellReader, args: object = { spotId }) =>
+    call("get_swell_outlook", args, reader, {}, undefined, get);
+  const load = vi.fn(async (spot: string, now: Date) => outlook(spot, now));
+  for (const args of [{}, { spotId: "unlisted" }, { spotId, at }, { spotId, days: 90 }]) {
+    expect((await run(load, args)).event.outcome).toBe("invalid_tool_call");
+  }
+  expect(load).not.toHaveBeenCalled();
+  expect((await run(load)).event.outcome).toBe("ok");
+  const late = await run(async (spot, now) => ({ ...outlook(spot, now), freshness: "late" }));
+  expect(late.result.structuredContent.freshness).toBe("late");
+  expect(late.event.outcome).toBe("degraded");
+  const failures: SwellReader[] = [
+    async () => null, async () => { throw new Error(secret); },
+    async (_, now) => outlook("montara", now),
+    async (spot, now) => outlook(spot, new Date(+now - 48 * hour)),
+  ];
+  for (const failure of failures) {
+    const { result, event } = await run(failure);
+    expect(event.outcome).toBe("swell_outlook_unavailable");
+    expect(result.isError).toBe(true);
+    expect(JSON.stringify(result)).not.toContain(secret);
+  }
 });

@@ -31,6 +31,7 @@ import { receiveEvents } from "./browser-events";
 import { annotateCoast, measure, observeMcp, queueJob } from "./telemetry";
 import { readBuoys } from "./buoys";
 import { readOceanGrid, refreshDueOceanGrids } from "./ocean-grid";
+import { readSwellOutlook, refreshDueSwell } from "./swell-outlook";
 import {
   getActiveMaterializedForecastFactBundlesForGeneration,
   getMaterializedForecastFactBundle,
@@ -197,6 +198,14 @@ app.get("/api/ocean/:layer", async (c) => {
   const grid = await readOceanGrid(c.env.DB, layer.data, new Date());
   if (!grid) return c.json({ error: "ocean_unavailable", retryable: true }, 503, { "Retry-After": "300" });
   return c.json(grid);
+});
+
+app.get("/api/swell-outlook/:spotId", async (c) => {
+  const spotId = c.req.param("spotId");
+  if (!isNorcalSpotId(spotId)) return c.json({ error: "unknown_spot" }, 404);
+  const outlook = await readSwellOutlook(c.env.DB, spotId, new Date());
+  if (!outlook) return c.json({ error: "swell_outlook_unavailable", retryable: true }, 503, { "Retry-After": "300" });
+  return c.json(outlook);
 });
 
 app.get("/api/buoys", async (c) => {
@@ -722,12 +731,14 @@ app.get(
   }
 );
 
-function refreshMap(env: Env, now: Date) {
+function refreshOffshore(env: Env, now: Date) {
   return measure("ocean", {}, async (fields) => {
-    const result = await refreshDueOceanGrids(env, now);
-    fields["surf.waves"] = result.waves;
-    fields["surf.wind"] = result.wind;
-    return result;
+    const [layers, swell] = await Promise.all([refreshDueOceanGrids(env, now), refreshDueSwell(env, now)]);
+    fields["surf.waves"] = layers.waves;
+    fields["surf.wind"] = layers.wind;
+    fields["surf.swell_updated"] = swell.updated;
+    fields["surf.swell_failed"] = swell.failed;
+    return { ...layers, swell };
   });
 }
 
@@ -748,7 +759,7 @@ async function queueRemoteIngest(
   // A new installation has no offshore data yet. Warm it after the
   // authenticated dispatch. The cron retries any layer that misses this
   // request's background deadline, independently of forecast publication.
-  c.executionCtx?.waitUntil?.(refreshMap(c.env, new Date(requestedAt)));
+  c.executionCtx?.waitUntil?.(refreshOffshore(c.env, new Date(requestedAt)));
   return c.json(
     {
       status: "accepted",
@@ -852,7 +863,7 @@ app.post("/api/ingest/once", async (c) => {
   await signalInlineForecastBriefs(c.env, briefSignals, dispatchSurfAnalysisSignal);
 
   // Also populate the optional overlays for a local one-shot ingest.
-  await refreshMap(c.env, new Date());
+  await refreshOffshore(c.env, new Date());
   return c.json(summary);
 });
 
@@ -863,7 +874,7 @@ export default {
     if (path === "/api/events") return receiveEvents(request);
     if (path === SURF_MCP_PATH) {
       return serveSurfMcp(request, (options) => measuredCoast({ ...options, db: env.DB }, "mcp"),
-        env.ASSETS, observeMcp);
+        env.ASSETS, observeMcp, undefined, (spotId, now) => readSwellOutlook(env.DB, spotId, now));
     }
     return app.fetch(request, env, ctx);
   },
@@ -908,7 +919,7 @@ export default {
     });
     // Always dispatch normal ingestion first. A missing or late regional
     // chart cannot stop spot forecasts or turn a GET into a provider fetch.
-    const layers = await refreshMap(env, new Date(requestedAt));
+    const layers = await refreshOffshore(env, new Date(requestedAt));
     console.log(JSON.stringify({ event: "ocean_grid_refresh", ...layers }));
   },
   async queue(batch, env) {

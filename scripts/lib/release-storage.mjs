@@ -5,7 +5,14 @@ import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { atomicWriteReleaseJsonSync } from "./release-journal.mjs";
 
 export const RELEASE_D1_BACKUP_RECEIPT_SCHEMA_VERSION = 1;
-export const ROUTINE_MIGRATION_SCANNER_VERSION = 2;
+export const ROUTINE_MIGRATION_SCANNER_VERSION = 3;
+
+// 0010 installs an invalidator for derived coast_days on future forecast
+// changes. It changes no existing data. The scanner normally rejects triggers,
+// including their internal semicolons. Approve only the reviewed file bytes
+// so a changed body, extra statement or different trigger stays blocked.
+const COAST_PROJECTION_GUARD_SHA256 =
+  "72823c7adb43913b7e0678d91b31c11ab1a430f11448b6484f9285a47d4a1cbe";
 
 const DATABASE_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const SQL_IDENTIFIER_PATTERN = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
@@ -983,6 +990,7 @@ export function scanRoutineMigrationSql(sql) {
   if (typeof sql !== "string" || sql.trim().length === 0) {
     throw new Error("Migration SQL must be nonempty text");
   }
+  const pinnedProjectionGuard = createHash("sha256").update(sql).digest("hex") === COAST_PROJECTION_GUARD_SHA256;
   const { masked, complete } = maskSql(sql);
   const codes = new Set();
   let statementCount = 0;
@@ -992,6 +1000,7 @@ export function scanRoutineMigrationSql(sql) {
     if (!normalized) continue;
     statementCount += 1;
     if (
+      !pinnedProjectionGuard &&
       !ROUTINE_ADDITIVE_STATEMENTS.some((pattern) => pattern.test(normalized))
     ) {
       codes.add("statement-not-allowlisted");
@@ -1038,7 +1047,8 @@ function readMigrationFileEvidence(fs, path, name) {
     }
     let sql;
     try {
-      sql = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+      // Preserve a leading BOM so the scanner hashes the exact migration bytes.
+      sql = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
     } catch {
       throw new Error(`Migration must be valid UTF-8: ${name}`);
     }

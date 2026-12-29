@@ -1,5 +1,8 @@
 import {
   ageCoastSpot,
+  CoastDateSchema,
+  PRIMARY_SPOT_DAYS,
+  SPOT_FORECAST_DAYS,
   type ApiSpot,
   type CoastResponse,
   type CoastSpot,
@@ -30,6 +33,7 @@ export function hoursOf(date: string) {
 export type View = "atlas" | "table" | "graph";
 export type Selection = {
   swell?: boolean;
+  outlook?: string;
   session?: LinkedSession;
   issue?: string;
   unavailable?: boolean;
@@ -110,9 +114,10 @@ export const source = (row?: CoastWindow) => {
       return "No wave data";
   }
 };
+export const tentative = (dayIndex: number) => dayIndex >= PRIMARY_SPOT_DAYS;
 export function forecastDates(now: Date) {
   const dates = [localDateParts(now, zone).key];
-  while (dates.length < 5) dates.push(nextLocalDateKey(dates.at(-1)!));
+  while (dates.length < SPOT_FORECAST_DAYS) dates.push(nextLocalDateKey(dates.at(-1)!));
   return dates;
 }
 // The copied search asks for two complete hours, starting on the hour.
@@ -162,7 +167,14 @@ export function readSelection(search: string, now = new Date()): Selection {
       ? hour(now.getTime())
       : moveDay(now.getTime(), date);
   const v = q.get("view");
+  // The offshore calendar is independent of the hour at the break. Retain
+  // expired dates so a shared link can explain why its day has rolled off.
+  const outlook = CoastDateSchema.safeParse(q.get("outlook")).data;
+  const offshore =
+    outlook && q.getAll("outlook").length === 1 &&
+    v !== "map" && v !== "atlas" && v !== "compare" && q.get("compare") !== "1";
   return {
+    ...(offshore && { outlook }),
     ...(q.get("swell") === "1" && { swell: true }),
     unavailable,
     session: validTime ? readSession(q, hoursOf(date)) : undefined,
@@ -190,6 +202,7 @@ export function selectionUrl(s: Selection) {
   });
   if (s.compare) q.set("compare", "1");
   if (s.swell) q.set("swell", "1");
+  if (s.outlook) q.set("outlook", s.outlook);
   if (s.issue) q.set("issue", s.issue);
   if (s.session) writeSession(q, s.session);
   return "?" + q;

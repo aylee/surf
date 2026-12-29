@@ -31,7 +31,7 @@ import {
 import type { CaptureBuffer } from "./types";
 
 const NOW = new Date("2026-08-03T01:02:03.456Z");
-const HORIZON_HOURS = 120;
+const HORIZON_HOURS = 168;
 
 type ProviderRequest = Readonly<{ method: string; url: string }>;
 
@@ -350,11 +350,11 @@ describe("configured source batches", () => {
   });
 
   it.each([
-    ["normal", "2026-07-01T07:17:00.000Z", "2026-07-06T07:00:00.000Z", 120],
-    ["spring-forward", "2026-03-08T08:17:00.000Z", "2026-03-13T07:00:00.000Z", 119],
-    ["fall-back", "2026-11-01T07:17:00.000Z", "2026-11-06T08:00:00.000Z", 121]
+    ["normal", "2026-07-01T07:17:00.000Z", "2026-07-08T07:00:00.000Z", 168],
+    ["spring-forward", "2026-03-08T08:17:00.000Z", "2026-03-15T07:00:00.000Z", 167],
+    ["fall-back", "2026-11-01T07:17:00.000Z", "2026-11-08T08:00:00.000Z", 169]
   ])(
-    "fetches CO-OPS through the exact fifth local-date boundary during %s",
+    "fetches CO-OPS through the exact seventh local-date boundary during %s",
     async (_label, nowAt, expectedEndAt, expectedHours) => {
       const spot = NORCAL_SPOTS.find(({ id }) => id === "obsf-central")!;
       const horizon = sourceProviderHorizon(new Date(nowAt), [spot]);

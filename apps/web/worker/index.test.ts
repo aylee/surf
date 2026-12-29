@@ -130,7 +130,8 @@ function dbMock(options: {
             }
             runs.push(values);
             sqls.push(sql);
-            return { success: true, results: [], meta: { changes: 1 } };
+            const changes = sql.includes("insert into forecast_snapshots") ? values.length / 34 : 1;
+            return { success: true, results: [], meta: { changes } };
           }
         }),
         all,
@@ -918,7 +919,7 @@ describe("worker api", () => {
     const expectedNwsWaveRows = NORCAL_SPOTS.reduce(
       (total, spot) =>
         total +
-        stableThreeHourForecastTimes(now, 120, spot.timezone).filter(
+        stableThreeHourForecastTimes(now, 168, spot.timezone).filter(
           (forecastAt) => forecastAt >= firstWaveBlock
         ).length,
       0
@@ -939,24 +940,10 @@ describe("worker api", () => {
     expect(body.counts.forecastReadModelRows).toBe(
       NORCAL_SPOTS.length * forecastIntervals.length
     );
-    expect(body.counts.forecastFactBundleRows).toBeGreaterThanOrEqual(NORCAL_SPOTS.length * 5);
-    const expectedSnapshotRows = NORCAL_SPOTS.reduce(
-      (total, spot) =>
-        total +
-        stableThreeHourForecastTimes(now, 120, spot.timezone).filter((forecastAt) => {
-          const hour = Number(
-            new Intl.DateTimeFormat("en-US", {
-              hour: "2-digit",
-              hourCycle: "h23",
-              timeZone: spot.timezone
-            })
-              .formatToParts(new Date(forecastAt))
-              .find((part) => part.type === "hour")?.value
-          );
-          return hour >= 6 && hour < 18;
-        }).length,
-      0
-    );
+    expect(body.counts.forecastFactBundleRows).toBe(NORCAL_SPOTS.length * 7);
+    // Seven live dates, but only the original five dates (four daylight
+    // anchors each) are retained in the forecast-as-issued archive.
+    const expectedSnapshotRows = NORCAL_SPOTS.length * 5 * 4;
     expect(body.counts.forecastSnapshotRows).toBe(expectedSnapshotRows);
     expect(body.sourceRuns.map((run) => run.sourceId)).toEqual([
       "coops:tide-predictions",
@@ -1022,7 +1009,7 @@ describe("worker api", () => {
       NORCAL_SPOTS.length
     );
     expect(sqls.filter((sql) => sql.includes("insert into forecast_snapshots"))).toHaveLength(
-      expectedSnapshotRows
+      expectedSnapshotRows / 2
     );
     expect(sqls.filter((sql) => sql.includes("insert into forecast_read_models"))).toHaveLength(
       body.counts.forecastReadModelRows

@@ -21,13 +21,9 @@ describe("forecast clock projection", () => {
     expect(times).toContain("2026-07-10T08:00:00.000Z");
   });
 
-  it("keeps the default horizon to exactly five complete local dates", () => {
+  it("keeps the default horizon to exactly seven complete local dates", () => {
     const timeZone = "America/Los_Angeles";
-    const times = stableHourlyForecastTimes(
-      new Date("2026-07-10T02:53:07.000Z"),
-      120,
-      timeZone
-    );
+    const times = stableHourlyForecastTimes(new Date("2026-07-10T02:53:07.000Z"));
     const localDates = [
       ...new Set(
         times.map((time) =>
@@ -41,27 +37,30 @@ describe("forecast clock projection", () => {
       )
     ];
 
-    expect(times).toHaveLength(120);
+    expect(times).toHaveLength(168);
     expect(localDates).toEqual([
       "2026-07-09",
       "2026-07-10",
       "2026-07-11",
       "2026-07-12",
-      "2026-07-13"
+      "2026-07-13",
+      "2026-07-14",
+      "2026-07-15"
     ]);
   });
 
   it.each([
-    ["normal", "2026-07-10T18:00:00.000Z", "2026-07-15T07:00:00.000Z"],
-    ["spring-forward", "2026-03-08T18:00:00.000Z", "2026-03-13T07:00:00.000Z"],
-    ["fall-back", "2026-11-01T18:00:00.000Z", "2026-11-06T08:00:00.000Z"]
+    ["normal", "2026-07-10T18:00:00.000Z", "2026-07-17T07:00:00.000Z"],
+    ["spring-forward", "2026-03-08T18:00:00.000Z", "2026-03-15T07:00:00.000Z"],
+    ["fall-back", "2026-11-01T18:00:00.000Z", "2026-11-08T08:00:00.000Z"],
+    ["spring-forward on day seven", "2026-03-02T18:00:00.000Z", "2026-03-09T07:00:00.000Z"],
+    ["fall-back on day seven", "2026-10-26T18:00:00.000Z", "2026-11-02T08:00:00.000Z"]
   ])("ends the final %s display interval at the next local midnight", (_label, now, expected) => {
-    const timeZone = "America/Los_Angeles";
     expect(
-      forecastDisplayHorizonEnd(stableHourlyForecastTimes(new Date(now), 120, timeZone), "1h")
+      forecastDisplayHorizonEnd(stableHourlyForecastTimes(new Date(now)), "1h")
     ).toBe(expected);
     expect(
-      forecastDisplayHorizonEnd(stableThreeHourForecastTimes(new Date(now), 120, timeZone), "3h")
+      forecastDisplayHorizonEnd(stableThreeHourForecastTimes(new Date(now)), "3h")
     ).toBe(expected);
   });
 
@@ -80,27 +79,27 @@ describe("forecast clock projection", () => {
     });
     const spring = stableHourlyForecastTimes(
       new Date("2026-03-08T18:00:00.000Z"),
-      120,
+      168,
       timeZone
     );
     const fall = stableHourlyForecastTimes(
       new Date("2026-11-01T18:00:00.000Z"),
-      120,
+      168,
       timeZone
     );
 
-    expect(spring).toHaveLength(23 + 4 * 24);
+    expect(spring).toHaveLength(23 + 6 * 24);
     expect(new Set(spring.map((time) => localDate.format(new Date(time))))).toEqual(
-      new Set(["2026-03-08", "2026-03-09", "2026-03-10", "2026-03-11", "2026-03-12"])
+      new Set(["2026-03-08", "2026-03-09", "2026-03-10", "2026-03-11", "2026-03-12", "2026-03-13", "2026-03-14"])
     );
     expect(
       spring
         .filter((time) => localDate.format(new Date(time)) === "2026-03-08")
         .map((time) => localHour.format(new Date(time)))
     ).not.toContain("02");
-    expect(fall).toHaveLength(25 + 4 * 24);
+    expect(fall).toHaveLength(25 + 6 * 24);
     expect(new Set(fall.map((time) => localDate.format(new Date(time))))).toEqual(
-      new Set(["2026-11-01", "2026-11-02", "2026-11-03", "2026-11-04", "2026-11-05"])
+      new Set(["2026-11-01", "2026-11-02", "2026-11-03", "2026-11-04", "2026-11-05", "2026-11-06", "2026-11-07"])
     );
     expect(
       fall.filter(
@@ -112,16 +111,16 @@ describe("forecast clock projection", () => {
 
     const springThreeHour = stableThreeHourForecastTimes(
       new Date("2026-03-08T18:00:00.000Z"),
-      120,
+      168,
       timeZone
     );
     const fallThreeHour = stableThreeHourForecastTimes(
       new Date("2026-11-01T18:00:00.000Z"),
-      120,
+      168,
       timeZone
     );
-    expect(springThreeHour).toHaveLength(5 * 8);
-    expect(fallThreeHour).toHaveLength(5 * 8);
+    expect(springThreeHour).toHaveLength(7 * 8);
+    expect(fallThreeHour).toHaveLength(7 * 8);
     expect(
       fallThreeHour.filter((time) => localDate.format(new Date(time)) === "2026-11-01")
     ).toHaveLength(8);

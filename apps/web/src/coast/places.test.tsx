@@ -320,6 +320,7 @@ function MapTest({ now = new Date(at) }: { now?: Date }) {
         now={now}
         refresh={0}
         dates={null}
+        tentative={false}
         flags={null}
         picker={null}
       />

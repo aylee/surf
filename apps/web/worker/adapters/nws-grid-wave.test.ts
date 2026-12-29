@@ -54,9 +54,9 @@ describe("NWS coastal-grid wave adapter", () => {
     expect(nwsGridLayerValueAt(testLayer, "2026-07-10T03:00:00Z")).toBeNull();
   });
 
-  it("aligns five days to local 3-hour clock boundaries, including the DST fall-back fold", () => {
-    const times = stableThreeHourForecastTimes(new Date("2026-07-10T02:53:07Z"), 120, "America/Los_Angeles");
-    expect(times).toHaveLength(40);
+  it("aligns seven days to local 3-hour clock boundaries, including the DST fall-back fold", () => {
+    const times = stableThreeHourForecastTimes(new Date("2026-07-10T02:53:07Z"), 168, "America/Los_Angeles");
+    expect(times).toHaveLength(56);
     expect(times[0]).toBe("2026-07-09T07:00:00.000Z");
     const localHour = new Intl.DateTimeFormat("en-US", {
       timeZone: "America/Los_Angeles",
@@ -102,10 +102,10 @@ describe("NWS coastal-grid wave adapter", () => {
   });
 
   it.each([
-    ["normal", "2026-07-01T07:17:00.000Z", "2026-07-06T07:00:00.000Z"],
-    ["spring-forward", "2026-03-08T08:17:00.000Z", "2026-03-13T07:00:00.000Z"],
-    ["fall-back", "2026-11-01T07:17:00.000Z", "2026-11-06T08:00:00.000Z"]
-  ])("keeps the NWS %s source window through the exact fifth local midnight", async (
+    ["normal", "2026-07-01T07:17:00.000Z", "2026-07-08T07:00:00.000Z"],
+    ["spring-forward", "2026-03-08T08:17:00.000Z", "2026-03-15T07:00:00.000Z"],
+    ["fall-back", "2026-11-01T07:17:00.000Z", "2026-11-08T08:00:00.000Z"]
+  ])("keeps the NWS %s source window through the exact seventh local midnight", async (
     _label,
     nowAt,
     horizonEndAt
@@ -118,13 +118,13 @@ describe("NWS coastal-grid wave adapter", () => {
     const outcome = await fetchNwsGridWaveForSpots([getSpotProfile("bolinas")], {
       fetcher,
       now,
-      horizonHours: 120,
+      horizonHours: 168,
       horizonEndAt
     });
 
     expect(outcome.status).toBe("success");
     expect(outcome.metadata.windowEnd).toBe(horizonEndAt);
-    expect(outcome.rows).toHaveLength(40);
+    expect(outcome.rows).toHaveLength(56);
     expect(outcome.rows.at(-1)?.forecastAt).toBe(
       new Date(Date.parse(horizonEndAt) - 3 * 60 * 60 * 1000).toISOString()
     );

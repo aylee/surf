@@ -2,10 +2,15 @@ import { McpServer } from "@modelcontextprotocol/server";
 import {
   CoastDateSchema,
   COAST_TIMEZONE,
+  PRIMARY_SPOT_DAYS,
+  SPOT_FORECAST_DAYS,
+  SWELL_OUTLOOK_DAYS,
   SpotIdSchema,
   type CoastSpot,
   type CoastWindow,
   type ForecastHazard,
+  type SpotId,
+  type SwellOutlook,
 } from "@surf/contracts";
 import {
   morningAnchor,
@@ -27,7 +32,7 @@ import {
 import { createMcpHandler } from "agents/mcp/server";
 import { z } from "zod";
 import { coastalRange, coastDay, type readCoast } from "./coast-read";
-import { localDateForTime } from "./time";
+import { localDateForTime, localDatePlusDays } from "./time";
 import { boundedBody } from "./request-body";
 import { minuteBudget } from "./request-limit";
 import {
@@ -88,6 +93,7 @@ type Format = "full" | "brief";
 export type ForecastReader = (
   options: Omit<Parameters<typeof readCoast>[0], "db">,
 ) => ReturnType<typeof readCoast>;
+export type SwellReader = (spotId: SpotId, now: Date) => Promise<SwellOutlook | null>;
 const timeInput = {
   verbosity: verbosityInput,
   format: z
@@ -102,7 +108,7 @@ const timeInput = {
       (value) => Date.parse(value) % HOUR_MS === 0,
       "Use an ISO timestamp with an offset on the hour",
     )
-    .describe("Start time with an explicit UTC offset, for example 2026-12-23T09:00:00-08:00"),
+    .describe("ISO timestamp on the hour with an explicit UTC offset. Choose a Pacific date in list_spots.spotDates. Days 6 and 7 are tentative."),
   hours: z
     .number()
     .int()
@@ -132,6 +138,20 @@ function evidenceTable() {
 function delayed(spot: Pick<CoastSpot, "status" | "alertCheck">) {
   return spot.status !== "available" || spot.alertCheck?.status !== "succeeded" ||
     spot.alertCheck.freshness === "late";
+}
+
+// A published hour can carry only a tide prediction at the end of a run.
+// Count usable fields independently, even when every row exists.
+function freshHours(windows: Map<string, CoastWindow>, timestamps: string[]) {
+  const counts = { waveHeight: 0, wind: 0, tide: 0 };
+  for (const at of timestamps) {
+    const w = windows.get(at);
+    if (!w) continue;
+    if (w.sourceStatus.wave === "fresh" && w.waveHeightFt !== null) counts.waveHeight++;
+    if (w.sourceStatus.wind === "fresh" && w.windSpeedKt !== null && w.windDirectionDeg !== null) counts.wind++;
+    if (w.sourceStatus.tide === "fresh" && w.tideFt !== null) counts.tide++;
+  }
+  return counts;
 }
 
 function selectionUrl(
@@ -215,14 +235,27 @@ async function archive(asset: Fetcher, origin: string) {
   return (cached = readMornings(bytes, await crypto.subtle.digest("SHA-256", bytes)));
 }
 
-function createSurfServer(read: ForecastReader, origin: string, now: Date, asset: Fetcher, observe: ResultObserver, submit: FeedbackSink) {
+function createSurfServer(
+  read: ForecastReader, origin: string, now: Date, asset: Fetcher, observe: ResultObserver,
+  submit: FeedbackSink, readSwell?: SwellReader,
+) {
   const { success, refusal } = toolResults(observe);
   const replayBefore = new Date(Math.floor(now.getTime() / HOUR_MS) * HOUR_MS).toISOString();
+  const today = localDateForTime(now.toISOString(), COAST_TIMEZONE);
+  const through = localDatePlusDays(today, SPOT_FORECAST_DAYS - 1);
+  const tentativeFrom = localDatePlusDays(today, PRIMARY_SPOT_DAYS);
+  const dateNotice = (date: string) => date < tentativeFrom ? {} : {
+    tentative: true,
+    caveat: "Days 6 and 7 are tentative. Coverage varies by break and hour. Recheck closer to the day.",
+  };
+  const dateLabel = (date: string) => date + " PT" + (date >= tentativeFrom ? " · Tentative" : "");
   const server = new McpServer(
-    { name: "surf", version: "3.5.0" },
+    { name: "surf", version: "3.6.0" },
     {
       instructions:
-        "Use public deterministic forecast samples for surf planning. Missing samples and stale checks indicate uncertainty. Use brief for planning. Use verbosity minimal only if you read structuredContent. It rounds displayed measurements after filtering. Use find_windows for strict limits. Hours before replayBefore are model estimates and can differ from observations and the original forecast. Nearshore and proxy heights are significant wave heights. A null alert end is unknown. A shoreZone marks the adjacent land point. Its alert check covers that point and the marine point. Check official NWS coverage for warning boundaries. " + feedbackHint,
+        "Use public forecast samples for surf planning. Spot forecasts cover up to seven Pacific dates. Days 6 and 7 are tentative. Check freshHours, missing samples and stale checks. " +
+        "Use get_swell_outlook for 16 days of offshore trends. Avoid inferring breaking heights or session times from offshore peaks. " +
+        "Use brief for planning. Use verbosity minimal only if you read structuredContent. It rounds displayed measurements after filtering. Use find_windows for strict limits. Hours before replayBefore are model estimates and can differ from observations and the original forecast. Nearshore and proxy heights are significant wave heights. A null alert end is unknown. A shoreZone marks the adjacent land point. Its alert check covers that point and the marine point. Check official NWS coverage for warning boundaries. " + feedbackHint,
     },
   );
   server.registerTool(
@@ -230,7 +263,7 @@ function createSurfServer(read: ForecastReader, origin: string, now: Date, asset
     {
       title: "Find NorCal surf spots",
       description:
-        "List forecast spots or search their names, IDs, and aliases before requesting a forecast.",
+        "Find break IDs and the Pacific spot forecast date range. Coverage varies by break and hour.",
       annotations: readOnly,
       inputSchema: z.strictObject({
         verbosity: verbosityInput,
@@ -247,6 +280,7 @@ function createSurfServer(read: ForecastReader, origin: string, now: Date, asset
         ),
       );
       return success({
+        spotDates: { from: today, through, tentativeFrom, timezone: COAST_TIMEZONE },
         spots: matches.slice(offset, offset + limit).map((spot) => ({
           spotId: spot.id,
           name: spot.name,
@@ -262,15 +296,11 @@ function createSurfServer(read: ForecastReader, origin: string, now: Date, asset
     },
   );
 
-  const today = localDateForTime(now.toISOString(), COAST_TIMEZONE);
-  const lastDate = new Date(Date.parse(today + "T12:00:00Z") + 96 * HOUR_MS)
-    .toISOString()
-    .slice(0, 10);
-  const outsideDates = (date: string) => date < today || date > lastDate;
+  const outsideDates = (date: string) => date < today || date > through;
   const outsideDatesError = () =>
     refusal(
       "outside_forecast_dates",
-      "Choose a time from today through the next four Pacific calendar dates.",
+      `Choose a Pacific date from ${today} through ${through}. Days 6 and 7 are tentative. For longer offshore trends use get_swell_outlook.`,
     );
 
   async function forecast(spotIds: string[], at: string, hours: number, format: Format, verbosity: Verbosity) {
@@ -299,21 +329,16 @@ function createSurfServer(read: ForecastReader, origin: string, now: Date, asset
       });
       const timestamps = day.hours.filter((time) => time >= range.startAt && time < range.endAt);
       const notices = noticesFor(verbosity);
-      const options = {
-        verbosity,
-        summary: date + " PT · " + spotIds.length + " breaks × " + hours + "h · Check alerts and gaps",
-        degraded: coast.spots.some((spot) => delayed(spot) || spot.windows.length < timestamps.length ||
-          spot.windows.some((w) => w.sourceStatus.wave !== "fresh" || w.sourceStatus.wind !== "fresh")),
-      };
       const summary = () => [
-        `${date} · See structuredContent for evidence.`,
-        ...coast.spots.map(
+        `${dateLabel(date)} · See structuredContent for evidence.`,
+        ...forecast.spots.map(
           (spot) =>
-            `${getSpotProfile(spot.spotId).name} · ${spot.windows.length}/${timestamps.length} samples`,
+            `${spot.name} · ${spot.samples.filter((s) => s.sample).length}/${hours} samples`,
         ),
       ].join("\n");
       const forecast = {
         date,
+        ...dateNotice(date),
         timezone: COAST_TIMEZONE,
         interval: "1h",
         replayBefore,
@@ -334,6 +359,7 @@ function createSurfServer(read: ForecastReader, origin: string, now: Date, asset
             name: profile.name,
             offshoreWindFromDeg: profile.offshoreWindFromDeg,
             status: spot.status,
+            freshHours: freshHours(windows, timestamps),
             generationId: spot.generationId,
             generatedAt: spot.generatedAt,
             link: selectionUrl(origin, spot.spotId, range.startAt, spot.generatedAt),
@@ -397,6 +423,12 @@ function createSurfServer(read: ForecastReader, origin: string, now: Date, asset
             })),
           }),
         ),
+      };
+      const options = {
+        verbosity,
+        summary: dateLabel(date) + " · " + spotIds.length + " breaks × " + hours + "h · Check freshHours and alerts",
+        degraded: forecast.spots.some((s) => delayed(s) ||
+          s.freshHours.waveHeight < hours || s.freshHours.wind < hours),
       };
       if (!full) return success(brief, options);
       // Large comparisons must still include facts, gaps and alert timing
@@ -466,6 +498,60 @@ function createSurfServer(read: ForecastReader, origin: string, now: Date, asset
     ({ spotIds, at, hours, format, verbosity }) => forecast(spotIds, at, hours, format, verbosity),
   );
   server.registerTool(
+    "get_swell_outlook",
+    {
+      title: "Check the 16-day offshore swell outlook",
+      description:
+        "Read NOAA GFS-Wave swell peaks at the break’s representative offshore station for 16 Pacific dates starting today. Use for broad trends only. Use find_windows for surf sessions.",
+      annotations: readOnly,
+      inputSchema: z.strictObject({ spotId: spotIdInput, verbosity: verbosityInput }),
+    },
+    async ({ spotId, verbosity }) => {
+      const unavailable = () => refusal(
+        "swell_outlook_unavailable",
+        "The offshore swell outlook is unavailable for this break. Try again later. Use get_spot_forecast for nearshore conditions.",
+      );
+      try {
+        const outlook = await readSwell?.(spotId, now);
+        if (!outlook || outlook.spotId !== spotId || outlook.days.length !== SWELL_OUTLOOK_DAYS ||
+            outlook.days.some((day, index) => day.date !== localDatePlusDays(today, index))) return unavailable();
+        const missing = outlook.days.filter((d) => d.samples === 0).length;
+        const partial = outlook.days.filter((d) => d.samples > 0 && d.samples < d.expectedSamples).length;
+        // A fresh cycle can start or end mid-day in Pacific time. Report
+        // those partial dates, and flag missing hours inside the model run.
+        const start = Date.parse(outlook.validFrom);
+        const end = Date.parse(outlook.validThrough);
+        const degraded = outlook.freshness === "late" || outlook.days.some((day) => {
+          if (!day.samples) return true;
+          if (day.samples === day.expectedSamples) return false;
+          return day.samples !== coastDay(day.date).hours.filter((at) => {
+            const time = Date.parse(at);
+            return time >= start && time <= end;
+          }).length;
+        });
+        const base = new URL("/", origin);
+        base.search = new URLSearchParams({ spot: spotId, view: "graph" }).toString();
+        return success({
+          ...outlook,
+          link: base.href + "&outlook=" + today,
+          dayLinkTemplate: base.href + "&outlook={date}",
+          units: { height: "ft", period: "s", direction: "degrees true, coming from" },
+          interpretation:
+            "The station represents offshore conditions for this break. Each peak is the largest listed component sampled that Pacific day without a probable local wind flag. " +
+            "Zero samples means missing data. A positive count below expectedSamples means partial coverage. swellSamples counts samples with a separate swell. With samples, a null peak means none was identified. " +
+            "Use peak.at only as the model sample time. It cannot predict breaking heights or tell you when to surf. Uncertainty grows farther out.",
+        }, {
+          verbosity,
+          summary: `${spotId} · ${outlook.stationId} ${outlook.stationName} · ${outlook.source} (${outlook.freshness}) · ` +
+            `${outlook.days.length} Pacific days · ${missing} missing, ${partial} partial · Offshore swell · Bearings show origin · Less certain farther out`,
+          degraded,
+        });
+      } catch {
+        return unavailable();
+      }
+    },
+  );
+  server.registerTool(
     "similar_mornings",
     {
       title: "Compare similar historical swells",
@@ -505,6 +591,7 @@ function createSurfServer(read: ForecastReader, origin: string, now: Date, asset
         const { days, years, points } = matchedMornings(await archive(asset, origin), anchor);
         return success({
           spotId,
+          ...dateNotice(date),
           at: range.startAt,
           replayBefore,
           generatedAt: row.generatedAt,
@@ -554,7 +641,7 @@ function createSurfServer(read: ForecastReader, origin: string, now: Date, asset
               stats,
             };
           }),
-        }, { verbosity, summary: days.length + " matching 7 am CDIP reconstructions" });
+        }, { verbosity, summary: dateLabel(date) + " · " + days.length + " matching 7 am CDIP reconstructions" });
       } catch {
         return refusal(
           "history_unavailable",
@@ -581,7 +668,7 @@ function createSurfServer(read: ForecastReader, origin: string, now: Date, asset
           .describe(
             "Omit to search all breaks. If the result is too large, retry with smaller groups.",
           ),
-        date: CoastDateSchema.describe("YYYY-MM-DD, today through the next four Pacific dates"),
+        date: CoastDateSchema.describe("YYYY-MM-DD, today through the next six Pacific dates. Days 6 and 7 are tentative."),
         minimumHours: limits.shape.duration.default(sessionDefaults.duration),
         waveAtLeastFt: limits.shape.minimum.default(sessionDefaults.minimum),
         waveBelowFt: limits.shape.size
@@ -625,6 +712,7 @@ function createSurfServer(read: ForecastReader, origin: string, now: Date, asset
           const { spotId, status, generationId, generatedAt, alertCheck, sunPhases } = spot;
           const profile = getSpotProfile(spotId);
           const scan = daylightSessions(spot, profile.offshoreWindFromDeg, date, slots, now, filters);
+          const unavailable = !scan || (!scan.checked && scan.gaps.length > 0);
           const alerts = notices.at(spot);
           return {
             spotId,
@@ -635,7 +723,7 @@ function createSurfServer(read: ForecastReader, origin: string, now: Date, asset
             alertCheck,
             ...alerts.fields,
             sunPhases,
-            coverage: !scan
+            coverage: unavailable
               ? "unavailable"
               : scan.gaps.length
                 ? "partial"
@@ -643,8 +731,8 @@ function createSurfServer(read: ForecastReader, origin: string, now: Date, asset
                   ? "complete"
                   : "no_full_hours_left",
             checkedHours: scan?.checked ?? 0,
-            longestMatchHours: scan?.longestMatchHours ?? null,
-            excludedHours: scan?.excludedHours ?? null,
+            longestMatchHours: unavailable ? null : scan.longestMatchHours,
+            excludedHours: unavailable ? null : scan.excludedHours,
             unusableHours: scan?.gaps.map(iso) ?? [],
             windows:
               scan?.sessions.map(({ start, end, samples, gust }) => {
@@ -679,6 +767,7 @@ function createSurfServer(read: ForecastReader, origin: string, now: Date, asset
         const matches = spots.reduce((count, spot) => count + spot.windows.length, 0);
         return success({
           date,
+          ...dateNotice(date),
           timezone: COAST_TIMEZONE,
           asOf: now.toISOString(),
           criteria,
@@ -691,7 +780,7 @@ function createSurfServer(read: ForecastReader, origin: string, now: Date, asset
           spots,
         }, {
           verbosity,
-          summary: date + " PT · " + matches + " windows across " + spots.length + " breaks · Check alerts and gaps",
+          summary: dateLabel(date) + " · " + matches + " windows across " + spots.length + " breaks · Check alerts and gaps",
           degraded: spots.some((s) => delayed(s) || s.coverage === "partial" || s.coverage === "unavailable"),
         });
       } catch {
@@ -743,6 +832,7 @@ export async function serveSurfMcp(
   asset: Fetcher,
   observe?: (event: McpObservation) => void,
   submit: FeedbackSink = recordFeedback,
+  readSwell?: SwellReader,
 ): Promise<Response> {
   const now = new Date();
   let method: McpObservation["method"] = "unknown";
@@ -826,7 +916,7 @@ export async function serveSurfMcp(
     const server = createSurfServer(read, url.origin, now, asset, (outcome, size) => {
       result = { outcome, size };
       report();
-    }, submit);
+    }, submit, readSwell);
     server.server.onclose = () => {
       closed = true;
       report();

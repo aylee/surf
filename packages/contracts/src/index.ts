@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { PRIMARY_SPOT_DAYS } from "./horizons.ts";
 
 export const SourceCapabilitySchema = z.enum([
   "forecast_wave_offshore",
@@ -537,7 +538,7 @@ export const ForecastResponseSchema = z
     hazards: z.array(ForecastHazardSchema).max(50).optional(),
     alertCheck: AlertCheckSchema.optional(),
     sunPhases: z.array(SunPhasesSchema).optional(),
-    recommendations: z.array(ForecastRecommendationWindowSchema).max(10).optional(),
+    recommendations: z.array(ForecastRecommendationWindowSchema).max(2 * PRIMARY_SPOT_DAYS).optional(),
     issueDelta: ForecastIssueDeltaSchema.nullable().optional()
   })
   .superRefine((response, context) => {
@@ -670,7 +671,9 @@ export const SurfAnalysisResponseV3Schema = z.discriminatedUnion("status", [
 
 export type SurfAnalysisResponseV3 = z.infer<typeof SurfAnalysisResponseV3Schema>;
 
+export * from "./horizons.ts";
 export * from "./freshness.ts";
 export * from "./coast.ts";
 export * from "./buoys.ts";
 export * from "./ocean.ts";
+export * from "./swell-outlook.ts";

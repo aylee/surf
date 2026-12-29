@@ -110,6 +110,7 @@ type Props = {
   favorites: string[];
   toggle: (id: string) => void;
   dates: ReactNode;
+  tentative: boolean;
   picker: ReactNode;
   flags: ReactNode;
   returnNow?: ReactNode;
@@ -416,6 +417,7 @@ function CoastMap({
   favorites,
   toggle,
   dates,
+  tentative,
   picker,
   flags,
   returnNow,
@@ -596,7 +598,9 @@ function CoastMap({
       ) : (
         <section className="side" aria-label="Breaks">
           <div className="hero" style={{ "--photo": "url(" + artFor(spot) + ")" } as CSSProperties}>
-            <div className="area">{area(spot)} · California</div>
+            <div className={tentative ? "area tentative" : "area"}>
+              {area(spot)} · {tentative ? "Tentative" : "California"}
+            </div>
             {picker}
             <div className="heroFacts">
               <b>

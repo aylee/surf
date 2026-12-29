@@ -3,7 +3,9 @@ import { z } from "zod";
 import { minuteBudget } from "./request-limit";
 import { surfaceFields } from "./telemetry";
 
-export const forecastTools = ["list_spots", "get_spot_forecast", "compare_spots", "find_windows", "similar_mornings"] as const;
+export const forecastTools = [
+  "list_spots", "get_spot_forecast", "compare_spots", "find_windows", "similar_mornings", "get_swell_outlook",
+] as const;
 export const feedbackLimit = minuteBudget(2, 12);
 export const feedbackHint = "Use send_feedback once at task end for a missing tool, misleading result or workaround. Skip routine retries and valid empty searches.";
 

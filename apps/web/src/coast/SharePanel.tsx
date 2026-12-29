@@ -166,6 +166,7 @@ export function SharePanel({
         {session
           ? "The link rechecks this window and its filters against the latest forecast."
           : "The link opens the latest " + (local ? "public " : "") + "forecast for this hour."}
+        {choice.outlook && " It also opens the offshore swell outlook for " + dayLabel(Date.parse(choice.outlook + "T12:00Z")) + "."}
         {card && " The illustrated card captures " + clock(choice.at, true) + " only."}
       </p>
       <details>
@@ -185,6 +186,13 @@ export function SharePanel({
             ") with two nearby breaks for up to six hours starting " +
             at +
             ". Split calls at Pacific midnight. Give the daylight hours if any, wind, surf estimates, swell, tide, alerts and uncertainty. Flag missing data and link the hours in Pacific time."
+          }
+        />
+        <CopyValue
+          label="Copy outlook question"
+          value={
+            "Use Surf get_swell_outlook for " + spot.id +
+            ". Compare the next two weekends by offshore swell height, period and direction. Flag missing hours and forecast uncertainty. Link each day and keep offshore swell separate from surf at the break."
           }
         />
         {catalogPoint(spot) && (

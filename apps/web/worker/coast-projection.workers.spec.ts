@@ -32,7 +32,8 @@ function publish(spotId: string, date: string | string[], issued: Date, wind: nu
   };
   if (padding) {
     const bytes = new TextEncoder().encode(JSON.stringify(hourly)).length;
-    expect(bytes).toBeGreaterThan(500_000);
+    // A second copy of this document would exceed D1's row ceiling.
+    expect(bytes).toBeGreaterThan(1_000_000);
     expect(bytes).toBeLessThan(MAX_FORECAST_READ_MODEL_BYTES);
   }
   return persistForecastMaterialization({
@@ -78,12 +79,34 @@ it.each(["2027-03-14", "2027-11-07"])("keeps aligned hours through a mixed rollo
   expect((await compare(date, newer, 1)).health.invalidSpots).toBe(1);
   await db.prepare("delete from forecast_read_models where interval='1h' and spot_id='linda-mar'").run();
   expect((await compare(date, newer, 0)).health.missingSpots).toBe(1);
-  // Only the invalidated row remains until the next publication. It never
-  // matches the index, and removing the parent also removes its derived rows.
+  // The trigger has evicted Bolinas, and deleting the other parent cascades.
   expect(await db.prepare("select spot_id from coast_days").all().then(r => r.results))
-    .toEqual([{ spot_id: "bolinas" }]);
+    .toEqual([]);
   await db.prepare("delete from forecast_read_models where interval='1h' and spot_id='bolinas'").run();
   expect(await db.prepare("select count(*) as n from coast_days").first("n")).toBe(0);
+});
+
+it("serves mixed five- and seven-date publications and keeps the old reader's fallback", async () => {
+  const dates = [2, 3, 4, 5, 6, 7, 8].map((day) => "2028-01-0" + day);
+  const now = new Date(coastDay(dates[0]!).startAt);
+  expect((await publish("linda-mar", dates.slice(0, 5), now, 6)).errors).toEqual([]);
+  await db.prepare(`update forecast_read_models set coast_input = forecast_json
+    where spot_id = 'linda-mar' and interval = '1h'`).run();
+  expect((await publish("bolinas", dates, now, 8)).errors).toEqual([]);
+  expect((await compare(dates[4]!, now, 2)).health.missingSpots).toBe(0);
+  const { spots, health } = await compare(dates[6]!, now, 1);
+  expect(health.missingSpots).toBe(1);
+  expect(spots[0]).toMatchObject({ status: "missing", windows: [] });
+  expect(spots[1]?.windows).toHaveLength(24);
+  // Old readers only select the exact-copy entry, then project the other
+  // full document in SQL. compare() above checks that result is identical.
+  const legacy = await db.prepare(`select spot_id from forecast_read_models indexed by current_coast_inputs
+    where interval = '1h' and coast_input = forecast_json`).all();
+  expect(legacy.results).toEqual([{ spot_id: "linda-mar" }]);
+  const newer = new Date(+now + hour);
+  expect((await publish("linda-mar", dates, newer, 12)).errors).toEqual([]);
+  expect((await compare(dates[6]!, newer, 2)).spots[0]?.windows[0]?.windSpeedKt).toBe(12);
+  expect(await db.prepare("select count(*) as n from coast_days").first("n")).toBe(14);
 });
 
 it("preserves the original number at a strict filter boundary on both read paths", async () => {
@@ -122,8 +145,8 @@ it("rolls back the entire publication when a day insert fails", async ({ onTestF
   expect((await compare(date, now, 1)).spots[1]?.windows[0]?.windSpeedKt).toBe(7);
 });
 
-it("serves all five Pacific dates from a full coast of production-sized documents", async () => {
-  const dates = [2, 3, 4, 5, 6].map((day) => "2028-01-0" + day);
+it("serves all seven Pacific dates from a full coast of production-sized documents", async () => {
+  const dates = [2, 3, 4, 5, 6, 7, 8].map((day) => "2028-01-0" + day);
   const now = new Date(coastDay(dates[0]!).startAt);
   const ids = NORCAL_SPOTS.map((spot) => spot.id);
   for (const spot of NORCAL_SPOTS) {
@@ -131,10 +154,12 @@ it("serves all five Pacific dates from a full coast of production-sized document
       values (?, ?, 'norcal', ?, ?, ?, '{}')`)
       .bind(spot.id, spot.name, spot.lat, spot.lon, spot.timezone).run();
     // Heavy non-public fields must stay in the original model only.
-    expect((await publish(spot.id, dates, now, 8, "synthetic".repeat(375))).errors).toEqual([]);
+    expect((await publish(spot.id, dates, now, 8, "synthetic".repeat(600))).errors).toEqual([]);
   }
   const count = await db.prepare("select count(*) as n from coast_days where samples not like '%synthetic%'").first("n");
   expect(count).toBe(dates.length * ids.length);
+  expect(await db.prepare(`select max(length(cast(forecast_json as blob)) + length(coast_input)) as n
+    from forecast_read_models where interval = '1h'`).first("n")).toBeLessThan(2_000_000);
   for (const date of dates) {
     const reports: CoastHealth[] = [];
     const { coast } = await readCoast({ db, date, now, spotIds: ids, observe: (r) => reports.push(r) });

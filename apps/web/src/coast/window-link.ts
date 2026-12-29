@@ -33,7 +33,7 @@ export function readSession(query: URLSearchParams, slots: number[]): LinkedSess
   const keys = ["spot", "issue", "at", "start", "end", ...Object.keys(limits.shape)];
   if (
     keys.some((key) => query.getAll(key).length !== 1) ||
-    ["date", "view", "interval", "compare", "swell"].some((key) => query.getAll(key).length > 1) ||
+    ["date", "view", "interval", "compare", "swell", "outlook"].some((key) => query.getAll(key).length > 1) ||
     !SpotIdSchema.safeParse(query.get("spot")).success
   ) return;
   const time = (key: string) => {

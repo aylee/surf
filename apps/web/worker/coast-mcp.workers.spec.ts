@@ -8,7 +8,7 @@ import { SELF } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { coastDay } from "./coast-read";
 import { persistForecastMaterialization } from "./forecast-read-model";
-import { localDateForTime, solarPhasesForDates } from "./time";
+import { localDateForTime, localDatePlusDays, solarPhasesForDates } from "./time";
 
 const ORIGIN = "https://surf.example.com";
 const PROVIDER_TEXT = "Test provider prose that must stay in the forecast UI.";
@@ -151,6 +151,28 @@ async function rpcMessage(response: Response): Promise<Record<string, any>> {
 }
 
 describe("coast and MCP public reads in workerd", () => {
+  it("reads the same independent station cycle on HTTP and MCP with no provider fallback", async () => {
+    const url = ORIGIN + "/api/swell-outlook/";
+    const spotId = "obsf-north";
+    const read = async () => (await rpcMessage(await rpc("tools/call", {
+      name: "get_swell_outlook", arguments: { spotId }
+    }))).result;
+    await env.DB.prepare("delete from swell_outlooks where station_id = '46026'").run();
+    expect((await SELF.fetch(url + "other")).status).toBe(404);
+    expect((await SELF.fetch(url + spotId)).status).toBe(503);
+    expect((await read()).structuredContent.code).toBe("swell_outlook_unavailable");
+    const now = new Date();
+    const cycle = new Date((Math.floor(+now / (6 * HOUR_MS)) - 1) * 6 * HOUR_MS).toISOString();
+    await env.DB.prepare("insert into swell_outlooks values ('46026', ?, ?, ?)")
+      .bind(cycle, now.toISOString(), JSON.stringify(Array(385).fill({ heightFt: 5, periodSec: 12, directionDeg: 276 }))).run();
+    const response = await SELF.fetch(url + spotId);
+    expect(response.status).toBe(200);
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
+    const api = await response.json<{ days: unknown[] }>();
+    expect(api.days).toHaveLength(16);
+    expect((await read()).structuredContent).toMatchObject(api);
+  });
+
   it("shares only verified point power across held hours and both MCP formats", async ({ onTestFinished }) => {
     const now = new Date();
     const spotId = "jacks";
@@ -430,8 +452,11 @@ describe("coast and MCP public reads in workerd", () => {
     expect(initialize.result.instructions).toContain("Hours before replayBefore are model estimates");
     const discovery = await rpcMessage(await rpc("tools/list"));
     expect(discovery.result.tools.map(({ name }: { name: string }) => name).sort()).toEqual([
-      "compare_spots", "find_windows", "get_spot_forecast", "list_spots", "send_feedback", "similar_mornings"
+      "compare_spots", "find_windows", "get_spot_forecast", "get_swell_outlook", "list_spots", "send_feedback", "similar_mornings"
     ]);
+    const tool = (name: string) => discovery.result.tools.find((t: { name: string }) => t.name === name);
+    expect(tool("get_swell_outlook").annotations.readOnlyHint).toBe(true);
+    expect(tool("send_feedback").inputSchema.properties.tool_name.enum).toContain("get_swell_outlook");
     const search = await rpcMessage(await rpc("tools/call", {
       name: "list_spots",
       arguments: { query: "linda mar", limit: 1 }
@@ -770,6 +795,73 @@ describe("coast and MCP public reads in workerd", () => {
       const reply=await run({...args,...change});
       expect(Boolean(reply.error||reply.result?.isError)).toBe(true);
     }
+  });
+
+  it("keeps days 6 and 7 tentative and distinguishes a usable window from field gaps and older coverage", async () => {
+    const now = new Date();
+    const today = localDateForTime(now.toISOString(), "America/Los_Angeles");
+    const fifth = localDatePlusDays(today, 4);
+    const sixth = localDatePlusDays(today, 5);
+    const seventh = localDatePlusDays(today, 6);
+    const eighth = localDatePlusDays(today, 7);
+    const tool = async (name: string, args: object) =>
+      (await rpcMessage(await rpc("tools/call", { name, arguments: args }))).result;
+    expect((await tool("list_spots", {})).structuredContent.spotDates).toEqual({
+      from: today, tentativeFrom: sixth, through: seventh, timezone: "America/Los_Angeles",
+    });
+    const spotIds = ["obsf-south", "obsf-central"];
+    const [spotId, older] = spotIds;
+    const oldAt = coastDay(fifth).hours[10]!;
+    await publishAt(now, [oldAt], older);
+    const last = await tool("get_spot_forecast", { spotId: older, at: oldAt });
+    expect(last.structuredContent.tentative).toBeUndefined();
+    expect(last.structuredContent.spots[0].status).toBe("available");
+    const sixthDay = await tool("get_spot_forecast", { spotId: older, at: coastDay(sixth).hours[10] });
+    expect(sixthDay.structuredContent).toMatchObject({
+      tentative: true, spots: [{ status: "missing", samples: [{ sample: null }] }],
+    });
+    const slots = coastDay(seventh).hours.slice(10, 14);
+    const at = slots[0]!;
+    await publishAt(now, slots.slice(0, 3), spotId, (time) => ({
+      waveHeightFt: time === slots[2] ? null : 3.1,
+      windSpeedKt: time === slots[2] ? null : 6,
+      windDirectionDeg: time === slots[2] ? null : 90,
+      surfaceCondition: time === slots[2] ? "unknown" : "clean",
+      tideFt: 1.5,
+      sourceFreshness: (["forecast_wave_nearshore", "wind", "tide"] as const).map((capability) => ({
+        capability, sourceId: "test", sourceRunId: "test", updatedAt: now.toISOString(),
+        freshnessMinutes: 0, status: "fresh", expectedCadenceMinutes: 60, graceMinutes: 60,
+      })),
+    }));
+    for (const verbosity of ["standard", "minimal"]) {
+      const reply = await tool("compare_spots", { spotIds, at, hours: 4, format: "brief", verbosity });
+      expect(reply.structuredContent).toMatchObject({
+        date: seventh, tentative: true, caveat: expect.stringMatching(/tentative/),
+        spots: [
+          { spotId, freshHours: { waveHeight: 2, wind: 2, tide: 3 }, samples: [
+            { sample: { waveHeightFt: 3.1 } }, { sample: { windSpeedKt: 6 } },
+            { sample: { waveHeightFt: null, windSpeedKt: null, tideFt: 1.5 } }, { sample: null },
+          ] },
+          { spotId: older, status: "missing", freshHours: { waveHeight: 0, wind: 0, tide: 0 } },
+        ],
+      });
+      expect(reply.content[0].text).toMatch(/tentative/i);
+      const scan = await tool("find_windows", { spotIds, date: seventh, verbosity });
+      expect(scan.structuredContent).toMatchObject({
+        tentative: true, spots: [
+          { coverage: "partial", checkedHours: 2, windows: [{ startAt: at, endAt: slots[2] }] },
+          { coverage: "unavailable", windows: [] },
+        ],
+      });
+      expect(new URL(scan.structuredContent.spots[0].windows[0].link).searchParams.get("at")).toBe(at);
+    }
+    const edge = coastDay(seventh).hours.at(-1);
+    expect((await tool("similar_mornings", { spotId: "bolinas", at: edge })).structuredContent.code).toBe("no_point_match");
+    expect((await tool("get_spot_forecast", { spotId, at: edge, hours: 2 })).structuredContent.code)
+      .toBe("crosses_pacific_midnight");
+    expect((await tool("get_spot_forecast", { spotId, at: coastDay(eighth).startAt })).structuredContent.code)
+      .toBe("outside_forecast_dates");
+    expect((await tool("find_windows", { date: eighth })).structuredContent.code).toBe("outside_forecast_dates");
   });
 
   it("asks a text-only client to split a busy day instead of silently dropping notices", async () => {

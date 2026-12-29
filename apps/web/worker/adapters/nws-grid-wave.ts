@@ -3,7 +3,7 @@ import type { NorcalSpotProfile } from "@surf/forecast-core";
 import type { AdapterOutcome, AdapterStatus, SourceCaveat, SourceFetch } from "./types";
 import { combineStatus, errorMessage } from "./types";
 import { PUBLIC_FEED_USER_AGENT } from "./http";
-import { stableThreeHourForecastTimes, threeHourValidityFor } from "../time";
+import { DISPLAY_HORIZON_HOURS, stableThreeHourForecastTimes, threeHourValidityFor } from "../time";
 
 export const NWS_GRID_WAVE_SOURCE_ID = "nws:mtr-grid-wave";
 // The MTR coastal marine grid's `properties.updateTime` advances with office
@@ -419,7 +419,7 @@ export async function fetchNwsGridWaveForSpots(
 ): Promise<AdapterOutcome<NwsGridWaveForecastRow, NwsGridWaveMetadata>> {
   const fetcher = options.fetcher ?? globalThis.fetch.bind(globalThis);
   const now = options.now ?? new Date();
-  const horizonHours = options.horizonHours ?? 120;
+  const horizonHours = options.horizonHours ?? DISPLAY_HORIZON_HOURS;
   const horizonEndMs = options.horizonEndAt === undefined
     ? null
     : Date.parse(options.horizonEndAt);

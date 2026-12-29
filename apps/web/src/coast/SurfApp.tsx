@@ -13,6 +13,7 @@ import {
   Camera,
   ChevronRight,
 } from "lucide-react";
+import { SWELL_OUTLOOK_DAYS } from "@surf/contracts";
 import { trackView } from "../telemetry";
 import { useCoast } from "./useCoast";
 import { Table } from "./Table";
@@ -22,6 +23,7 @@ import { powerReading } from "./Charts";
 import { WindowSummary } from "./WindowSummary";
 import { Forecast } from "./Forecast";
 import { Outlook } from "./Outlook";
+import { SwellOutlook } from "./SwellOutlook";
 import { artFor } from "./field";
 import { clock } from "./model";
 import { dayLabel, floored } from "./timetable";
@@ -34,6 +36,7 @@ import {
   area,
   resolveBreak,
   forecastDates,
+  tentative,
   moveDay,
   readSelection,
   selectionUrl,
@@ -138,6 +141,7 @@ export function SurfApp() {
   const lastWrite = useRef(-Infinity);
   const go = (change: Partial<Selection>, push = false) => {
     const s = { ...choice, ...change };
+    if (s.compare || s.view === "atlas") delete s.outlook;
     if (change.at != null) followClock(false);
     if (s.at !== choice.at) s.unavailable = false;
     if ((s.spot !== choice.spot || s.date !== choice.date) && !change.session) {
@@ -222,6 +226,7 @@ export function SurfApp() {
       choose((c) => ({
         ...c,
         issue: match ? c.issue : undefined,
+        outlook: match ? c.outlook : undefined,
         session: match ? c.session : undefined,
         spot: match?.id ?? catalog.find((s) => s.id === "obsf-north")?.id ?? catalog[0]!.id,
       }));
@@ -244,6 +249,7 @@ export function SurfApp() {
       const delay = 360 - (performance.now() - lastWrite.current);
       const prior = new URLSearchParams(location.search);
       prior.set("at", new Date(choice.at).toISOString());
+      if (choice.outlook && prior.has("outlook")) prior.set("outlook", choice.outlook);
       if (delay > 0 && "?" + prior === url && marker === surfNotice) {
         queued.current = replace;
         const flush = () => {
@@ -530,6 +536,16 @@ export function SurfApp() {
         {slots.length <= 24 && <span> · PT</span>}
       </span>
       {returnNow}
+      {forecast && (
+        <button
+          className="outlook-toggle"
+          aria-expanded={!!choice.outlook}
+          title="Daily swell at the offshore model point"
+          onClick={() => go({ outlook: choice.outlook ? undefined : date })}
+        >
+          {SWELL_OUTLOOK_DAYS}-day swell <ChevronDown size={16} aria-hidden />
+        </button>
+      )}
     </div>
   );
   const alerts = (b: Break, t: number) => show({ id: b.spot.id, t });
@@ -556,6 +572,7 @@ export function SurfApp() {
                 dates,
                 picker,
                 flags,
+                tentative: tentative(days.indexOf(date)),
                 refresh,
                 now,
                 returnNow,
@@ -647,6 +664,15 @@ export function SurfApp() {
                         </button>
                       )}
                     </div>
+                    {choice.outlook && choice.spot === spot.id && (
+                      <SwellOutlook
+                        key={today}
+                        spotId={spot.id}
+                        date={choice.outlook}
+                        {...{ now, today, refresh }}
+                        select={(outlook) => go({ outlook })}
+                      />
+                    )}
                     <div className="forecast-tools">
                       <div className="display-modes" role="group" aria-label="Forecast display">
                         <button
@@ -723,6 +749,7 @@ export function SurfApp() {
                   <h2>Compare breaks</h2>
                   {dates}
                 </div>
+                {tentative(days.indexOf(date)) && <p className="outlook-coverage">Tentative forecast</p>}
                 <div className="timecontrols">
                   {time}
                   <div className="tableflags">{flags}</div>

@@ -254,6 +254,10 @@ nav button.active {
   border-radius: 4px;
   font-size: 0.94rem;
 }
+.dates button[data-tentative] strong {
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
+}
 .topline .dates button.active,
 .seg button[aria-pressed="true"] {
   background: var(--selection);
@@ -476,6 +480,12 @@ nav button.active {
   }
 }
 @media (max-width: 699px) {
+  .topline .dates button {
+    flex-direction: column;
+    gap: 1px;
+    padding-inline: 0;
+    line-height: 1.2;
+  }
   .page-compare .topline h2 {
     position: absolute;
     clip-path: inset(50%);

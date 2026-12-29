@@ -28,6 +28,7 @@ import {
   tides,
   coastAt,
   hoursOf,
+  forecastDates,
   moveDay,
   notices,
   readSelection,
@@ -40,6 +41,7 @@ import { defaultFilters, findWindows } from "./windows";
 import { pinLabel } from "./Atlas";
 import { SurfApp } from "./SurfApp";
 import { useCoast } from "./useCoast";
+import { outlook } from "./timetable";
 
 const catalog = SpotsResponseSchema.parse({ spots: NORCAL_SPOTS.slice(0, 2), sourceNote: "test" });
 const date = "2026-12-23",
@@ -132,6 +134,53 @@ describe("One clock across surfaces", () => {
     expect(clock(moveDay(Date.parse("2026-03-07T10:00Z"), "2026-03-08"))).toBe("3am");
     expect(readSelection("?at=2026-12-23T18:53Z", now).at).toBe(at);
     expect(windArrow(0)).toBe(180);
+  });
+  it("trims empty final days but keeps wind and tide coverage, including zero", () => {
+    const current = coastAt(catalog.spots, fixture(), at, now)[0]!;
+    const days = forecastDates(now);
+    const windows = days.map((_, i) => ({
+      forecastAt: iso(i * 24),
+      windSpeedKt: i === 5 ? 0 : null,
+      tideFt: null as number | null,
+      waveHeightFt: i < 5 ? 4 : null,
+    }));
+    const strip = () => outlook(days, date, at, current, { windows }).forecast;
+    expect(strip()).toHaveLength(6);
+    expect(strip()[5]?.height).toBeNull();
+    windows[6]!.tideFt = 0;
+    expect(strip()).toHaveLength(7);
+    windows[6]!.tideFt = windows[5]!.windSpeedKt = null;
+    expect(strip()).toHaveLength(5);
+  });
+  it("keeps a partial seventh day through every view without substituting a nearby hour", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(now);
+    vi.stubGlobal("scrollTo", vi.fn());
+    const last = "2026-12-29";
+    const coast = fixture();
+    const slots = hoursOf(last).map((t) => new Date(t).toISOString());
+    coast.date = last;
+    coast.startAt = slots[0]!;
+    coast.endAt = "2026-12-30T08:00:00.000Z";
+    for (const spot of coast.spots) {
+      spot.windows = spot.windows.slice(0, 8).map((w, i) => ({ ...w, forecastAt: slots[i]! }));
+      spot.missingForecastAts = slots.slice(8);
+    }
+    vi.stubGlobal("fetch", async (url: string) => Response.json(url === "/api/spots" ? catalog : coast));
+    history.replaceState(null, "", "/?view=graph&date=" + last + "&at=" + slots[10]);
+    render(<SurfApp />);
+    await screen.findByText(/Tentative forecast · Surf estimates for 8 of 24 hours · None at 10am/);
+    const active = document.querySelector(".outlook [aria-pressed=true]")!;
+    expect(active.getAttribute("aria-label")).toContain("size unavailable");
+    expect(active.querySelector(".tick")).toBeNull();
+    expect(active.querySelector("path")?.getAttribute("d")?.match(/M/g)).toHaveLength(8);
+    for (const name of ["Table", "Compare", "Map", "Forecast"]) {
+      fireEvent.click(screen.getByRole("button", { name }));
+      expect(readSelection(location.search, now)).toMatchObject({ date: last, at: Date.parse(slots[10]!) });
+      if (name === "Map" || name === "Compare")
+        await waitFor(() => expect(document.querySelectorAll(".dates button")).toHaveLength(7));
+    }
+    expect(readSelection("?date=2026-12-30", now).unavailable).toBe(true);
   });
   it("never attributes a replacement hour to the linked issue", () => {
     for (const query of [
@@ -635,6 +684,7 @@ describe("One clock across surfaces", () => {
     fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Close" }));
     const size = () => [...document.querySelectorAll(".outlook b")].map((b) => b.textContent);
     await waitFor(() => expect(size().filter((s) => s?.includes("ft"))).toHaveLength(5));
+    expect(size()).toHaveLength(5);
     const before = size();
     online = false;
     fireEvent.click(screen.getByRole("button", { name: "Refresh forecasts" }));
@@ -849,11 +899,11 @@ describe("One clock across surfaces", () => {
     });
     expect(nav.getByText("Forecast").getAttribute("aria-current")).toBe("page");
     expect(screen.queryByRole("button", { name: "Share forecast" })).toBeNull();
-    const outlook = screen.getByRole("region", { name: /Five-day surf estimates/ });
+    const outlook = screen.getByRole("region", { name: /Seven-day surf estimates/ });
     const card = screen.getByRole("button", { name: /Share an illustrated forecast for/ });
     fireEvent.click(screen.getByRole("button", { name: "Graph" }));
     expect(screen.getByRole("slider").getAttribute("aria-valuetext")).toBe("10am PST");
-    expect(screen.getByRole("region", { name: /Five-day surf estimates/ })).toBe(outlook);
+    expect(screen.getByRole("region", { name: /Seven-day surf estimates/ })).toBe(outlook);
     expect(screen.getByRole("button", { name: /Share an illustrated forecast for/ })).toBe(card);
     expect(readSelection(location.search, now).view).toBe("graph");
     fireEvent.click(nav.getByText("Map"));
@@ -952,7 +1002,7 @@ describe("One clock across surfaces", () => {
     expect(fetch.mock.calls.filter(([url]) => url.includes(tomorrow.date))).toHaveLength(1);
     expect(fetch.mock.calls.some(([url]) => url.includes("/api/forecast"))).toBe(false);
   });
-  it.each([200, 503])("rechecks only the incomplete day after a %i response", async (status) => {
+  it.each([200, 503, "invalid", "missing"])("rechecks only the incomplete day after a %s response", async (status) => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(now);
     window.history.replaceState(null, "", "/?view=compare");
@@ -996,6 +1046,16 @@ describe("One clock across surfaces", () => {
           for (const w of s.windows) w.waveHeightFt = 8.1;
         }
       }
+      if (typeof status === "string" && d === "2026-12-28" && reads.get(d) === 1) {
+        Object.assign(data.spots[0]!, {
+          status, generationId: null, generatedAt: null, windows: [], missingForecastAts: slots.map((_, i) => time(i)),
+        });
+      }
+      if (d === "2026-12-29") {
+        const last = data.spots[0]!.windows[14]!;
+        last.sourceStatus.wave = "missing";
+        last.waveHeightFt = null;
+      }
       if (status === 200 && d === date && reads.get(d) === 1)
         data.spots[0]!.windows[12]!.sourceStatus.wave = "stale";
       return Response.json(data);
@@ -1006,28 +1066,32 @@ describe("One clock across surfaces", () => {
     expect(reads.size).toBe(1);
     fireEvent.click(open);
     const retry = await screen.findByRole("button", { name: "Retry" });
-    expect(Array.from(reads.values())).toEqual([1, 1, 1, 1, 1]);
+    expect(Array.from(reads.values())).toEqual([1, 1, 1, 1, 1, 1, 1]);
     expect(peak).toBeLessThanOrEqual(2);
-    const target = status === 503 ? "2026-12-25" : date;
+    const target = status === 503 ? "2026-12-25" : typeof status === "string" ? "2026-12-28" : date;
+    const expectedReads = () => [...reads.keys()].map((d) => (d === target ? 2 : 1));
     fireEvent.click(retry);
     await waitFor(() => expect(reads.get(target)).toBe(2));
     await waitFor(() =>
       expect(document.querySelector(".total")?.textContent).not.toMatch(/Incomplete|Checking/),
     );
-    expect(Array.from(reads.values())).toEqual(status === 503 ? [1, 1, 2, 1, 1] : [2, 1, 1, 1, 1]);
+    expect(Array.from(reads.values())).toEqual(expectedReads());
     fireEvent.click(screen.getByRole("button", { name: "Close" }));
     fireEvent.click(open);
     await waitFor(() =>
       expect(document.querySelector(".total")?.textContent).not.toMatch(/Incomplete|Checking/),
     );
-    expect(Array.from(reads.values())).toEqual(status === 503 ? [1, 1, 2, 1, 1] : [2, 1, 1, 1, 1]);
+    expect(Array.from(reads.values())).toEqual(expectedReads());
 
+    expect(document.querySelector(".total")?.textContent).toContain("Limited coverage on tentative days");
+    expect(document.querySelector(".total button")).toBeNull();
+    expect(screen.getByText(/1 hourly reading missing or stale/)).toBeTruthy();
     const before = document.querySelectorAll(".finder .run").length;
     expect(before).toBeGreaterThan(0);
     offline = true;
     fireEvent(window, new Event("online"));
     await waitFor(() =>
-      expect(screen.getAllByText(/Refresh failed · Previous forecast/)).toHaveLength(5),
+      expect(screen.getAllByText(/Refresh failed · Previous forecast/)).toHaveLength(7),
     );
     expect(document.querySelectorAll(".finder .run:disabled")).toHaveLength(before);
     expect(document.querySelector(".total")?.textContent).toMatch(/^0 windows · Incomplete/);

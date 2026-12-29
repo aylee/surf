@@ -10,7 +10,7 @@ export type Verbosity = z.output<typeof verbosityInput>;
 type Refusal =
   | "forecast_result_too_large" | "outside_forecast_dates" | "too_many_samples"
   | "crosses_pacific_midnight" | "forecast_unavailable" | "no_point_match"
-  | "history_unavailable" | "invalid_height_range" | "feedback_unavailable";
+  | "history_unavailable" | "invalid_height_range" | "feedback_unavailable" | "swell_outlook_unavailable";
 export type ToolOutcome = Refusal | "ok" | "degraded";
 export type ResultObserver = (outcome: ToolOutcome, resultBytes: number) => void;
 type Facts = Record<string, unknown>;

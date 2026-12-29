@@ -155,7 +155,7 @@ it("brings a 12 kt Compare search into the same forecast, including its original
   for (const [key, value] of [["Wind", "12"], ["Minimum surf", "2"], ["Upper limit", "6"]] as const) {
     fireEvent.change(screen.getByRole("combobox", { name: key }), { target: { value } });
   }
-  await waitFor(() => expect(document.querySelectorAll(".finder .run:enabled")).toHaveLength(5));
+  await waitFor(() => expect(document.querySelectorAll(".finder .run:enabled")).toHaveLength(7));
   fireEvent.click(document.querySelectorAll(".finder .run:enabled")[4]!);
   await screen.findByText("Matches your filters");
   expect(readSelection(location.search, now)).toMatchObject(choice);

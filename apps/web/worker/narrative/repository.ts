@@ -323,7 +323,7 @@ export async function createAndClaimNarrativeJob(options: {
     )
     .run();
 
-  await options.db
+  const claimedRow = await options.db
     .prepare(
       `update narrative_jobs
        set status = 'enqueueing', enqueue_lease_until = ?, enqueue_lease_token = ?,
@@ -334,7 +334,8 @@ export async function createAndClaimNarrativeJob(options: {
          and enqueue_attempts < ?
          and (enqueued_at is null or status = 'rejected')
          and (enqueue_lease_until is null or enqueue_lease_until <= ?)
-         and deadline_at > ?`
+         and deadline_at > ?
+       returning ${SELECT_JOB_COLUMNS}`
     )
     .bind(
       leaseUntil,
@@ -345,8 +346,10 @@ export async function createAndClaimNarrativeJob(options: {
       nowIso,
       nowIso
     )
-    .run();
-  const stored = await getNarrativeJob(options.db, options.job.jobId);
+    .first<NarrativeJobRow>();
+  // A successful claim already has the exact stored row. Only a duplicate
+  // needs another read, keeping seven-date signals below 50 D1 queries.
+  const stored = claimedRow ? parseJobRow(claimedRow) : await getNarrativeJob(options.db, options.job.jobId);
   if (!stored) throw new Error("Narrative job disappeared after ledger insertion");
   return {
     claimed:

@@ -39,7 +39,7 @@ describe("Shared forecast windows", () => {
   it("discards partial, duplicated, expired and invalid criteria without widening them", () => {
     const url = selectionUrl(selection);
     const read = (q: URLSearchParams) => readSelection(String(q), now).session;
-    for (const key of ["date", "view", "interval", "compare", "swell"]) {
+    for (const key of ["date", "view", "interval", "compare", "swell", "outlook"]) {
       const q = new URLSearchParams(url);
       q.append(key, "1");
       q.append(key, "0");

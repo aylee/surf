@@ -20,8 +20,10 @@
 }
 .outlook {
   display: grid;
-  grid-template-columns: repeat(5, 1fr);
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
   position: relative;
+  container-type: inline-size;
 }
 .outlook button {
   display: flex;
@@ -38,6 +40,20 @@
 }
 .outlook button span {
   font-weight: 510;
+}
+.outlook button em {
+  font-style: normal;
+}
+.outlook button[data-tentative]:not([aria-pressed="true"]) svg {
+  opacity: 0.62;
+}
+.outlook button:nth-child(6) {
+  border-left: 1px dashed #99b2ac;
+}
+.outlook-coverage {
+  margin-top: 8px;
+  color: var(--muted);
+  font-size: 0.82rem;
 }
 .outlook button b {
   line-height: 1.16;
@@ -1609,5 +1625,25 @@
 @media (max-height: 740px) and (max-width: 699px) {
   .overview .advisory {
     margin: 7px 0 0;
+  }
+}
+
+@container (max-width: 635px) {
+  .outlook button span,
+  .outlook button b {
+    text-align: center;
+    padding-inline: 0;
+    white-space: nowrap;
+  }
+  .outlook button span {
+    font-size: clamp(0.73rem, 3.15cqw, 0.83rem);
+  }
+  .outlook button b {
+    font-size: clamp(0.775rem, 4.04cqw, 1.09rem);
+  }
+}
+@container (max-width: 348px) {
+  .outlook button em {
+    display: block;
   }
 }

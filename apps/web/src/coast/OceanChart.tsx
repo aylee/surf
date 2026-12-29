@@ -257,7 +257,7 @@ export function OceanChart({ modePicker, spot, at, now, refresh }: Props) {
   const [target, setTarget] = useState(at);
   const [cursor, setCursor] = useState(() => offshore(spot));
   const [playing, play] = useState(false);
-  const { feed, retry } = useMapFeed("/api/ocean/" + layer, refresh, OceanGridSchema.parse);
+  const { feed, retry } = useMapFeed(layer, "/api/ocean/" + layer, refresh, OceanGridSchema.parse);
   // The Worker rejects future grids. A slow device or a minute tick can trail its clock.
   const clock = feed ? new Date(Math.max(+now, Date.parse(feed.fetchedAt))) : now;
   const freshness = feed && oceanFreshness(feed.fetchedAt, clock);

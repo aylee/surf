@@ -175,13 +175,24 @@ order by start_timestamp desc limit 50
 
 ### Forecast and map storage
 
-Each hourly publication updates its Pacific dates in `coast_days` in the
-same D1 batch. A partial index checks the exact input on write. The extra
-input copy costs at most 768 KiB per break. If a day is absent or its input
-changes, the Worker reads the full model. Freshness and independent NWS
-alerts are evaluated on every read. After an upgrade, expect up to five dates
-per break as each new generation lands. Leave the additive schema in place
-during recovery. Previous readers can ignore it.
+Each publication updates seven Pacific dates in `coast_days` in the same
+D1 batch as the hourly forecast. Seven dates can exceed 1 MB so the Worker
+stores the full document once, with a 1.5 MiB limit. Migration 0010 adds an
+index for both old exact copies and new projection markers. Its trigger
+evicts that break's cached dates on an hourly JSON change, even a correction
+with identical generation metadata. The next statement rebuilds from the
+stored issue. Missing projections fall back to a read of the full document.
+Source ages and independent NWS alerts are evaluated on every read.
+
+The release scanner accepts the exact reviewed bytes of 0010 for that
+derived-cache trigger. Other triggers stay blocked. Keep both additions
+in place during recovery. Older Workers fall back on new markers. Keep
+automated picks to two per primary date so existing clients and a rollback
+can still read the entire forecast. Window search covers all seven dates.
+A five-date publication remains usable during rollout. After an ingest,
+expect seven dates per break, with gaps as provider fields run out.
+The historical daylight archive keeps its existing 20 three-hour slots
+per issue over the first five dates. The extra two dates are live only.
 
 The optional offshore refresh follows forecast dispatch and checks each
 six-hour UTC cycle. It uses two fixed public PacIOOS CSV products, with one
@@ -189,6 +200,18 @@ latest raw object per layer in R2 (`raw/ocean/{layer}/latest.csv`) and one
 validated D1 row per layer in `ocean_grids`. A failed refresh leaves the
 previous layer available through its grace period. A GET never fetches a grid
 from the provider. See [buoys and offshore forecasts](public-api.md#buoys-and-offshore-forecasts).
+
+The same dispatch checks four fixed NOAA GFS-Wave bulletin points. A fetch
+is due five hours after each six-hourly model cycle. On a pending file it
+can check the previous cycle once. Each response is bounded to 64 KiB.
+One diagnostic `raw/ocean/gfs-wave/{station}/latest.bull` per point in R2
+and a single row in `swell_outlooks` hold the last accepted issue. Publication
+requires 385 consecutive hourly samples. GET and MCP read D1 only, including
+during an outage. On a late issue, check `surf.swell_updated` and
+`surf.swell_failed` on `surf.ocean`, then compare the cycle to the
+[station bulletin](https://nomads.ncep.noaa.gov/pub/data/nccf/com/gfs/prod/).
+A failed station cannot block other stations, local forecasts or the map.
+Leave the additive table in place during rollback.
 
 ## Manual ingest
 

@@ -1,7 +1,7 @@
 import { ChevronDown, Flag, Star } from "lucide-react";
 import type { ApiSpot, CoastWindow } from "@surf/contracts";
 import { cardinalDirection, surfHeightRange } from "../forecast-view";
-import { noticeLabel, windArrow, zone, type Notice } from "./model";
+import { noticeLabel, tentative, windArrow, zone, type Notice } from "./model";
 
 export function Arrow({ from }: { from?: number | null }) {
   if (from == null) return null;
@@ -75,9 +75,11 @@ export function Dates({
 }) {
   return (
     <div className="dates">
-      {dates.map((d) => (
+      {dates.map((d, i) => (
         <button
           key={d}
+          data-tentative={tentative(i) || undefined}
+          title={tentative(i) ? "Tentative forecast" : undefined}
           className={date === d ? "active" : ""}
           aria-pressed={date === d}
           onClick={() => choose(d)}
