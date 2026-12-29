@@ -22,7 +22,9 @@ function recordingDb(): { db: D1Database; writes: Write[] } {
           return {
             async run() {
               writes.push({ sql, values });
-              return { success: true, results: [], meta: { changes: 1 } };
+              // The production batch inserts one or two 34-column rows per statement.
+              const changes = sql.includes("insert into forecast_snapshots") ? values.length / 34 : 1;
+              return { success: true, results: [], meta: { changes } };
             }
           };
         }
@@ -230,6 +232,28 @@ describe("forecast-as-issued snapshots", () => {
 
     expect(retryResult.issueId).toBe(firstResult.issueId);
     expect(changedResult.issueId).not.toBe(firstResult.issueId);
+  });
+
+  it("ignores tentative-only changes for archive identity while preserving live provenance", async () => {
+    const first = oneWindowFixture();
+    const base = Date.parse("2026-07-10T13:00:00.000Z");
+    first.windows = Array.from({ length: 28 }, (_, i) => ({
+      ...first.windows[0]!,
+      forecastAt: new Date(base + (Math.floor(i / 4) * 24 + (i % 4) * 3) * 3_600_000).toISOString(),
+      caveats: i < 20 ? [] : ["Tentative only"]
+    }));
+    const changed = structuredClone(first);
+    changed.windows[20]!.waveHeightFt = 12;
+    changed.windows[20]!.caveats = ["Later update"];
+    const stamp = { capturedAt: first.generatedAt, issuedAt: first.generatedAt };
+    const a = recordingDb();
+    const b = recordingDb();
+    const original = await persistForecastSnapshots(a.db, first, stamp);
+    const later = await persistForecastSnapshots(b.db, changed, stamp);
+    expect(original.rowsWritten).toBe(20);
+    expect(original.issueId).toBe(later.issueId);
+    expect(a.writes[1]!.values[4]).not.toBe(b.writes[1]!.values[4]);
+    expect(JSON.parse(b.writes[1]!.values[7] as string).caveats).toEqual([]);
   });
 
   it("changes issue identity when an experimental transform fact changes", async () => {

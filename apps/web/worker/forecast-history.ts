@@ -159,10 +159,18 @@ export async function persistForecastSnapshots(
     .slice(0, PRIMARY_SPOT_DAYS * 4);
   const sourceIssueFingerprint =
     options.sourceIssueFingerprint ?? (await forecastSourceIssueFingerprint(response));
+  // Keep the originating publication fingerprint for provenance. Deduplicate
+  // on the archived facts so a change only to days six or seven cannot create
+  // a second copy of an otherwise identical five-day issue.
+  const issueContextJson = stableJson({
+    observation: response.observation ?? null,
+    caveats: [...new Set(historyWindows.flatMap((window) => window.caveats))].sort()
+  });
   const issueId = `sha256:${await sha256StableJson({
     spotId: response.spot.id,
     spotConfigHash,
-    sourceIssueFingerprint,
+    sourceNote: response.sourceNote,
+    issueContextJson,
     forecastEngineVersion: FORECAST_ENGINE_VERSION,
     presentationVersion: FORECAST_PRESENTATION_VERSION,
     windows: historyWindows.map((window) => issueIdentityWindow(response.spot, window))
@@ -173,10 +181,6 @@ export async function persistForecastSnapshots(
      values (?, ?, ?, ?)
      on conflict(spot_id, config_hash) do nothing`
   ).bind(response.spot.id, spotConfigHash, spotConfigJson, capturedAt);
-  const issueContextJson = stableJson({
-    observation: response.observation ?? null,
-    caveats: [...new Set(response.windows.flatMap((window) => window.caveats))].sort()
-  });
   const issueStatement = db.prepare(
     `insert into forecast_issues (
       spot_id, issue_id, captured_at, issued_at, source_issue_fingerprint,
