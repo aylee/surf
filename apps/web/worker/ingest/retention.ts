@@ -193,6 +193,8 @@ export async function pruneRetainedData(
         .bind(now.toISOString())
     },
     {
+      // The explicit non-null guard lets SQLite use both partial indexes
+      // from 0009. The provider globs alone leave a full source_runs scan.
       label: "expire raw manifests",
       statement: db.prepare(`update source_runs
         set artifact_manifest_json = null, raw_r2_key = null
@@ -200,7 +202,8 @@ export async function pruneRetainedData(
           json_extract(${SAFE_MANIFEST_JSON}, '$.schemaVersion') = 2
           and json_extract(${SAFE_MANIFEST_JSON}, '$.metadataExpiresAt') <= ?
         ) or (
-          ${knownLegacyRawPrefix("raw_r2_key")}
+          raw_r2_key is not null
+          and ${knownLegacyRawPrefix("raw_r2_key")}
           and ${LEGACY_MANIFEST_ACTUAL_AT} <= julianday(?)
         )`)
         .bind(now.toISOString(), rawMetadataCutoff)
