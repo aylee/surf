@@ -204,7 +204,7 @@ async function seedRetainedCycles(): Promise<{
        slots.value * 3,
        null,
        case
-         when providers.source_id = ? and cycles.value = ? and slots.value = 1 then null
+         when providers.source_id = ? and cycles.value = ? and slots.value in (1, 56) then null
          when providers.source_id = ? then 1.0
          else 2.0
        end,
@@ -403,7 +403,8 @@ describe("production-shaped forecast materialization in Workerd D1", () => {
       (total, measurement) => total + measurement.rowsRead,
       0
     );
-    expect(optimizedRowsRead).toBeLessThan(1_500);
+    // Two distant gaps cost 1,008 reads with 160 retained cycles (18,605 with one wide scan).
+    expect(optimizedRowsRead).toBeLessThan(1_100);
     expect(optimizedRowsRead).toBeLessThan(legacyRowsRead / 5);
 
     const recentWaveQuery = measured.measurements.find(({ sql }) =>
@@ -423,11 +424,16 @@ describe("production-shaped forecast materialization in Workerd D1", () => {
       sql.includes("model_cycle_at < coalesce(")
     );
     expect(fallbackQuery).toBeDefined();
-    expect(fallbackQuery!.rowsRead).toBeLessThan(1_000);
+    expect(fallbackQuery!.rowsRead).toBeLessThan(700);
+    expect(JSON.parse(String(fallbackQuery!.bindings[0]))).toHaveLength(2);
+    expect(fallbackQuery!.bindings.length).toBeLessThan(100);
+    expect(fallbackQuery!.rowsRead).toBeGreaterThan(0);
+    expect(optimizedRowsRead).toBeGreaterThan(fallbackQuery!.rowsRead);
 
     const models = await readModels("stinson");
     const hourly = models.get("1h")!;
     const threeHour = models.get("3h")!;
+    expect(hourly.windows.at(-1)?.waveProvenance?.sourceId).toBe(CDIP_SOURCE_ID);
     expect(hourly.windows.map(({ forecastAt }) => forecastAt)).toEqual(
       stableHourlyForecastTimes(GENERATED_AT, 168, "America/Los_Angeles")
     );

@@ -1114,38 +1114,25 @@ function recentWaveArmSql(): string {
       and forecast_at >= ? and forecast_at <= ?`;
 }
 
-function recentWaveArmBindings(
-  spotId: SpotId,
-  sourceId: string,
-  cycleFloorAt: string,
-  forecastStartAt: string,
-  forecastEndAt: string
-): unknown[] {
-  return [
-    spotId,
-    sourceId,
-    spotId,
-    sourceId,
-    cycleFloorAt,
-    spotId,
-    sourceId,
-    forecastStartAt,
-    forecastEndAt
-  ];
+function waveArmBindings(spotId: SpotId, sourceId: string, cycleFloorAt: string) {
+  return [spotId, sourceId, spotId, sourceId, cycleFloorAt, spotId, sourceId];
 }
 
 type WaveFallbackRange = {
   sourceId: string;
-  forecastStartAt: string;
-  forecastEndAt: string;
+  intervals: [string, string][];
 };
 
 function olderWaveArmSql(): string {
+  // Keep a fixed binding count even for a fragmented issue. Drive a separate
+  // indexed seek per gap instead of reading the entire retained week.
   return `select ${WAVE_ROW_COLUMNS}
-    from wave_forecasts
+    from json_each(?) as gap
+    cross join wave_forecasts indexed by wave_forecasts_spot_forecast_at_idx
     where spot_id = ? and source_id = ?
       and model_cycle_at < ${waveCycleFloorSql()}
-      and forecast_at >= ? and forecast_at <= ?`;
+      and forecast_at >= json_extract(gap.value, '$[0]')
+      and forecast_at <= json_extract(gap.value, '$[1]')`;
 }
 
 function waveFallbackRanges(options: {
@@ -1170,18 +1157,20 @@ function waveFallbackRanges(options: {
       return !row || !hasHeightData(row) ? [timeMs] : [];
     });
     if (missingTimes.length === 0) return [];
-    // Wave rows are valid for about three hours. The extra hour keeps the
-    // fallback correct across a local DST boundary while still restricting the
-    // historical scan to the uncovered portion of the display horizon.
-    const forecastStartMs = Math.max(
-      waveHorizonStartMs,
-      Math.min(...missingTimes) - 4 * HOUR_MS
-    );
-    const forecastEndMs = Math.min(waveHorizonEndMs, Math.max(...missingTimes));
+    // CDIP holds for three real hours. An NWS local block can span four
+    // across fall-back. A row ending exactly at the first gap cannot fill it.
+    const holdMs = (sourceId === NWS_GRID_WAVE_SOURCE_ID ? 4 : 3) * HOUR_MS;
+    const gaps: { start: number; end: number }[] = [];
+    for (const time of missingTimes) {
+      const start = Math.max(waveHorizonStartMs, time - holdMs + 1);
+      const end = Math.min(waveHorizonEndMs, time);
+      const last = gaps.at(-1);
+      if (last && start <= last.end) last.end = end;
+      else gaps.push({ start, end });
+    }
     return [{
       sourceId,
-      forecastStartAt: new Date(forecastStartMs).toISOString(),
-      forecastEndAt: new Date(forecastEndMs).toISOString()
+      intervals: gaps.map(({ start, end }) => [new Date(start).toISOString(), new Date(end).toISOString()])
     }];
   });
 }
@@ -1194,15 +1183,9 @@ async function loadOlderWaveFallbackRows(
 ): Promise<WaveRow[]> {
   if (ranges.length === 0) return [];
   const sql = ranges.map(() => olderWaveArmSql()).join(" union all ");
-  const bindings = ranges.flatMap((range) =>
-    recentWaveArmBindings(
-      spotId,
-      range.sourceId,
-      cycleFloorAt,
-      range.forecastStartAt,
-      range.forecastEndAt
-    )
-  );
+  const bindings = ranges.flatMap(({ sourceId, intervals }) => [
+    JSON.stringify(intervals), ...waveArmBindings(spotId, sourceId, cycleFloorAt)
+  ]);
   return queryRows<WaveRow>(db, sql, ...bindings);
 }
 
@@ -1278,15 +1261,9 @@ async function loadForecastSourceRows(
     preparedQuery(
       db,
       expectedWaveSourceIds.map(() => recentWaveArmSql()).join(" union all "),
-      ...expectedWaveSourceIds.flatMap((sourceId) =>
-        recentWaveArmBindings(
-          spotId,
-          sourceId,
-          waveHorizonStart,
-          waveHorizonStart,
-          waveHorizonEnd
-        )
-      )
+      ...expectedWaveSourceIds.flatMap((sourceId) => [
+        ...waveArmBindings(spotId, sourceId, waveHorizonStart), waveHorizonStart, waveHorizonEnd
+      ])
     ),
     preparedQuery(
       db,
