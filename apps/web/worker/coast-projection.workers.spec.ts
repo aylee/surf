@@ -86,6 +86,15 @@ it.each(["2027-03-14", "2027-11-07"])("keeps aligned hours through a mixed rollo
   expect(await db.prepare("select count(*) as n from coast_days").first("n")).toBe(0);
 });
 
+it("preserves the original number at a strict filter boundary on both read paths", async () => {
+  const date = "2027-01-02", wind = 11.999999999999998;
+  const now = new Date(coastDay(date).startAt);
+  expect((await publish("bolinas", date, now, wind)).errors).toEqual([]);
+  const { spots } = await compare(date, now, 1);
+  expect(spots[1]?.windows[0]?.windSpeedKt).toBe(wind);
+  expect(spots[1]?.windows[0]?.windSpeedKt).toBeLessThan(12);
+});
+
 it("retires days outside the new horizon without giving a late job the power to evict them", async () => {
   const first = "2027-12-30", second = "2027-12-31";
   const now = new Date(coastDay(first).startAt);

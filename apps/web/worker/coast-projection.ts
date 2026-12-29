@@ -63,7 +63,9 @@ const hourlyModels = `select spot_id, generation_id, generated_at, schema_versio
 
 function project(includeEvidence = false) {
   const fields = includeEvidence ? [...WINDOW_FIELDS, ...EVIDENCE_FIELDS] : WINDOW_FIELDS;
-  const values = fields.map((field) => `'${field}', json_extract(sample.value, '$.${field}')`);
+  // Keep the original numeric JSON tokens. Converting through SQLite REAL
+  // here rounds to 15 significant digits before strict window comparisons.
+  const values = fields.map((field) => `'${field}', sample.value -> '$.${field}'`);
   return `select request.local_date, spot_id, generation_id, generated_at, schema_version,
          json_extract(doc, '$.spot.id') as document_spot_id,
          json_extract(doc, '$.generatedAt') as document_generated_at,
