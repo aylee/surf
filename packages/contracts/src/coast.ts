@@ -2,6 +2,7 @@ import { z } from "zod";
 import {
   AlertCheckSchema,
   ForecastHazardSchema,
+  POWER_PARTS,
   RegionalSwellSchema,
   ScoredForecastWindowSchema,
   SpotIdSchema,
@@ -10,6 +11,20 @@ import {
 } from "./index.ts";
 
 export const COAST_TIMEZONE = "America/Los_Angeles";
+const powerClock = new Intl.DateTimeFormat("en-US", {
+  timeZone: COAST_TIMEZONE, month: "numeric", hour: "numeric", hourCycle: "h23"
+});
+
+/** Six-hour Pacific blocks indexed from January overnight through December evening. */
+export function powerBlockAt(at: number) {
+  if (!Number.isFinite(new Date(at).getTime())) return;
+  const local = powerClock.formatToParts(at);
+  const month = Number(local.find((p) => p.type === "month")?.value);
+  const block = Math.floor(Number(local.find((p) => p.type === "hour")?.value) / 6);
+  const part = POWER_PARTS[block];
+  if (part) return { month, part, index: (month - 1) * POWER_PARTS.length + block };
+}
+
 export const CoastDateSchema = z.iso.date().refine(
   (date) => date >= "2000-01-01" && date <= "2099-12-31",
   "Date must be a Pacific calendar date between 2000 and 2099"

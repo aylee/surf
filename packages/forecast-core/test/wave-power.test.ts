@@ -11,6 +11,10 @@ describe("spectral power at the unscaled model point", () => {
     const power = calculate([25, 12.5], 2)!;
     expect(power.kwPerM).toBeCloseTo(total, 6);
     expect(power.longPeriodPct).toBeCloseTo(share, 6);
+    expect(power.energyPeriodSec).toBeCloseTo(10, 8);
+    expect(calculate([50, 0], 2)?.energyPeriodSec).toBeCloseTo(12);
+    expect(calculate([0, 25], 2)?.energyPeriodSec).toBeCloseTo(8);
+    expect(calculate([100, 50], 4)?.energyPeriodSec).toBeCloseTo(10);
     expect(calculate([50, 0], 2)?.longPeriodPct).toBe(100);
     expect(calculate([0, 25], 2)?.longPeriodPct).toBe(0);
     expect(calculate([100, 50], 4)?.kwPerM).toBeCloseTo(total * 4, 6);

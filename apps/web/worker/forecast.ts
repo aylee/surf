@@ -1,8 +1,8 @@
 import { msToKt } from "./wind-units";
+import { powerAt } from "./power-climate";
 import {
   ForecastResponseSchema,
   PRIMARY_SPOT_DAYS,
-  PointPowerSchema,
   NwsShoreZoneSchema,
   ageAlertCheck,
   ageRegionalSwell,
@@ -1818,11 +1818,11 @@ export async function buildForecastResponse(
         mapped && mapped.id === modelPointId && mapped.waterDepthM === modelPointWaterDepthM &&
         mapped.relationship === pointRelationship && wave && payload.forecastAt === wave.forecast_at &&
         sourceFreshness.some((s) => s.sourceId === CDIP_MOP_SOURCE_ID && s.status === "fresh")
-        ? PointPowerSchema.safeParse(payload.pointPower).data
+        ? powerAt(payload.pointPower, mapped, timeMs)
         : undefined;
       const waveState: WaveState | null = wave && waveClassification && waveSelection
         ? {
-            ...(power && power.modelPointId === modelPointId && { pointPower: power }),
+            ...(power && { pointPower: power }),
             semantics: waveClassification.semantics,
             calibrationStatus: waveClassification.calibrationStatus,
             validFrom: waveSelection.validFrom,

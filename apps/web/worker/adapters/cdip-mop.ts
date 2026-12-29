@@ -1,5 +1,5 @@
-import type { PointPower, SpotId } from "@surf/contracts";
-import { cdipPower, POWER_QUERY_SUFFIX } from "./cdip-power";
+import type { SpotId } from "@surf/contracts";
+import { cdipPower, POWER_QUERY_SUFFIX, type CdipPower } from "./cdip-power";
 import { estimateBreakingWaveHeight, type NorcalSpotProfile } from "@surf/forecast-core";
 import type { AdapterOutcome, AdapterStatus, SourceCaveat, SourceFetch } from "./types";
 import { combineStatus, errorMessage } from "./types";
@@ -20,7 +20,7 @@ const ARRAY_NAMES = ["waveTime", "waveHs", "waveTp", "waveDp", "waveDm"] as cons
 type CdipArrayName = (typeof ARRAY_NAMES)[number];
 
 export type ParsedCdipMopSample = {
-  pointPower?: PointPower;
+  pointPower?: CdipPower;
   epochSeconds: number;
   significantHeightM: number;
   peakPeriodS: number;
@@ -36,7 +36,7 @@ export type ParsedCdipMopAscii = {
 };
 
 export type CdipMopForecastRow = {
-  pointPower?: PointPower;
+  pointPower?: CdipPower;
   spotId: SpotId;
   sourceId: typeof CDIP_MOP_SOURCE_ID;
   sourceUrl: string;

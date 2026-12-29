@@ -190,6 +190,13 @@ for (let attempt = 0; attempt < 3; attempt++) {
     assert.equal(forecastAt, full.forecastAt);
     assert.equal(sample?.waveHeightFt, full.sample?.waveHeightFt);
     assert.equal(sample?.relativeWind, full.sample?.relativeWind);
+    const power = full.sample?.waveState?.pointPower;
+    assert.equal(sample?.powerKwPerM ?? null, power?.kwPerM ?? null);
+    if (power?.energy || power?.seasonal || sample?.powerPointId) {
+      assert.equal(sample?.powerPointId, power?.modelPointId);
+      assert.deepEqual(sample?.powerEnergy, power?.energy ?? null);
+      assert.deepEqual(sample?.powerSeasonal, power?.seasonal ?? null);
+    }
     assert.equal(sample?.sourceFreshness, undefined);
   }
   assert.equal(matches.date, coast.date);

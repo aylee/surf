@@ -101,25 +101,28 @@ export function wavePowerCalculator(hz: number[], widths: number[], depthM: numb
     const speed = waveKinematics(1 / finitePositive("Frequency", f), depthM).groupSpeedMs;
     return {
       width: finitePositive("Bandwidth", widths[i]!),
+      period: 1 / f,
       flux: 1025 * GRAVITY_MS2 * speed / 1000,
       long: f <= 1 / 12
     };
   });
   return (density: number[], significantHeightM: number) => {
     if (density.length !== weights.length || !Number.isFinite(significantHeightM) || significantHeightM <= 0) return;
-    let variance = 0, kwPerM = 0, long = 0;
-    for (const [i, { width, flux, long: isLong }] of weights.entries()) {
+    let variance = 0, kwPerM = 0, long = 0, inverseMoment = 0;
+    for (const [i, { width, period, flux, long: isLong }] of weights.entries()) {
       const value = density[i]!;
       if (!Number.isFinite(value) || value < 0) return;
       const band = value * width;
       variance += band;
+      inverseMoment += band * period;
       kwPerM += band * flux;
       if (isLong) long += band * flux;
     }
     // Reject shifted or incomplete spectra independently of the provider flags.
     if (!Number.isFinite(kwPerM) || kwPerM <= 0 ||
         Math.abs(4 * Math.sqrt(variance) - significantHeightM) > 0.0001) return;
-    return { kwPerM, longPeriodPct: (long / kwPerM) * 100 };
+    // Te = m(-1) / m(0). Use the entire spectrum, including mixed swells.
+    return { kwPerM, longPeriodPct: (long / kwPerM) * 100, energyPeriodSec: inverseMoment / variance };
   };
 }
 

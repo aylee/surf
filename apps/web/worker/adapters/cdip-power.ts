@@ -1,5 +1,6 @@
-import type { PointPower } from "@surf/contracts";
+import { PointPowerSchema } from "@surf/contracts";
 import { wavePowerCalculator } from "@surf/forecast-core";
+import { z } from "zod";
 
 export const POWER_QUERY_SUFFIX = "," + [
   "metaWaterDepth", "waveFrequency", "waveBandwidth", "waveFrequencyFlagPrimary",
@@ -7,7 +8,20 @@ export const POWER_QUERY_SUFFIX = "," + [
   "waveEnergyDensity", "waveModelBinInputCoverage"
 ].join(",");
 
-const BANDS = 28;
+// Prove the live spectrum matches the support used by the offline climatology.
+// A grid change must not silently make a seasonal comparison or erase valid power.
+const centers = [
+  .04, .045, .05, .055, .06, .065, .07, .075, .08, .085, .09, .095, .1013,
+  .11, .12, .13, .14, .15, .16, .17, .18, .19, .2, .21, .22, .23, .24, .25
+];
+const BANDS = centers.length;
+export const CdipPowerSchema = PointPowerSchema.pick({
+  modelPointId: true, kwPerM: true, longPeriodPct: true
+}).extend({
+  energyPeriodSec: z.number().positive().max(40).optional().catch(undefined),
+  grid: z.literal("mop28-v1").optional().catch(undefined)
+});
+export type CdipPower = z.infer<typeof CdipPowerSchema>;
 const numeric = (line: string) => line.split(",").map((token) =>
   /^[+-]?\d+(?:\.\d*)?(?:[eE][+-]?\d+)?$/.test(token.trim()) ? Number(token) : NaN
 );
@@ -24,7 +38,7 @@ export function cdipPower(
   point: { id: string; waterDepthM: number },
   times: number[],
   heights: number[]
-): (PointPower | undefined)[] {
+): (CdipPower | undefined)[] {
   try {
     const check = (name: string, expected: Record<string, string>) => {
       const fields = [...das.matchAll(new RegExp(`\\b${name}\\s*\\{([^{}]*)\\}`, "g"))];
@@ -81,6 +95,8 @@ export function cdipPower(
     requireGrid(depths.length === 1 && Number(depths[0]![1]) === point.waterDepthM);
     const hz = vector("waveFrequency", BANDS);
     const widths = vector("waveBandwidth", BANDS);
+    const matched = centers.every((f, i) => f === hz[i] &&
+      widths[i] === (i < 12 ? .005 : i === 12 ? .0075 : .01));
     requireGrid(vector("waveFrequencyFlagPrimary", BANDS).every((v) => v === 1));
     requireGrid(vector("waveFrequencyFlagSecondary", BANDS).every((v) => v === 0));
     const primary = vector("waveFlagPrimary", n);
@@ -106,8 +122,11 @@ export function cdipPower(
       if (!result) return;
       return {
         modelPointId: point.id,
-        kwPerM: Number(result.kwPerM.toPrecision(6)),
-        longPeriodPct: Number(result.longPeriodPct.toFixed(3))
+        // Keep full precision until energy and the public power reading are derived.
+        kwPerM: result.kwPerM,
+        longPeriodPct: Number(result.longPeriodPct.toFixed(3)),
+        energyPeriodSec: result.energyPeriodSec,
+        ...(matched && { grid: "mop28-v1" as const })
       };
     });
   } catch {

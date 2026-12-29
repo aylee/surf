@@ -41,7 +41,10 @@ function spot(spotId: string, index: number): CoastSpot {
         semantics: point ? "direct_nearshore" : "nws_fallback",
         calibrationStatus: point ? "modeled_uncalibrated" : "cold_start_uncalibrated",
         periodSec: 13.87654, directionDeg: 270.754311, modeledNearshoreHeightFt: 5.999, breakingSurfHeightFt: null,
-        ...(point && { pointPower: { modelPointId: point.id, kwPerM: 37.07678, longPeriodPct: 52.78412 } }),
+        ...(point && { pointPower: {
+          modelPointId: point.id, kwPerM: 37.07678, longPeriodPct: 52.78412,
+          ...(spotId === "jacks" && { energy: { kj: 477.4213822768, periodSec: 12.87656 } }),
+        } }),
       },
     })),
   };
@@ -147,12 +150,20 @@ it("rounds only compact presentation and keeps timing, power, evidence and alert
   expect(facts.spots[0].samples[0].sample).toMatchObject({
     peakPeriodSec: 13.88, primaryDirectionDeg: 270.75, tideFt: 3.69,
     powerKwPerM: 37.08, power12sPct: 52.78, validFrom: hours[0], validTo: hours[16],
+    powerPointId: "SF043", powerSeasonal: null, powerEnergy: null,
     sourceStatus: { wave: "fresh", wind: "fresh" },
   });
-  expect(facts.spots[1].samples[0].sample).toMatchObject({ waveBasis: "nws_fallback", powerKwPerM: null });
+  expect(facts.spots[1].samples[0].sample).toMatchObject({
+    waveBasis: "nws_fallback", powerKwPerM: null, powerPointId: null, powerSeasonal: null, powerEnergy: null,
+  });
+  expect(facts.spots[2].samples[0].sample).toMatchObject({
+    powerPointId: "SC117", powerEnergy: { kj: 477.42, periodSec: 12.88 }, powerSeasonal: null,
+  });
   expect(facts.spots[1].hazardIndexes).toEqual([1, 0]);
   const full = (await call("get_spot_forecast", { spotId: "obsf-north", at, ...minimal })).result.structuredContent;
-  expect(full.spots[0].samples[0].sample.waveState.pointPower.kwPerM).toBe(37.08);
+  expect(full.spots[0].samples[0].sample.waveState.pointPower).toEqual({
+    modelPointId: "SF043", kwPerM: 37.08, longPeriodPct: 52.78,
+  });
   expect(full.spots[0].alertCheck.status).toBe("succeeded");
   expect(full.hazards).toHaveLength(3);
 });

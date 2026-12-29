@@ -107,6 +107,25 @@ function successfulFetcher(text = asciiFixture(), metadata = ""): SourceFetch {
 describe("CDIP MOP forecast adapter", () => {
   const options = { das: spectralMetadata, point: { id: "SF043", waterDepthM: 10 } };
 
+  it("attests the forecast grid and keeps power independent of seasonal coverage", () => {
+    const data = spectralFixture();
+    const native = data
+      .replaceAll(Array.from({ length: 28 }, (_, i) => (i + 4) / 100).join(", "), [
+        .04, .045, .05, .055, .06, .065, .07, .075, .08, .085, .09, .095, .1013,
+        .11, .12, .13, .14, .15, .16, .17, .18, .19, .2, .21, .22, .23, .24, .25
+      ].join(", "))
+      .replace(Array(28).fill(.01).join(", "), [...Array(12).fill(.005), .0075, ...Array(15).fill(.01)].join(", "))
+      .replaceAll(", 25, ", ", 50, ");
+    const spectrum = (text: string) => parseCdipMopAscii(text, options).samples[0]?.pointPower;
+    expect(spectrum(native)?.grid).toBe("mop28-v1");
+    expect(spectrum(native)?.energyPeriodSec).toBeCloseTo(1 / .045);
+    expect(spectrum(data)?.grid).toBeUndefined();
+    expect(spectrum(data)?.energyPeriodSec).toBeCloseTo(20);
+    const changed = spectrum(native.replace("0.0075, 0.01", "0.0074, 0.01"));
+    expect(changed?.grid).toBeUndefined();
+    expect(changed?.kwPerM).toBe(spectrum(native)?.kwPerM);
+  });
+
   it("keeps a missing mean direction independent and never shifts a later spectrum over a skipped hour", () => {
     const text = spectralFixture();
     const parsed = parseCdipMopAscii(text, options);

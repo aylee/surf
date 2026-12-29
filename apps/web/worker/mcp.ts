@@ -88,6 +88,12 @@ const units = {
   freshness: "minutes",
   confidence: "0–100 heuristic",
 };
+const forecastUnits = {
+  ...units,
+  pointPower: "CDIP MOP model estimate at the unscaled point, in kW/m of crest. The 12 s share covers periods of 12 s or longer. cove_proxy uses a shared approach point.",
+  powerEnergy: "Modeled kJ crossing 1 m of crest over one spectral energy period Te (periodSec).",
+  powerSeasonal: "Percentile is the rounded % of 2000–2024 CDIP model hours at this point with kW/m ≤ current. Match forecastAt by Pacific month and 6-hour block. Overnight, morning, afternoon and evening start at 00/06/12/18 PT. Report 0 as <1% and 100 as >99%.",
+};
 const spotIdInput = SpotIdSchema.refine(isNorcalSpotId, "Use a spot ID from list_spots");
 type Format = "full" | "brief";
 export type ForecastReader = (
@@ -100,7 +106,7 @@ const timeInput = {
     .enum(["full", "brief"])
     .default("full")
     .describe(
-      "Use brief for planning. It includes wind relative to shore, size, peak, tide, alerts and source status. Hourly tide and trend use tideReferenceName. localTideEvents are separate NOAA high and low predictions at the beach. Full adds regional swell, observations and detailed evidence.",
+      "Use brief for planning. It includes wind relative to shore, size, peak, modeled power, seasonal percentile, energy, tide, alerts and source status. Hourly tide and trend use tideReferenceName. localTideEvents are separate NOAA high and low predictions at the beach. Full adds regional swell, observations and detailed evidence.",
     ),
   at: z.iso
     .datetime({ offset: true })
@@ -202,13 +208,19 @@ function noticesFor(verbosity: Verbosity) {
   };
 }
 
-function planningSample(w: Omit<CoastWindow, "forecastAt" | "weatherSummary">) {
+function planningSample(w: Omit<CoastWindow, "forecastAt" | "weatherSummary">, powerDetails: boolean) {
   const state = w.waveState;
+  const power = state?.pointPower;
   return {
     waveHeightFt: w.waveHeightFt,
     waveBasis: state?.semantics ?? null,
-    powerKwPerM: state?.pointPower?.kwPerM ?? null,
-    power12sPct: state?.pointPower?.longPeriodPct ?? null,
+    powerKwPerM: power?.kwPerM ?? null,
+    power12sPct: power?.longPeriodPct ?? null,
+    ...(powerDetails && {
+      powerPointId: power?.modelPointId ?? null,
+      powerEnergy: power?.energy ?? null,
+      powerSeasonal: power?.seasonal ?? null,
+    }),
     calibration: state?.calibrationStatus ?? null,
     validFrom: state?.validFrom ?? null,
     validTo: state?.validTo ?? null,
@@ -329,6 +341,10 @@ function createSurfServer(
       });
       const timestamps = day.hours.filter((time) => time >= range.startAt && time < range.endAt);
       const notices = noticesFor(verbosity);
+      // Keep the legacy shape and payload size when the entire forecast
+      // predates these fields. Mixed results explicitly mark missing inputs.
+      const powerDetails = coast.spots.some((s) => s.windows.some(({ waveState }) =>
+        waveState?.pointPower?.energy || waveState?.pointPower?.seasonal));
       const summary = () => [
         `${dateLabel(date)} · See structuredContent for evidence.`,
         ...forecast.spots.map(
@@ -344,7 +360,7 @@ function createSurfServer(
         replayBefore,
         startAt: range.startAt,
         endAt: range.endAt,
-        units,
+        units: powerDetails ? forecastUnits : units,
         ...notices.root,
         spots: coast.spots.map((spot) => {
           const profile = getSpotProfile(spot.spotId);
@@ -416,7 +432,7 @@ function createSurfServer(
             samples: spot.samples.map(({ forecastAt, sample }) => ({
               forecastAt,
               sample: sample && {
-                ...planningSample(sample),
+                ...planningSample(sample, powerDetails),
                 relativeWind: sample.relativeWind,
                 displaySize: sample.displaySize,
               },
@@ -457,9 +473,22 @@ function createSurfServer(
           evidence: { sourceFreshness: freshness.rows, waveProvenance: waves.rows },
         };
       };
-      return success(forecast, {
-        ...options, shared, fallbackText: () => summary() + "\n" + JSON.stringify(brief),
-      });
+      const fallbackText = (tabular: boolean) => {
+        if (!tabular) return summary() + "\n" + JSON.stringify(brief);
+        // Repeating the same keys for 24 hours can exceed the result cap.
+        // Only the last-resort text copy uses columns, never structuredContent.
+        const first = brief.spots.flatMap((s) => s.samples).find((row) => row.sample)?.sample;
+        const sampleColumns = Object.keys(first ?? {}) as (keyof NonNullable<typeof first>)[];
+        const spots = brief.spots.map((s) => ({
+          ...s,
+          samples: s.samples.map(({ forecastAt, sample }) => ({
+            forecastAt, sample: sample && sampleColumns.map((key) => sample[key]),
+          })),
+        }));
+        return summary() + "\nRead each non-null sample in sampleColumns order.\n" +
+          JSON.stringify({ ...brief, sampleColumns, spots });
+      };
+      return success(forecast, { ...options, shared, fallbackText });
     } catch {
       return refusal(
         "forecast_unavailable",

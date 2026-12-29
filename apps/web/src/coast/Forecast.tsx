@@ -2,6 +2,7 @@ import { ChevronRight, Info, Sunrise, Sunset } from "lucide-react";
 import type { ForecastResponse } from "@surf/contracts";
 import { cardinalDirection } from "../forecast-view";
 import { Charts } from "./Charts";
+import { PowerNote } from "./Power";
 import { Buoys } from "./Buoys";
 import { Arrow } from "./Controls";
 import { clock, number, source, stamp, tides, type Break, type Selection } from "./model";
@@ -24,8 +25,6 @@ type Props = {
 };
 export function Forecast({ current, detail, slots, at, now, setAt, evidence, history, expanded, session }: Props) {
   const { spot, window: w, day } = current;
-  const power = w?.waveState?.pointPower;
-  const powerSource = power ? w.waveState : day?.windows.find((r) => r.waveState?.pointPower)?.waveState;
   const sun = day?.sunPhases;
   const { ref, local, referenceTurns, localTurns } = tides(current);
   const station = local ?? ref;
@@ -46,29 +45,7 @@ export function Forecast({ current, detail, slots, at, now, setAt, evidence, his
             <span><i className="unknown" /> Unknown</span>
           </div>
         )}
-        {expanded && (
-          <p className="power-note">
-            {powerSource?.pointPower && (
-              <>
-                <b>CDIP {powerSource.pointPower.modelPointId}</b>
-                {powerSource.semantics === "cove_proxy" ? " modeled outside the cove" : " nearshore model"}
-                {power && held && " · " + held}
-                <span>
-                  Wave power (kW/m) measures modeled energy flow per metre of wave crest.
-                  Darker fill shows the share from periods of 12 seconds or longer.
-                </span>
-              </>
-            )}
-            {!power && (
-              <span>
-                Wave power unavailable.{" "}
-                {!catalogPoint(spot) ? "This break has no CDIP model point."
-                  : w?.sourceStatus.wave === "stale" ? "The wave forecast is out of date."
-                  : "No verified CDIP spectrum for this hour."}
-              </span>
-            )}
-          </p>
-        )}
+        {expanded && <PowerNote current={current} at={at} />}
         {at < floored(now) && <p className="caption">{replayNote}</p>}
         <div className="turnhead">
           <h2>

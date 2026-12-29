@@ -673,6 +673,18 @@ describe("forecast assembly", () => {
     });
     expect(requireWindow(ageForecastResponse(enriched, new Date("2026-07-10T12:00Z"))).waveState?.pointPower)
       .toBeUndefined();
+    cdipRow.payload_json = JSON.stringify({
+      ...supplied, pointPower: { ...pointPower, grid: "mop28-v1", energyPeriodSec: 12 }
+    });
+    const ranked = await buildForecastResponse(env(queryDb(rows)), "obsf-north", new Date("2026-07-10T02:53:07Z"));
+    expect(requireWindow(ranked)).toEqual({
+      ...cdipWindow, waveState: { ...cdipWindow.waveState, pointPower: {
+        ...pointPower, energy: { kj: 149.472, periodSec: 12 },
+        seasonal: { month: 7, part: "evening", percentile: 100, samples: 4650 }
+      } }
+    });
+    expect(requireWindow(ageForecastResponse(ranked, new Date("2026-07-10T12:00Z"))).waveState?.pointPower)
+      .toBeUndefined();
     for (const bad of [
       { forecastAt: "2026-07-10T06:00:00.000Z" },
       { pointPower: { ...pointPower, modelPointId: "SC149" } },

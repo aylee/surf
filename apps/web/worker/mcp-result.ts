@@ -19,7 +19,7 @@ type Facts = Record<string, unknown>;
 // min/max here are the two displayed ranges in find_windows.
 const readings = new Set([
   "waveHeightFt", "peakPeriodSec", "primaryDirectionDeg", "periodSec", "directionDeg",
-  "powerKwPerM", "power12sPct", "kwPerM", "longPeriodPct", "windSpeedKt", "windGustKt",
+  "powerKwPerM", "power12sPct", "kwPerM", "longPeriodPct", "kj", "windSpeedKt", "windGustKt",
   "windDirectionDeg", "tideFt", "heightFt", "heightFtMllw", "maxKt", "min", "max",
   "dominantPeriodSec", "averagePeriodSec", "meanWaveDirectionDeg", "waterTempF",
   "modeledNearshoreHeightFt", "breakingSurfHeightFt", "fromDeg",
@@ -48,7 +48,7 @@ export function toolResults(observe: ResultObserver) {
       summary: string;
       degraded?: boolean;
       shared?: () => Facts;
-      fallbackText?: () => string;
+      fallbackText?: (tabular: boolean) => string;
     },
   ) {
     const { verbosity, summary, degraded, shared, fallbackText } = options;
@@ -67,8 +67,9 @@ export function toolResults(observe: ResultObserver) {
       if (detailed) return detailed;
       // Text-only clients must get the facts or a clear request to split the call.
       if (shared && fallbackText) {
-        const text = fallbackText();
-        const compact = fit(shared(), text) ?? fit(facts, text);
+        const text = fallbackText(false);
+        const grouped = shared();
+        const compact = fit(grouped, text) ?? fit(facts, text) ?? fit(grouped, fallbackText(true));
         if (compact) return compact;
       }
     }

@@ -153,11 +153,24 @@ export const WindowResolutionSchema = z.object({
 
 export type WindowResolution = z.infer<typeof WindowResolutionSchema>;
 
+export const POWER_PARTS = ["overnight", "morning", "afternoon", "evening"] as const;
 export const PointPowerSchema = z.object({
   modelPointId: z.string().regex(/^[A-Z]{2}\d{3}$/),
   kwPerM: z.number().positive(),
   /** Percentage of total wave power in bands centered at periods of at least 12 s. */
-  longPeriodPct: z.number().min(0).max(100)
+  longPeriodPct: z.number().min(0).max(100),
+  /** Modeled energy passing a metre of crest during one spectral energy period (Te). */
+  energy: z.object({
+    kj: z.number().positive(),
+    periodSec: z.number().positive().max(40)
+  }).optional().catch(undefined),
+  /** Rounded share of historical hours at or below this power at the same point. */
+  seasonal: z.object({
+    month: z.number().int().min(1).max(12),
+    part: z.enum(POWER_PARTS),
+    samples: z.number().int().positive(),
+    percentile: z.number().int().min(0).max(100)
+  }).optional().catch(undefined)
 });
 export type PointPower = z.infer<typeof PointPowerSchema>;
 
