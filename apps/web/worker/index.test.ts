@@ -1043,9 +1043,9 @@ describe("worker api", () => {
       ({ spotId }) => spotId === "bolinas"
     );
     expect(bolinasWaveWrites[0]).toMatchObject({
-      forecastAt: firstWaveBlock,
-      significantHeightM: null,
-      nearshoreHeightM: null
+      forecastAt: nwsGridValidFrom,
+      significantHeightM: 1.2,
+      nearshoreHeightM: 0.78
     });
     expect(JSON.parse(String(bolinasWaveWrites[0]?.payloadJson))).toMatchObject({
       waveHeightLayer: { samples: [{ startMs: Date.parse(nwsGridValidFrom), value: 1.2 }] }

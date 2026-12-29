@@ -327,6 +327,7 @@ async function fetchSpotGridWave(
   // onward, even explicit gaps in this issue take precedence.
   const replayBefore = heights.firstStartMs === undefined ? -Infinity
     : Math.floor(Math.min(heights.firstStartMs, now.getTime()) / 3_600_000) * 3_600_000;
+  const readings: GridSample[] = [];
   const rows = times.flatMap((blockAt, index) => {
     const startMs = Math.max(Date.parse(blockAt), replayBefore);
     const nextAt = times[index + 1] ?? threeHourValidityFor(blockAt, spot.timezone).validTo;
@@ -341,6 +342,12 @@ async function fetchSpotGridWave(
       unit: heights.unit,
       samples: heights.samples.filter((sample) => sample.startMs < endMs && sample.endMs > startMs)
     };
+    // Retain the provider's true bounds for provenance. Only an entire
+    // display hour within this request can establish a usable marine cell.
+    for (const sample of waveHeightLayer.samples) {
+      const firstHour = Math.ceil(Math.max(startMs, sample.startMs) / 3_600_000) * 3_600_000;
+      if (firstHour + 3_600_000 <= Math.min(endMs, sample.endMs)) readings.push(sample);
+    }
     const height = nwsHeightAt(waveHeightLayer, startMs, mapping.breakingHeightScale);
 
     const row: NwsGridWaveForecastRow = {
@@ -372,8 +379,6 @@ async function fetchSpotGridWave(
     return [row];
   });
 
-  const readings = rows.flatMap((row) => row.waveHeightLayer?.samples ?? [])
-    .filter(({ startMs, endMs }) => Math.ceil(startMs / 3_600_000) * 3_600_000 + 3_600_000 <= endMs);
   if (!readings.length) {
     return {
       rows: [],

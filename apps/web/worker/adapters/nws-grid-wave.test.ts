@@ -234,10 +234,15 @@ describe("NWS coastal-grid wave adapter", () => {
     );
   });
 
-  it("does not publish a new issue from partial-hour coverage alone", async () => {
+  it.each([
+    "2026-07-09T13:30:00Z/PT1H",
+    "2026-07-09T06:00:00Z/PT1H30M",
+    "2026-07-09T18:30:00Z/PT3H",
+  ])("requires an entire hour inside the requested horizon for %s", async (validTime) => {
     const result = await fetchNwsGridWaveForSpots([getSpotProfile("bolinas")], {
       now: new Date("2026-07-09T13:00:00Z"),
-      fetcher: async () => Response.json(gridPayload(2, "2026-07-09T13:30:00Z/PT1H"))
+      horizonEndAt: "2026-07-09T19:00:00Z",
+      fetcher: async () => Response.json(gridPayload(2, validTime))
     });
     expect(result).toMatchObject({ status: "failure", rows: [] });
   });
