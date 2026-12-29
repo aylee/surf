@@ -673,9 +673,11 @@ describe("forecast assembly", () => {
     });
     expect(requireWindow(ageForecastResponse(enriched, new Date("2026-07-10T12:00Z"))).waveState?.pointPower)
       .toBeUndefined();
-    cdipRow.payload_json = JSON.stringify({
-      ...supplied, pointPower: { ...pointPower, grid: "mop28-v1", energyPeriodSec: 12 }
-    });
+    const spectralRow = {
+      ...supplied, modelPointLat: 37.7839, modelPointLon: -122.51468,
+      pointPower: { ...pointPower, grid: "mop28-v1", energyPeriodSec: 12 }
+    };
+    cdipRow.payload_json = JSON.stringify(spectralRow);
     const ranked = await buildForecastResponse(env(queryDb(rows)), "obsf-north", new Date("2026-07-10T02:53:07Z"));
     expect(requireWindow(ranked)).toEqual({
       ...cdipWindow, waveState: { ...cdipWindow.waveState, pointPower: {
@@ -685,6 +687,13 @@ describe("forecast assembly", () => {
     });
     expect(requireWindow(ageForecastResponse(ranked, new Date("2026-07-10T12:00Z"))).waveState?.pointPower)
       .toBeUndefined();
+    for (const change of [{ modelPointLat: 37.75 }, { modelPointLon: -122.51 }, { modelPointLon: undefined }]) {
+      cdipRow.payload_json = JSON.stringify({ ...spectralRow, ...change });
+      const moved = await buildForecastResponse(env(queryDb(rows)), "obsf-north", new Date("2026-07-10T02:53:07Z"));
+      expect(requireWindow(moved).waveState?.pointPower).toEqual({
+        ...pointPower, energy: { kj: 149.472, periodSec: 12 }
+      });
+    }
     for (const bad of [
       { forecastAt: "2026-07-10T06:00:00.000Z" },
       { pointPower: { ...pointPower, modelPointId: "SC149" } },

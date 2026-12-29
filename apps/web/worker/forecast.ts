@@ -1,5 +1,5 @@
 import { msToKt } from "./wind-units";
-import { powerAt } from "./power-climate";
+import { powerAt, type PowerPayload } from "./power-climate";
 import {
   ForecastResponseSchema,
   PRIMARY_SPOT_DAYS,
@@ -181,11 +181,10 @@ type ForecastSnapshotRow = {
   raw_facts_json: string;
 };
 
-type WavePayload = {
+type WavePayload = PowerPayload & {
   spotId?: unknown;
   sourceId?: unknown;
   forecastAt?: unknown;
-  pointPower?: unknown;
   sourceUrl?: unknown;
   sourceUpdatedAt?: unknown;
   sourceIssuedAt?: unknown;
@@ -1818,7 +1817,7 @@ export async function buildForecastResponse(
         mapped && mapped.id === modelPointId && mapped.waterDepthM === modelPointWaterDepthM &&
         mapped.relationship === pointRelationship && wave && payload.forecastAt === wave.forecast_at &&
         sourceFreshness.some((s) => s.sourceId === CDIP_MOP_SOURCE_ID && s.status === "fresh")
-        ? powerAt(payload.pointPower, mapped, timeMs)
+        ? powerAt(payload, mapped, timeMs)
         : undefined;
       const waveState: WaveState | null = wave && waveClassification && waveSelection
         ? {

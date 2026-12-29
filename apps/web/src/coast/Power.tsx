@@ -40,7 +40,7 @@ export function PowerPreview({ current, at }: Props) {
       {season && (
         <span>
           {" "}
-          · {state.semantics === "cove_proxy" ? "Proxy" : "Seasonal"} rank {season.rank}
+          · {state.semantics === "cove_proxy" ? season.monthName.slice(0, 3) + " proxy" : "Seasonal"} rank {season.rank}
         </span>
       )}
     </span>
@@ -73,7 +73,7 @@ export function PowerNote({ current, at }: Props) {
       )}
       {season || energy ? (
         <>
-          <div className="power-context" aria-live="polite" aria-atomic="true">
+          <div className="power-context">
             <span className="sr">Wave power at {clock(at, true)}. </span>
             {season && (
               <p>
@@ -84,7 +84,7 @@ export function PowerNote({ current, at }: Props) {
                   </span>
                 </strong>
                 <span>
-                  of {season.monthName} {season.part} hours had this much power or less.{" "}
+                  of modeled {season.monthName} {season.part} hours had this much power or less.{" "}
                   <small>{season.block} · 2000–2024</small>
                 </span>
               </p>
@@ -104,7 +104,8 @@ export function PowerNote({ current, at }: Props) {
               <p>
                 The rank compares the forecast with {season.samples.toLocaleString("en-US")}{" "}
                 reconstructed hours at this point, using the frequencies both models share
-                (0.0375–0.255 Hz). It doesn’t measure how waves break here.
+                (0.0375–0.255 Hz). Differences between the forecast and historical models can shift
+                the rank. It doesn’t measure how waves break here.
               </p>
             )}
             {energy && (

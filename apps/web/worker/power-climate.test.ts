@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { powerBlockAt } from "@surf/contracts";
 import { getSpotProfile } from "@surf/forecast-core";
-import { powerAt } from "./power-climate";
+import { powerAt as project } from "./power-climate";
 
 const point = getSpotProfile("obsf-central").sourceMap.cdipMop.modelPoint!;
+const powerAt = (pointPower: unknown, site: Parameters<typeof project>[1], at: number) =>
+  project({ pointPower, modelPointLat: site.lat, modelPointLon: site.lon }, site, at);
 const sample = {
   modelPointId: point.id, kwPerM: 131.332, longPeriodPct: 82.789, energyPeriodSec: 14.403576734, grid: "mop28-v1"
 };

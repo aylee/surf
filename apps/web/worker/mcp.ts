@@ -90,7 +90,7 @@ const units = {
 };
 const forecastUnits = {
   ...units,
-  pointPower: "CDIP MOP model estimate at the unscaled point, in kW/m of crest. The 12 s share covers periods of 12 s or longer. cove_proxy uses a shared approach point.",
+  pointPower: "CDIP MOP model estimate at the unscaled point, in kW/m of crest. The 12 s share covers periods of 12 s or longer. cove_proxy uses a point outside the cove.",
   powerEnergy: "Modeled kJ crossing 1 m of crest over one spectral energy period Te (periodSec).",
   powerSeasonal: "Percentile is the rounded % of 2000–2024 CDIP model hours at this point with kW/m ≤ current. Match forecastAt by Pacific month and 6-hour block. Overnight, morning, afternoon and evening start at 00/06/12/18 PT. Report 0 as <1% and 100 as >99%.",
 };
@@ -106,7 +106,7 @@ const timeInput = {
     .enum(["full", "brief"])
     .default("full")
     .describe(
-      "Use brief for planning. It includes wind relative to shore, size, peak, modeled power, seasonal percentile, energy, tide, alerts and source status. Hourly tide and trend use tideReferenceName. localTideEvents are separate NOAA high and low predictions at the beach. Full adds regional swell, observations and detailed evidence.",
+      "Use brief for planning. It includes wind relative to shore, size, peak, modeled power, seasonal percentile, energy, tide, alerts and source status. Hourly tide and trend use tideReferenceName. localTideEvents are separate NOAA high and low predictions at the beach. Full adds regional swell, observations and detailed evidence. For large full replies, text samples may be arrays in sampleColumns order.",
     ),
   at: z.iso
     .datetime({ offset: true })

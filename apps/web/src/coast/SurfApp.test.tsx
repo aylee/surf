@@ -427,7 +427,7 @@ describe("One clock across surfaces", () => {
     const note = screen.getByRole("region", { name: "Wave power at the model point" });
     const slider = screen.getByRole("slider", { name: "Forecast hour on charts" });
     const next = () => fireEvent.keyDown(slider, { key: "ArrowRight" });
-    expect(note.textContent).toContain("82% of December morning hours had this much power or less");
+    expect(note.textContent).toContain("82% of modeled December morning hours had this much power or less");
     expect(note.textContent).toContain("6am–noon PT · 2000–2024");
     expect(note.textContent).toContain("235 kJ across 1 m of crest over 9.7\u00a0s");
     expect(container.querySelector(".power b")?.textContent).toBe("24.2 kW/m");
@@ -437,9 +437,9 @@ describe("One clock across surfaces", () => {
     expect(note.textContent).toContain("4,572 reconstructed hours");
     expect(note.textContent).toContain("energy period (Te)");
     next();
-    expect(note.textContent).toContain(">99% of December morning hours");
+    expect(note.textContent).toContain(">99% of modeled December morning hours");
     next();
-    expect(note.textContent).toContain("<1% of December afternoon hours");
+    expect(note.textContent).toContain("<1% of modeled December afternoon hours");
     expect(note.textContent).toContain("noon–6pm PT");
     for (const _mismatch of ["part", "month"]) {
       next();
@@ -448,7 +448,7 @@ describe("One clock across surfaces", () => {
       expect(note.querySelector(".power-rank")).toBeNull();
     }
     next();
-    expect(note.textContent).toContain("68% of December afternoon hours");
+    expect(note.textContent).toContain("68% of modeled December afternoon hours");
     expect(note.textContent).not.toContain("kJ");
     next();
     expect(note.textContent).toContain("The wave forecast is out of date");

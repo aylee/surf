@@ -12,7 +12,8 @@ const localDate = new Intl.DateTimeFormat("en-CA", {
   month: "2-digit",
   day: "2-digit"
 }).format(new Date());
-coastUrl.searchParams.set("date", process.argv[3] ?? localDate);
+const requirePower = process.argv.includes("--require-power");
+coastUrl.searchParams.set("date", process.argv.slice(3).find((arg) => arg !== "--require-power") ?? localDate);
 
 let nextId = 0;
 let version;
@@ -185,6 +186,11 @@ for (let attempt = 0; attempt < 3; attempt++) {
   assert.equal(compared.units.windSpeed, "kt");
   assert.equal(brief.spots[0].samples.length, 3);
   assert.equal(brief.spots[0].observations, undefined);
+  if (requirePower) {
+    assert.ok(inspected.spots[0].samples.some(({ sample }) =>
+      sample?.waveState?.pointPower?.seasonal && sample.waveState.pointPower.energy
+    ), "Expected a CDIP seasonal rank and energy after fresh ingestion");
+  }
   for (const [i, { forecastAt, sample }] of brief.spots[0].samples.entries()) {
     const full = inspected.spots[0].samples[i];
     assert.equal(forecastAt, full.forecastAt);

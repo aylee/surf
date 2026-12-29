@@ -133,8 +133,9 @@ the corresponding `evidence` arrays.
 ### Modeled wave power
 
 `get_spot_forecast` and `compare_spots` report CDIP MOP estimates at the
-unscaled model point. A `cove_proxy` uses a shared approach point outside
-the break. The estimates describe energy moving past the point. They
+unscaled model point. A `cove_proxy` uses a point outside the cove.
+Cowell’s shares a point with Steamer Lane, and Jack’s shares one with
+Pleasure Point. The estimates describe energy moving past the point. They
 cannot predict the impact of a breaking wave.
 
 | Full sample under `waveState.pointPower` | Brief sample | Meaning |
@@ -165,8 +166,10 @@ hourly reconstructions at the same coordinates and depth. Each block needs
 historical and forecast spectra use different bands. After checking height
 against the full spectrum, integrate energy flux across the forecast range
 (0.0375–0.255 Hz) using the published widths and finite-depth group speeds.
-Only 0.03 Hz of the historical 0.225–0.275 Hz band counts. The rank describes
-these modeled hours and does not predict the chance of a future event.
+The calculation assumes uniform energy density within each band, so only
+0.03 Hz of the historical 0.225–0.275 Hz band counts. Differences between
+the forecast and historical models can shift the rank. It describes the
+reconstructed hours and does not predict the chance of a future event.
 
 To rebuild the Worker’s lookup table from the public archive, run
 `uv run --project services/extractor --locked --extra grib python -m surf_extractor.power_climate`.
@@ -264,3 +267,7 @@ node apps/web/scripts/smoke-public.mjs http://127.0.0.1:8787
 This compares published data across APIs. Check `generatedAt`, `waveBasis`
 and `sourceStatus` for an older issue or fallback. Check the ingest result
 separately for feed failures.
+
+After ingesting fresh CDIP spectra, append `--require-power` to require
+a seasonal rank and energy in the selected forecast. The default also
+accepts older publications and periods without spectral data.

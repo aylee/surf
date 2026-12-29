@@ -1,14 +1,15 @@
 import { powerBlockAt, type PointPower } from "@surf/contracts";
-import { CdipPowerSchema } from "./adapters/cdip-power";
+import { CdipPowerSchema, type PowerPoint } from "./adapters/cdip-power";
 import reference from "./power-climate.json";
 
-type Site = { lat: number; lon: number; waterDepthM: number };
+type Site = Omit<PowerPoint, "id">;
+export type PowerPayload = { pointPower?: unknown; modelPointLat?: unknown; modelPointLon?: unknown };
 type Block = { samples: number; limits: number[] };
 const history: Record<string, Site & { blocks: (Block | null)[] }> = reference;
 
 // Each limit marks the first value that rounds up to the next whole percentile.
 // Count ties inclusively, including multiple cutoffs with the same value.
-function seasonal(point: Site & { id: string }, kwPerM: number, at: number): PointPower["seasonal"] {
+function seasonal(point: PowerPoint, kwPerM: number, at: number): PointPower["seasonal"] {
   const site = history[point.id];
   if (!site || site.waterDepthM !== point.waterDepthM || site.lat !== point.lat ||
       site.lon !== point.lon) return;
@@ -22,8 +23,8 @@ function seasonal(point: Site & { id: string }, kwPerM: number, at: number): Poi
 }
 
 /** Recompute context for the selected Pacific hour, even when the source is held. */
-export function powerAt(raw: unknown, point: Site & { id: string }, at: number): PointPower | undefined {
-  const sample = CdipPowerSchema.safeParse(raw).data;
+export function powerAt(row: PowerPayload, point: PowerPoint, at: number): PointPower | undefined {
+  const sample = CdipPowerSchema.safeParse(row.pointPower).data;
   if (!sample || sample.modelPointId !== point.id) return;
   const { modelPointId, longPeriodPct, energyPeriodSec, grid } = sample;
   const kwPerM = Number(sample.kwPerM.toPrecision(6));
@@ -35,6 +36,7 @@ export function powerAt(raw: unknown, point: Site & { id: string }, at: number):
       periodSec: Number(energyPeriodSec.toPrecision(6))
     };
   }
-  if (grid === "mop28-v1") result.seasonal = seasonal(point, kwPerM, at);
+  if (grid === "mop28-v1" && row.modelPointLat === point.lat && row.modelPointLon === point.lon)
+    result.seasonal = seasonal(point, kwPerM, at);
   return result;
 }
