@@ -29,7 +29,7 @@ const reading = ({ peak, samples }: SwellOutlookDay) =>
       : "No model samples";
 
 export function SwellOutlook({ spotId, date, today, refresh, now, select }: Props) {
-  const { feed, retry } = useMapFeed(
+  const { feed, retry, refreshFailed } = useMapFeed(
     "swell",
     "/api/swell-outlook/" + encodeURIComponent(spotId),
     refresh,
@@ -63,6 +63,11 @@ export function SwellOutlook({ spotId, date, today, refresh, now, select }: Prop
           {feed.stationName} · {feed.stationId}
         </span>
       </header>
+      {refreshFailed && (
+        <p className="swell-status" role="status">
+          Refresh failed. Showing the previous outlook. <button onClick={retry}>Retry</button>
+        </p>
+      )}
       <div className="swell-days" role="group" aria-label="Daily peak swell, Pacific dates">
         {days.map((day, i) => {
           const { peak, expectedSamples, samples } = day;

@@ -606,9 +606,12 @@ function Finder({
   const incomplete = days.filter((date, i) => {
     const day = dates[i];
     const status = results[date]?.status;
-    return status === "failed" || day?.gaps || day?.unavailable;
+    // A provider may only cover part of a tentative date. Keep its gap
+    // counts below, and offer retries for failed requests on any date.
+    return status === "failed" || (!tentative(i) && (day?.gaps || day?.unavailable));
   });
   const partial = incomplete.length > 0;
+  const limited = dates.some((day, i) => tentative(i) && (day?.gaps || day?.unavailable));
   const loading = days.some((date) => !results[date] || results[date]?.status === "checking");
   useEffect(() => {
     if (loading) return;
@@ -702,7 +705,7 @@ function Finder({
       <div className="total" role="status">
         {count} {count === 1 ? "window" : "windows"}
         {loading && " · Checking…"}
-        {partial && " · Incomplete data"}
+        {partial ? " · Incomplete data" : limited && " · Limited coverage on tentative days"}
         {partial && !loading && <button onClick={() => retry(incomplete)}>Retry</button>}
       </div>
       {dates.map((result, i) => {

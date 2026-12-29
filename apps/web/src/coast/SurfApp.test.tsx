@@ -1046,6 +1046,11 @@ describe("One clock across surfaces", () => {
           for (const w of s.windows) w.waveHeightFt = 8.1;
         }
       }
+      if (d === "2026-12-29") {
+        const last = data.spots[0]!.windows[14]!;
+        last.sourceStatus.wave = "missing";
+        last.waveHeightFt = null;
+      }
       if (status === 200 && d === date && reads.get(d) === 1)
         data.spots[0]!.windows[12]!.sourceStatus.wave = "stale";
       return Response.json(data);
@@ -1072,6 +1077,9 @@ describe("One clock across surfaces", () => {
     );
     expect(Array.from(reads.values())).toEqual(status === 503 ? [1, 1, 2, 1, 1, 1, 1] : [2, 1, 1, 1, 1, 1, 1]);
 
+    expect(document.querySelector(".total")?.textContent).toContain("Limited coverage on tentative days");
+    expect(document.querySelector(".total button")).toBeNull();
+    expect(screen.getByText(/1 hourly reading missing or stale/)).toBeTruthy();
     const before = document.querySelectorAll(".finder .run").length;
     expect(before).toBeGreaterThan(0);
     offline = true;

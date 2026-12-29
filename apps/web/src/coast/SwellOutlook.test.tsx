@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { type SwellOutlook } from "@surf/contracts";
 import { NORCAL_SPOTS } from "@surf/forecast-core";
@@ -166,6 +166,24 @@ it("loads only on demand, retries, rejects mismatches and ages by issue", async 
   fireEvent.click(toggle);
   expect(screen.queryByText(/Late update/)).toBeNull();
   expect(readSelection(location.search, now).outlook).toBeUndefined();
+});
+
+it("keeps the same valid run visible on refresh failure and clears the warning on retry", async () => {
+  const read = open(() => Response.json(forecast()), "2027-01-13");
+  const region = within(await screen.findByRole("region", { name: "Offshore swell outlook" }));
+  read.mockImplementation(() => new Response(null, { status: 503 }));
+  fireEvent.click(screen.getByRole("button", { name: "Refresh forecasts" }));
+  await region.findByText(/Showing the previous outlook/);
+  expect(region.getByText("7 ft at 16 s from NW")).toBeTruthy();
+  read.mockImplementation(() => Response.json(forecast()));
+  fireEvent.click(region.getByRole("button", { name: "Retry" }));
+  await waitFor(() => expect(region.queryByText(/Showing the previous outlook/)).toBeNull());
+  expect(read).toHaveBeenCalledTimes(3);
+  read.mockImplementation(() => new Response(null, { status: 503 }));
+  vi.setSystemTime(new Date("2026-12-30T08:05Z"));
+  act(() => vi.advanceTimersByTime(60000));
+  await screen.findByText(/Offshore swell unavailable/);
+  expect(screen.queryByText("7 ft at 16 s from NW")).toBeNull();
 });
 
 it("refreshes at Pacific midnight and identifies a date that rolled off", async () => {

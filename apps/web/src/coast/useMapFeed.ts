@@ -10,7 +10,7 @@ export function useMapFeed<T>(
   refresh: number,
   parse: (value: unknown) => T,
 ) {
-  const [result, set] = useState<{ path: string; feed: T | null }>();
+  const [result, set] = useState<{ path: string; feed: T | null; refreshFailed?: boolean }>();
   const [retry, bump] = useState(0);
   useEffect(() => {
     if (!path) return;
@@ -26,7 +26,13 @@ export function useMapFeed<T>(
         set({ path, feed });
       })
       .catch(() => {
-        if (!signal.aborted || signal.reason === "timeout") set({ path, feed: null });
+        if (signal.aborted && signal.reason !== "timeout") return;
+        // The swell panel validates issue age, date and spot again on display.
+        set((previous) =>
+          route === "swell" && previous?.path === path && previous.feed
+            ? { ...previous, refreshFailed: true }
+            : { path, feed: null },
+        );
       })
       .finally(() => clearTimeout(timeout));
     return () => {
@@ -34,5 +40,6 @@ export function useMapFeed<T>(
       controller.abort();
     };
   }, [route, path, refresh, retry, parse]);
-  return { feed: result?.path === path ? result?.feed : undefined, retry: () => bump((n) => n + 1) };
+  const current = result?.path === path ? result : undefined;
+  return { feed: current?.feed, refreshFailed: current?.refreshFailed, retry: () => bump((n) => n + 1) };
 }
