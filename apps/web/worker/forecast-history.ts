@@ -169,7 +169,6 @@ export async function persistForecastSnapshots(
   const issueId = `sha256:${await sha256StableJson({
     spotId: response.spot.id,
     spotConfigHash,
-    sourceNote: response.sourceNote,
     issueContextJson,
     forecastEngineVersion: FORECAST_ENGINE_VERSION,
     presentationVersion: FORECAST_PRESENTATION_VERSION,

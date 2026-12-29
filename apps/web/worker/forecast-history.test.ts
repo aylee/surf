@@ -243,6 +243,8 @@ describe("forecast-as-issued snapshots", () => {
       caveats: i < 20 ? [] : ["Tentative only"]
     }));
     const changed = structuredClone(first);
+    // The full-publication note changes if CDIP only becomes available on day six.
+    changed.sourceNote = "CDIP became available on the last two dates";
     changed.windows[20]!.waveHeightFt = 12;
     changed.windows[20]!.caveats = ["Later update"];
     const stamp = { capturedAt: first.generatedAt, issuedAt: first.generatedAt };
