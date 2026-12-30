@@ -45,6 +45,13 @@ function Basis({ row }: { row?: CoastWindow }) {
     </>
   );
 }
+function mobileTableLimit() {
+  const nav = document.querySelector("#nav nav");
+  return nav && getComputedStyle(nav).position === "fixed"
+    ? nav.getBoundingClientRect().top - 4
+    : undefined;
+}
+
 type Props = {
   hourNoticeCount?: number;
   outlookRetry: boolean;
@@ -78,10 +85,8 @@ export function Table({
     const reveal = (resize?: Event) => {
       const { top, bottom } = row.getBoundingClientRect(),
         bounds = box.getBoundingClientRect();
-      const nav = document.querySelector("#nav nav");
-      const fixedNav = nav && getComputedStyle(nav).position === "fixed";
-      const limit = (fixedNav ? nav.getBoundingClientRect().top : window.innerHeight) - 4;
-      const visible = Math.min(limit, bounds.bottom) - bounds.top;
+      const limit = mobileTableLimit();
+      const visible = Math.min(limit ?? window.innerHeight - 4, bounds.bottom) - bounds.top;
       const header = box.querySelector("thead")?.getBoundingClientRect().height ?? 40;
       const rowHeight = bottom - top;
       // A stacked mobile summary can place the table below the fold.
@@ -96,7 +101,7 @@ export function Table({
         box.scrollTop += top - bounds.top - header - preceding * rowHeight;
         // At the end of the day the table may run out of scroll before the row clears the nav.
         // Leave the page alone on resize, including when mobile browser chrome moves.
-        if (!resize && fixedNav && visible >= header + rowHeight) {
+        if (!resize && limit != null && visible >= header + rowHeight) {
           const covered = row.getBoundingClientRect().bottom - limit;
           if (covered > 0) window.scrollBy(0, Math.ceil(covered));
         }
@@ -105,7 +110,18 @@ export function Table({
     reveal();
     window.addEventListener("resize", reveal);
     return () => window.removeEventListener("resize", reveal);
-  }, [at, stride, spot.id, day?.generationId, outlookRetry]);
+  }, [at, stride, spot.id, day?.generationId]);
+  useLayoutEffect(() => {
+    // A late retry button shifts the table. Compensate only if it covered a visible row.
+    if (!outlookRetry) return;
+    const limit = mobileTableLimit();
+    const box = frame.current;
+    const row = box?.querySelector("tr.on")?.getBoundingClientRect();
+    if (limit == null || !box || !row || row.bottom > box.getBoundingClientRect().bottom) return;
+    const shift = document.querySelector(".outlookRetry")?.getBoundingClientRect().height ?? 0;
+    const covered = row.bottom - limit;
+    if (covered > 0 && covered <= shift) window.scrollBy(0, Math.ceil(covered));
+  }, [outlookRetry]);
   const repeated = slots.length === 25;
   return (
     <>

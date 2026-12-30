@@ -672,39 +672,46 @@ describe("One clock across surfaces", () => {
     }
   });
 
-  it("reveals only the part of a late hour still covered by fixed navigation", async () => {
-    vi.useFakeTimers({ toFake: ["Date"] });
-    vi.setSystemTime(now);
-    vi.stubGlobal("fetch", async (url: string) => {
-      if (url.startsWith("/api/forecast/")) return new Response(null, { status: 503 });
-      return Response.json(url.includes("spots") ? catalog : fixture());
-    });
-    let scrolled = 0;
-    const scroll = vi.fn((_x: number, y: number) => {
-      scrolled += y;
-    });
-    vi.stubGlobal("scrollBy", scroll);
-    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (
-      this: HTMLElement,
-    ) {
-      if (this.matches("#nav nav")) return new DOMRect(0, 782, 390, 62);
-      const top = 446 + (document.querySelector(".outlookRetry") ? 44 : 0) - scrolled;
-      if (this.matches(".tablewrap")) return new DOMRect(0, top, 390, 552);
-      if (this.matches("thead")) return new DOMRect(0, top, 390, 34);
-      if (this.matches("tr.on")) return new DOMRect(0, top + 350, 390, 50);
-      return new DOMRect();
-    });
-    history.replaceState(null, "", "/?view=table&interval=1h&at=" + iso(10));
-    render(<SurfApp />);
-    screen.getByRole("navigation").style.position = "fixed";
-    await screen.findByRole("button", { name: "8pm", pressed: true });
-    await screen.findByRole("button", { name: /Other days unavailable/ });
-    expect(scroll.mock.calls).toEqual([[0, 68], [0, 44]]);
-    scrolled = 0;
-    scroll.mockClear();
-    fireEvent.resize(window);
-    expect(scroll).not.toHaveBeenCalled();
-  });
+  it.each([false, true])(
+    "clears the mobile nav without pulling back to a late hour after scrolling (moved=%s)",
+    async (moved) => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(now);
+      let readingEarlier = false;
+      vi.stubGlobal("fetch", async (url: string) => {
+        if (url.startsWith("/api/forecast/")) return new Response(null, { status: 503 });
+        return Response.json(url.includes("spots") ? catalog : fixture());
+      });
+      let scrolled = 0;
+      const scroll = vi.fn((_x: number, y: number) => {
+        scrolled += y;
+        readingEarlier = moved;
+      });
+      vi.stubGlobal("scrollBy", scroll);
+      vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (
+        this: HTMLElement,
+      ) {
+        if (this.matches("#nav nav")) return new DOMRect(0, 782, 390, 62);
+        const top = 446 + (document.querySelector(".outlookRetry") ? 44 : 0) - scrolled;
+        if (this.matches(".outlookRetry")) return new DOMRect(0, 300, 390, 44);
+        if (this.matches(".tablewrap")) return new DOMRect(0, top, 390, 552);
+        if (this.matches("thead")) return new DOMRect(0, top, 390, 34);
+        if (this.matches("tr.on")) return new DOMRect(0, top + (readingEarlier ? 800 : 350), 390, 50);
+        return new DOMRect();
+      });
+      history.replaceState(null, "", "/?view=table&interval=1h&at=" + iso(10));
+      render(<SurfApp />);
+      screen.getByRole("navigation").style.position = "fixed";
+      await screen.findByRole("button", { name: "8pm", pressed: true });
+      await screen.findByRole("button", { name: /Other days unavailable/ });
+      expect(scroll.mock.calls).toEqual(moved ? [[0, 68]] : [[0, 68], [0, 44]]);
+      scrolled = 0;
+      scroll.mockClear();
+      fireEvent.resize(window);
+      expect(scroll).not.toHaveBeenCalled();
+    },
+  );
+
   it("returns an expired or pinned link to live time with Now, even at the same hour", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(now);
