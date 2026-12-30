@@ -749,7 +749,7 @@ export function SurfApp() {
                 </div>
                 {data && tab === "table" && (
                   <Table
-                    {...{ current, slots, choice }}
+                    {...{ current, slots, choice, now }}
                     select={go}
                     alerts={alerts}
                     hourNoticeCount={

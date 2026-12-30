@@ -650,8 +650,37 @@ describe("One clock across surfaces", () => {
     expect(screen.queryByText(/Past hours show|Three-hour steps|Hourly tide at/)).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Now" }));
     expect(screen.queryByText("Model replay")).toBeNull();
+    const past = screen.getByRole("button", { name: "9am" });
+    expect(past.getAttribute("aria-description")).toBe("Model estimate");
+    expect(within(past).getByText("Modeled")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "10am" }).getAttribute("aria-description")).toBeNull();
   });
 
+  it("reveals only the part of a late hour still covered by fixed navigation", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(now);
+    vi.stubGlobal("fetch", async (url: string) =>
+      Response.json(url.includes("spots") ? catalog : fixture()),
+    );
+    const scroll = vi.spyOn(window, "scrollBy").mockImplementation(() => {});
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      if (this.matches("#nav nav")) return new DOMRect(0, 782, 390, 62);
+      if (this.matches(".tablewrap")) return new DOMRect(0, 446, 390, 552);
+      if (this.matches("thead")) return new DOMRect(0, 446, 390, 34);
+      if (this.matches("tr.on")) return new DOMRect(0, 796, 390, 50);
+      return new DOMRect();
+    });
+    history.replaceState(null, "", "/?view=table&interval=1h&at=" + iso(10));
+    render(<SurfApp />);
+    screen.getByRole("navigation").style.position = "fixed";
+    await screen.findByRole("button", { name: "8pm", pressed: true });
+    expect(scroll).toHaveBeenCalledWith(0, 68);
+    scroll.mockClear();
+    fireEvent.resize(window);
+    expect(scroll).not.toHaveBeenCalled();
+  });
   it("returns an expired or pinned link to live time with Now, even at the same hour", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(now);

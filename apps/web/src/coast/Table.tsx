@@ -14,7 +14,7 @@ import {
   type Selection,
 } from "./model";
 import { Arrow, Size } from "./Controls";
-import { waveSpan } from "./timetable";
+import { floored, waveSpan } from "./timetable";
 import { inSession } from "./window-link";
 
 function Swell({ part }: { part?: SwellComponent | null }) {
@@ -50,11 +50,13 @@ type Props = {
   current: Break;
   slots: number[];
   choice: Selection;
+  now: Date;
   select: (change: Partial<Selection>) => void;
   alerts: (b: Break, t: number) => void;
 };
-export function Table({ hourNoticeCount, current, slots, choice, select, alerts }: Props) {
+export function Table({ hourNoticeCount, current, slots, choice, now, select, alerts }: Props) {
   const { at, stride } = choice;
+  const currentHour = floored(now);
   const { day, window: active, spot } = current;
   const tideLabel = "Tide at " + spot.sourceMap.coopsTide.name + " · ft MLLW";
   const samples = new Map(day?.windows.map((w) => [Date.parse(w.forecastAt), w]));
@@ -63,15 +65,13 @@ export function Table({ hourNoticeCount, current, slots, choice, select, alerts 
     const box = frame.current,
       row = box?.querySelector("tr.on");
     if (!box || !row) return;
-    const reveal = () => {
+    const reveal = (resize?: Event) => {
       const { top, bottom } = row.getBoundingClientRect(),
         bounds = box.getBoundingClientRect();
       const nav = document.querySelector("#nav nav");
-      const limit =
-        nav && getComputedStyle(nav).position === "fixed"
-          ? nav.getBoundingClientRect().top
-          : window.innerHeight;
-      const visible = Math.min(limit - 4, bounds.bottom) - bounds.top;
+      const fixedNav = nav && getComputedStyle(nav).position === "fixed";
+      const limit = (fixedNav ? nav.getBoundingClientRect().top : window.innerHeight) - 4;
+      const visible = Math.min(limit, bounds.bottom) - bounds.top;
       const header = box.querySelector("thead")?.getBoundingClientRect().height ?? 40;
       const rowHeight = bottom - top;
       // A stacked mobile summary can place the table below the fold.
@@ -84,6 +84,12 @@ export function Table({ hourNoticeCount, current, slots, choice, select, alerts 
       ) {
         const preceding = Math.floor(Math.max(0, (height - header) / rowHeight - 1) / 2);
         box.scrollTop += top - bounds.top - header - preceding * rowHeight;
+        // At the end of the day the table may run out of scroll before the row clears the nav.
+        // Leave the page alone on resize, including when mobile browser chrome moves.
+        if (!resize && fixedNav && visible >= header + rowHeight) {
+          const covered = row.getBoundingClientRect().bottom - limit;
+          if (covered > 0) window.scrollBy(0, Math.ceil(covered));
+        }
       }
     };
     reveal();
@@ -156,6 +162,7 @@ export function Table({ hourNoticeCount, current, slots, choice, select, alerts 
               .map((t) => {
                 const linked = inSession(choice.session, t);
                 const w = samples.get(t);
+                const elapsed = w && t < currentHour;
                 const wind = windBearing({ spot, window: w });
                 const sun = day?.sunPhases;
                 const dark =
@@ -178,9 +185,17 @@ export function Table({ hourNoticeCount, current, slots, choice, select, alerts 
                           act();
                         }}
                         aria-pressed={t === at}
+                        aria-description={elapsed ? "Model estimate" : undefined}
                       >
                         {sun && !repeat && (dark ? <Moon size={14} /> : <Sun size={14} />)}
-                        {clock(t, repeat)}
+                        <span>
+                          {clock(t, repeat)}
+                          {elapsed && (
+                            <small className="second" aria-hidden="true">
+                              Modeled
+                            </small>
+                          )}
+                        </span>
                         {linked && <span className="sr">, in shared window</span>}
                       </button>
                     </th>
