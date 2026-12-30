@@ -642,10 +642,14 @@ describe("One clock across surfaces", () => {
     );
     history.replaceState(null, "", "/?view=table&at=" + iso(-1));
     render(<SurfApp />);
-    await screen.findByText(/Past hours show model estimates/);
-    expect(screen.getByText("Replay")).toBeTruthy();
+    await screen.findByRole("columnheader", { name: "Surf est." });
+    expect(
+      screen.getByRole("columnheader", { name: "Tide at San Francisco · ft MLLW" }),
+    ).toBeTruthy();
+    expect(screen.getByText("Model replay")).toBeTruthy();
+    expect(screen.queryByText(/Past hours show|Three-hour steps|Hourly tide at/)).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Now" }));
-    expect(screen.queryByText("Replay")).toBeNull();
+    expect(screen.queryByText("Model replay")).toBeNull();
   });
 
   it("returns an expired or pinned link to live time with Now, even at the same hour", async () => {

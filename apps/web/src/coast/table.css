@@ -5,6 +5,7 @@
   border-radius: 5px;
   border: 1px solid var(--edge);
   scrollbar-width: thin;
+  scroll-padding-block: 42px 6px;
 }
 table {
   border-collapse: separate;
@@ -12,7 +13,7 @@ table {
   font-variant-numeric: tabular-nums;
   width: 100%;
   text-align: left;
-  font-size: 1rem;
+  font-size: var(--forecast-value);
 }
 th,
 td {
@@ -29,14 +30,14 @@ thead th {
   top: 0;
   height: 40px;
   background: var(--soft);
-  font-size: 0.86rem;
+  font-size: var(--forecast-label);
   color: var(--muted);
 }
 tbody tr {
   cursor: pointer;
 }
 tbody th button {
-  font-size: 0.95rem;
+  font-weight: 600;
   justify-content: start;
   width: 100%;
   height: 100%;
@@ -64,9 +65,8 @@ tr.on th {
 table small,
 .rowdetail small {
   color: var(--muted);
-  font-size: 0.8rem;
-  font-weight: 570;
-  letter-spacing: -0.01em;
+  font-size: var(--forecast-detail);
+  font-weight: 500;
 }
 .second,
 .swell small,
@@ -80,12 +80,8 @@ table small,
   padding-left: 8px;
   white-space: nowrap;
 }
-.surftd b {
-  font-size: 1.06rem;
-  letter-spacing: -0.04em;
-}
 .surftd > small {
-  font-weight: 650;
+  font-weight: 600;
   color: var(--tone);
 }
 .swell {
@@ -98,9 +94,9 @@ table .dir,
 }
 td:nth-child(8),
 td:nth-child(9) {
-  font-size: 0.83rem;
+  font-size: var(--forecast-label);
   max-width: 126px;
-  font-weight: 540;
+  font-weight: 500;
   color: var(--muted);
 }
 .rowdetail .wavespan {
@@ -113,6 +109,8 @@ td:nth-child(9) small {
   display: block;
 }
 table .warn {
+  font-size: var(--forecast-detail);
+  font-weight: 500;
   min-height: 44px;
   min-width: 44px;
 }
@@ -124,7 +122,7 @@ tr:last-child > * {
 }
 .caption {
   color: var(--muted);
-  font-size: 0.87rem;
+  font-size: var(--forecast-detail);
   margin-top: 14px;
 }
 @media (max-width: 1140px) {
@@ -139,7 +137,9 @@ tr:last-child > * {
     flex-direction: column;
     gap: 4px;
     color: var(--muted);
-    font-size: 0.84rem;
+    font-size: var(--forecast-label);
+    font-weight: 500;
+    line-height: 1.25;
     border-top: 1px solid var(--edge);
     padding-block: 10px;
   }
@@ -149,9 +149,13 @@ tr:last-child > * {
     justify-content: space-between;
     gap: 6px;
   }
+  .rowdetail > div:nth-child(2) {
+    flex-wrap: wrap;
+    gap: 4px;
+  }
   .rowdetail .swell {
     color: var(--ink);
-    font-size: 0.93rem;
+    font-size: var(--forecast-value);
     font-weight: 600;
   }
   .rowdetail .swell small {
@@ -160,35 +164,47 @@ tr:last-child > * {
   }
   .rowdetail > div:last-child {
     flex-wrap: wrap;
-    font-size: 0.77rem;
+    font-size: var(--forecast-detail);
   }
 }
+thead th .reference {
+  display: block;
+  font-size: var(--forecast-detail);
+  font-weight: 500;
+}
 @media (max-width: 699px) {
+  .shell.page-table {
+    padding-bottom: 0;
+  }
   .tablewrap {
     border-radius: 0;
     border-inline: 0;
     width: calc(100% + 2 * var(--gutter));
     margin-inline: calc(-1 * var(--gutter));
-    max-height: calc(100dvh - 473px);
+    min-height: 168px;
+    max-height: calc(100dvh - var(--bottom) - 230px);
   }
   .rowdetail {
     border-top: 0;
-    padding: 4px 0 12px;
+    padding: 4px 0 8px;
+    gap: 3px;
   }
   th,
   td {
-    padding: 5px 4px;
-    height: 57px;
+    padding: 4px;
+    height: 50px;
     white-space: nowrap;
-    font-size: 0.94rem;
-    letter-spacing: -0.025em;
   }
   thead th {
-    font-size: 0.78rem;
-    height: 37px;
+    font-size: var(--forecast-detail);
+    height: 34px;
+    padding-block: 2px;
+  }
+  tbody th {
+    padding-block: 0;
   }
   tbody th button {
-    font-size: 0.85rem;
+    min-height: 44px;
     gap: 4px;
   }
   th:first-child {
@@ -197,58 +213,34 @@ tr:last-child > * {
   .surftd {
     padding-left: 5px;
   }
-  .surftd b {
-    font-size: 0.97rem;
-  }
-  .second,
-  .surftd > small {
-    font-size: 0.73rem;
-  }
   .second .dir {
     width: 12px;
   }
   .second > span {
     display: none;
   }
-  .caption {
-    font-size: 0.76rem;
-  }
 }
 @media (max-width: 369px) {
   .surftd {
     padding-left: 3px;
   }
-  thead th {
-    font-size: 0.71rem;
-  }
   th,
-  td,
-  .surftd b,
-  tbody th button {
-    font-size: 0.83rem;
+  td {
     padding-inline: 2px;
-  }
-  .surftd small,
-  .second {
-    font-size: 0.67rem;
   }
   tbody th svg {
     display: none;
   }
   .rowdetail .swell {
-    font-size: 0.8rem;
+    font-size: var(--forecast-label);
+    font-variant-numeric: proportional-nums;
   }
-  table small,
-  .rowdetail small {
-    font-size: 0.71rem;
+  .rowdetail .dir {
+    width: 12px;
   }
   .rowdetail .swell small {
-    margin-left: 1px;
+    margin-left: 0;
   }
-}
-
-.tablewrap {
-  scroll-padding-block: 42px 6px;
 }
 .checkhour {
   position: relative;
@@ -259,12 +251,6 @@ tr:last-child > * {
   content: "";
   position: absolute;
   inset: -12px -4px;
-}
-@media (max-height: 720px) and (max-width: 699px) {
-  .tablewrap {
-    min-height: 160px;
-    max-height: max(160px, calc(100dvh - 452px));
-  }
 }
 @media (max-height: 480px) and (min-width: 700px) {
   .page-compare .when {
@@ -291,32 +277,4 @@ tr:last-child > * {
   .page-compare .timecontrols .when {
     min-height: 50px;
   }
-  .tablewrap {
-    min-height: 168px;
-    max-height: max(168px, calc(100dvh - var(--bottom) - 334px));
-  }
-  .rowdetail {
-    padding: 5px 0 10px;
-    gap: 3px;
-  }
-  th,
-  td {
-    height: 51px;
-  }
-  thead th {
-    height: 34px;
-  }
-  tbody th {
-    padding-block: 0;
-  }
-  tbody th button {
-    min-height: 44px;
-  }
-}
-
-thead th .reference {
-  display: block;
-  font-size: 0.92em;
-  font-weight: 530;
-  letter-spacing: -0.025em;
 }

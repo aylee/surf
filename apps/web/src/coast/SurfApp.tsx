@@ -547,7 +547,7 @@ export function SurfApp() {
       {forecast && <span className="outlook-label">Surf at</span>}
       <time dateTime={new Date(at).toISOString()}>{clock(at, slots.length > 24)}</time>
       <span className="whenDate">
-        {at < floored(now) ? "Replay" : date === today ? "Today" : dayLabel(at)}
+        {at < floored(now) ? "Model replay" : date === today ? "Today" : dayLabel(at)}
         {slots.length <= 24 && <span> · PT</span>}
       </span>
       {returnNow}
@@ -716,14 +716,14 @@ export function SurfApp() {
                           <ChevronDown size={16} />
                         </button>
                       ) : (
-                        <div className="seg" role="group" aria-label="Table interval">
+                        <div className="table-interval" role="group" aria-label="Table interval">
                           {([1, 3] as const).map((s) => (
                             <button
                               key={s}
                               aria-pressed={stride === s}
                               onClick={() => go({ stride: s })}
                             >
-                              {s}h
+                              <span>{s}h</span>
                             </button>
                           ))}
                         </div>
@@ -749,7 +749,7 @@ export function SurfApp() {
                 </div>
                 {data && tab === "table" && (
                   <Table
-                    {...{ current, slots, choice, now }}
+                    {...{ current, slots, choice }}
                     select={go}
                     alerts={alerts}
                     hourNoticeCount={

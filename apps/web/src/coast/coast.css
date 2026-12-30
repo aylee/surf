@@ -34,6 +34,10 @@
   --selection: #e1efeb;
   --muted: #556665;
   --display: Newsreader, Georgia, serif;
+  --forecast-detail: 0.8125rem;
+  --forecast-label: 0.875rem;
+  --forecast-value: 1rem;
+  --forecast-focus: 1.25rem;
   --nav: 64px;
   --gutter: clamp(26px, 5vw, 80px);
   --page: 1256px;
@@ -188,14 +192,14 @@ nav button {
   height: 100%;
   color: var(--muted);
   gap: 8px;
-  font-size: 0.94rem;
+  font-size: var(--forecast-value);
   font-weight: 500;
   letter-spacing: -0.019em;
 }
 nav button.active {
   color: var(--blue);
   box-shadow: inset 0 -2px var(--blue);
-  font-weight: 620;
+  font-weight: 600;
 }
 .navend {
   color: var(--ink);
@@ -204,14 +208,13 @@ nav button.active {
 .navend button {
   min-height: 44px;
   white-space: nowrap;
-  font-size: 0.85rem;
-  font-weight: 540;
+  font-size: var(--forecast-label);
+  font-weight: 500;
   gap: 8px;
 }
 .navend .replay {
   color: var(--muted);
-  font-size: 0.78rem;
-  font-weight: 450;
+  font-size: var(--forecast-detail);
 }
 .star {
   flex: none;
@@ -279,21 +282,21 @@ nav button.active {
 .when time {
   letter-spacing: -0.04em;
   line-height: 1;
-  font-size: 1.42rem;
-  font-weight: 610;
+  font-size: var(--forecast-focus);
+  font-weight: 600;
   white-space: nowrap;
 }
 .whenDate,
 .return-now {
   color: var(--muted);
-  font-size: 0.86rem;
+  font-size: var(--forecast-label);
+  font-weight: 500;
 }
 .return-now {
   margin-left: auto;
   color: var(--blue);
   min-height: 44px;
   min-width: 44px;
-  font-weight: 540;
 }
 .seg {
   padding: 2px;
@@ -375,6 +378,9 @@ nav button.active {
     --bottom: calc(62px + env(safe-area-inset-bottom));
     --nav: 52px;
     --gutter: 18px;
+    --forecast-detail: 0.75rem;
+    --forecast-label: 0.8125rem;
+    --forecast-value: 0.9375rem;
   }
   nav {
     position: fixed;
@@ -392,14 +398,11 @@ nav button.active {
   nav button {
     display: flex;
     flex-direction: column;
-    font-size: 0.73rem;
-    font-weight: 510;
+    font-size: var(--forecast-detail);
     gap: 3px;
   }
   nav button.active {
     box-shadow: none;
-    font-weight: 650;
-    color: var(--blue);
   }
   nav button svg {
     display: block;
@@ -418,9 +421,6 @@ nav button.active {
   .when {
     min-height: 58px;
     gap: 7px;
-  }
-  .whenDate {
-    font-size: 0.82rem;
   }
   .topline .dates button {
     min-height: 44px;
@@ -446,6 +446,7 @@ nav button.active {
 @media (max-width: 370px) {
   :root {
     --gutter: 14px;
+    --forecast-value: 0.875rem;
   }
   .topline .dates button {
     font-size: 0.75rem;
@@ -467,7 +468,7 @@ nav button.active {
 }
 .tableflags .warn,
 .advisory .warn {
-  font-size: 0.81rem;
+  font-size: var(--forecast-label);
   line-height: 1.2;
   text-align: left;
 }
@@ -522,9 +523,6 @@ nav button.active {
   .trace {
     height: clamp(72px, 11.9svh - 6px, 86px);
   }
-  .trackReading b {
-    font-size: clamp(1.42rem, 3.5svh, 1.67rem);
-  }
 }
 @media (min-width: 700px) and (max-height: 840px) {
   .shell {
@@ -535,10 +533,6 @@ nav button.active {
   }
   .outlook button {
     padding-top: 7px;
-    font-size: 0.85rem;
-  }
-  .outlook button b {
-    font-size: 1.16rem;
   }
   .outlook svg {
     height: 30px;
@@ -550,11 +544,6 @@ nav button.active {
   }
   .trackReading b {
     font-size: clamp(1.6rem, 4svh, 1.95rem);
-  }
-  .trackReading > span:first-child,
-  .trackReading > small,
-  .trackReading .condition {
-    font-size: 0.85rem;
   }
 }
 @media (min-width: 700px) and (max-height: 480px) {
@@ -607,9 +596,6 @@ nav button.active {
   .timeaxis {
     margin-bottom: 3px;
   }
-  .overview .when {
-    min-height: 46px;
-  }
 }
 @media (max-width: 699px) and (max-height: 620px) {
   .outlook svg {
@@ -619,23 +605,12 @@ nav button.active {
   .outlook button {
     padding-top: 4px;
   }
-  .overview .when {
-    min-height: 46px;
-  }
   .trace {
     height: clamp(60px, 12svh - 8px, 69px);
   }
   .trackReading {
     line-height: 1.08;
     gap: 2px;
-  }
-  .trackReading > span:first-child,
-  .trackReading > small,
-  .trackReading .condition {
-    font-size: 0.74rem;
-  }
-  .trackReading b {
-    font-size: 1.3rem;
   }
 }
 
@@ -930,7 +905,7 @@ a:focus-visible,
   border-bottom: 1px solid var(--edge);
 }
 .mast .selectspot {
-  font-weight: 505;
+  font-weight: 500;
   letter-spacing: -0.04em;
 }
 .mast .selectspot > span {
@@ -944,12 +919,13 @@ a:focus-visible,
 }
 .mastactions .eyebrow {
   color: var(--muted);
+  font-size: var(--forecast-label);
   margin: 0;
 }
 .mastactions button {
   min-height: 44px;
-  font-size: 0.86rem;
-  font-weight: 550;
+  font-size: var(--forecast-label);
+  font-weight: 500;
   gap: 6px;
   color: var(--blue);
   border-radius: 3px;
@@ -1115,12 +1091,6 @@ a:focus-visible,
     margin: 0;
     max-width: calc(100% - 88px);
   }
-  .mastactions .eyebrow {
-    font-size: 0.77rem;
-  }
-  .mastactions button {
-    font-size: 0.8rem;
-  }
   .topline .selectspot {
     font-size: clamp(1.55rem, 7.75vw, 2.2rem);
   }
@@ -1140,15 +1110,15 @@ a:focus-visible,
     top: 21px;
   }
   .mast .selectspot {
-    font-size: 1.41rem;
+    font-size: clamp(1.25rem, 6.25vw, 1.41rem);
   }
   .mastactions button {
-    font-size: 0.743rem;
+    font-size: var(--forecast-detail);
   }
 }
 @media (max-width: 699px) and (max-height: 740px) {
   .mast {
-    padding-top: 5px;
+    padding: 0 0 4px;
   }
   .print {
     top: 20px;
@@ -1156,7 +1126,7 @@ a:focus-visible,
     width: 66px;
   }
   .mast .spotname {
-    max-width: calc(100% - 83px);
+    max-width: calc(100% - 74px);
   }
   :root {
     --nav: 46px;
@@ -1168,18 +1138,9 @@ a:focus-visible,
     height: 15px;
   }
 }
-@media (max-width: 699px) {
-  .whenDate,
-  .return-now {
-    font-size: 0.8rem;
-  }
-  .when time {
-    font-size: 1.25rem;
-  }
-}
 @media (max-width: 370px) {
   .whenDate,
   .return-now {
-    font-size: 0.74rem;
+    font-size: var(--forecast-detail);
   }
 }

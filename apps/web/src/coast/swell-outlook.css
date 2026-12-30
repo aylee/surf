@@ -9,7 +9,8 @@
   margin-left: auto;
   min-height: 44px;
   gap: 3px;
-  font-size: 0.86rem;
+  font-size: var(--forecast-label);
+  font-weight: 500;
   white-space: nowrap;
 }
 .outlook-toggle[aria-expanded="true"] svg {
@@ -18,9 +19,6 @@
 @container (max-width: 442px) {
   .when:has(.return-now) .outlook-label {
     display: none;
-  }
-  .outlook-toggle {
-    font-size: 0.79rem;
   }
 }
 @container (max-width: 345px) {

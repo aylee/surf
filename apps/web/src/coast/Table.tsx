@@ -14,7 +14,7 @@ import {
   type Selection,
 } from "./model";
 import { Arrow, Size } from "./Controls";
-import { floored, replayNote, waveSpan } from "./timetable";
+import { waveSpan } from "./timetable";
 import { inSession } from "./window-link";
 
 function Swell({ part }: { part?: SwellComponent | null }) {
@@ -50,13 +50,13 @@ type Props = {
   current: Break;
   slots: number[];
   choice: Selection;
-  now: Date;
   select: (change: Partial<Selection>) => void;
   alerts: (b: Break, t: number) => void;
 };
-export function Table({ hourNoticeCount, current, slots, choice, now, select, alerts }: Props) {
+export function Table({ hourNoticeCount, current, slots, choice, select, alerts }: Props) {
   const { at, stride } = choice;
   const { day, window: active, spot } = current;
+  const tideLabel = "Tide at " + spot.sourceMap.coopsTide.name + " · ft MLLW";
   const samples = new Map(day?.windows.map((w) => [Date.parse(w.forecastAt), w]));
   const frame = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -135,10 +135,14 @@ export function Table({ hourNoticeCount, current, slots, choice, now, select, al
                 "Source",
                 "NWS",
               ].map((label) => (
-                <th scope="col" key={label}>
+                <th
+                  scope="col"
+                  key={label}
+                  aria-label={label === "Tide" ? tideLabel : undefined}
+                >
                   {label}
                   {label === "Tide" && (
-                    <span className="reference" title={spot.sourceMap.coopsTide.name}>
+                    <span className="reference" title={tideLabel}>
                       {tideReference(spot)}
                     </span>
                   )}
@@ -260,14 +264,6 @@ export function Table({ hourNoticeCount, current, slots, choice, now, select, al
           </tbody>
         </table>
       </div>
-      <p className="caption">
-        {slots[0]! < floored(now) && replayNote + " "}
-        {stride === 3 && (
-          <>Three-hour steps plus the selected hour{choice.session && " and shared window"}. </>
-        )}Hourly tide at{" "}
-        {spot.sourceMap.coopsTide.name} in ft MLLW. Arrows show travel. Source times show how long a
-        height sample repeats. Regional swells are separate from the local estimate.
-      </p>
     </>
   );
 }
