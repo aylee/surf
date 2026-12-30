@@ -19,7 +19,7 @@ overrides:
   '@modelcontextprotocol/client@2': '2.3.0'
   '@modelcontextprotocol/sdk@1': '1.32.0'
   '@modelcontextprotocol/server@2': '2.3.0'
-  hono@4: '4.13.16'
+  'hono@>=4 <4.13.28': '^4.13.28'
   zod@4: '4.6.6'
 
   # Transitive HTTP/WebSocket/parsing security patches (Wrangler, Miniflare, Vite, JSDOM)
