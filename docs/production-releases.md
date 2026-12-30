@@ -6,7 +6,7 @@ instance. For a new instance, start with [Self-hosting](self-hosting.md).
 ## One-time profile
 
 Copy [`production-profile.example.json`](production-profile.example.json) to
-`/Users/YOU/Services/surf/production-profile.json` and replace every
+`/Users/YOU/.local/state/surf/production-profile.json` and replace every
 placeholder with a canonical absolute path. For any other location, export
 `SURF_PRODUCTION_PROFILE` with its path. Set `workersDevOrigin` to `null` when
 `workers_dev: false` is configured on your private Wrangler overlay; otherwise
@@ -22,14 +22,14 @@ Both private input files are required:
 Make the profile and its inputs private:
 
 ```bash
-chmod 600 /Users/YOU/Services/surf/production-profile.json
-chmod 600 /Users/YOU/Services/surf/config/wrangler.source.jsonc
-chmod 600 /Users/YOU/Services/surf/secrets/operator.env
+chmod 600 /Users/YOU/.local/state/surf/production-profile.json
+chmod 600 /Users/YOU/.local/state/surf/config/wrangler.source.jsonc
+chmod 600 /Users/YOU/.config/env/surf.env
 ```
 
 ### Optional 1Password secret references
 
-Instead of storing plaintext server secrets in `operator.env`,
+Instead of storing plaintext server secrets in `surf.env`,
 `CLOUDFLARE_API_TOKEN` and `SURF_INGEST_TOKEN` may use `op://vault/item/field`
 references resolved in memory via `op run`. Account IDs and public
 client-bundle MapKit settings (`CLOUDFLARE_ACCOUNT_ID`, `SURF_MAPKIT_DOMAIN`,
@@ -38,10 +38,9 @@ be referenced into the browser bundle. The `op://` substring
 (case-insensitive) is reserved and cannot appear in plain token values.
 
 ```dotenv
-OP_ACCOUNT=my.1password.com
 CLOUDFLARE_ACCOUNT_ID=0123456789abcdef0123456789abcdef
-CLOUDFLARE_API_TOKEN=op://Infra-Prod/surf-production/cloudflare-api-token
-SURF_INGEST_TOKEN=op://Infra-Prod/surf-production/ingest-token
+CLOUDFLARE_API_TOKEN=op://Dev/surf/CLOUDFLARE_API_TOKEN
+SURF_INGEST_TOKEN=op://Dev/surf/SURF_INGEST_TOKEN
 SURF_MAPKIT_DOMAIN=surf.example.com
 SURF_MAPKIT_TOKEN=<public-domain-scoped-mapkit-js-token>
 ```

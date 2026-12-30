@@ -14,7 +14,7 @@ import {
   rmSync,
   writeFileSync
 } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import {
@@ -64,7 +64,10 @@ import {
   resolveGitRevision,
   validateImmutableRelease
 } from "./lib/immutable-release.mjs";
-import { readProductionProfile } from "./lib/release-profile.mjs";
+import {
+  defaultProductionProfilePath,
+  readProductionProfile
+} from "./lib/release-profile.mjs";
 import { stageWranglerConfigSnapshot } from "./lib/wrangler-config-snapshot.mjs";
 import {
   configuredReleaseQueueNames,
@@ -219,10 +222,7 @@ function run(file, args, options = {}) {
 }
 
 function profilePath() {
-  return (
-    process.env[PROFILE_ENV]?.trim() ||
-    resolve(homedir(), "Services/surf/production-profile.json")
-  );
+  return process.env[PROFILE_ENV]?.trim() || defaultProductionProfilePath();
 }
 
 function ensurePrivateSubdirectory(parent, name, label) {

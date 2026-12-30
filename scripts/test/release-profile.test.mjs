@@ -13,6 +13,10 @@ import { join } from "node:path";
 import test from "node:test";
 import {
   assertProductionProfile,
+  defaultProductionProfilePath,
+  defaultReleaseStateDirectory,
+  legacyProductionProfilePaths,
+  legacyReleaseStateDirectories,
   readProductionProfile
 } from "../lib/release-profile.mjs";
 
@@ -123,4 +127,21 @@ test("allows workersDevOrigin to be null when workers_dev is disabled on product
   const singleOrigin = assertProductionProfile({ ...profile, workersDevOrigin: null });
   assert.equal(singleOrigin.workersDevOrigin, null);
   assert.equal(singleOrigin.customOrigin, profile.customOrigin);
+});
+
+test("defaults to XDG ~/.local/state/surf paths while retaining legacy Services/surf bootstrap guards", () => {
+  assert.equal(
+    defaultProductionProfilePath("/tmp/example-home"),
+    "/tmp/example-home/.local/state/surf/production-profile.json"
+  );
+  assert.equal(
+    defaultReleaseStateDirectory("/tmp/example-home"),
+    "/tmp/example-home/.local/state/surf/release-state"
+  );
+  assert.deepEqual(legacyProductionProfilePaths("/tmp/example-home"), [
+    "/tmp/example-home/Services/surf/production-profile.json"
+  ]);
+  assert.deepEqual(legacyReleaseStateDirectories("/tmp/example-home"), [
+    "/tmp/example-home/Services/surf/release-state"
+  ]);
 });
