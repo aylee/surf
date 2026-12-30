@@ -36,9 +36,13 @@ import {
 } from "./lib/worker-version.mjs";
 import { workerVersionUploadFailure } from "./lib/worker-release-errors.mjs";
 import { lstatSync } from "node:fs";
-import { homedir } from "node:os";
-import { resolve } from "node:path";
-import { readProductionProfile } from "./lib/release-profile.mjs";
+import {
+  defaultProductionProfilePath,
+  defaultReleaseStateDirectory,
+  legacyProductionProfilePaths,
+  legacyReleaseStateDirectories,
+  readProductionProfile
+} from "./lib/release-profile.mjs";
 import {
   assertBootstrapWorkerDigest,
   assertDeployedBootstrapReleaseIdentity,
@@ -75,12 +79,8 @@ if (!dryRun && !bootstrapNewInstance) {
 }
 
 const productionProfilePath =
-  process.env.SURF_PRODUCTION_PROFILE?.trim() ||
-  resolve(homedir(), "Services/surf/production-profile.json");
-const defaultReleaseStatePath = resolve(
-  homedir(),
-  "Services/surf/release-state"
-);
+  process.env.SURF_PRODUCTION_PROFILE?.trim() || defaultProductionProfilePath();
+const defaultReleaseStatePath = defaultReleaseStateDirectory();
 const workerAbsentApiCodes = new Set([10007, 10090]);
 let pinnedBootstrapProfileEvidence = null;
 
@@ -122,6 +122,23 @@ function assertManagedReleaseStateAbsent() {
     throw new Error(
       "Could not prove managed production release state is absent because SURF_PRODUCTION_PROFILE does not name an existing profile; refusing bootstrap."
     );
+  } else {
+    for (const legacyProfilePath of legacyProductionProfilePaths()) {
+      if (optionalPathMetadata(legacyProfilePath, "legacy production profile")) {
+        throw new Error(
+          `Legacy managed production profile exists at ${legacyProfilePath}; setup:cloudflare is bootstrap-only. Use pnpm release:prod.`
+        );
+      }
+    }
+    for (const legacyStatePath of legacyReleaseStateDirectories()) {
+      if (
+        optionalPathMetadata(legacyStatePath, "legacy production release state")
+      ) {
+        throw new Error(
+          `Managed production release state already exists at ${legacyStatePath}; setup:cloudflare is bootstrap-only. Use pnpm release:prod.`
+        );
+      }
+    }
   }
 
   const profileEvidence = JSON.stringify({

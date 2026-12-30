@@ -3,6 +3,7 @@ import {
   lstatSync,
   realpathSync
 } from "node:fs";
+import { homedir } from "node:os";
 import {
   basename,
   dirname,
@@ -16,6 +17,24 @@ import { readVerifiedFileSnapshot } from "./verified-file-snapshot.mjs";
 export const RELEASE_PROFILE_SCHEMA_VERSION = 1;
 const MAX_PROFILE_BYTES = 256 * 1024;
 const MAX_PRIVATE_INPUT_BYTES = 4 * 1024 * 1024;
+
+export function defaultProductionProfilePath(homeDirectory = homedir()) {
+  return resolve(homeDirectory, ".local/state/surf/production-profile.json");
+}
+
+export function defaultReleaseStateDirectory(homeDirectory = homedir()) {
+  return resolve(homeDirectory, ".local/state/surf/release-state");
+}
+
+export function legacyProductionProfilePaths(homeDirectory = homedir()) {
+  return Object.freeze([
+    resolve(homeDirectory, "Services/surf/production-profile.json")
+  ]);
+}
+
+export function legacyReleaseStateDirectories(homeDirectory = homedir()) {
+  return Object.freeze([resolve(homeDirectory, "Services/surf/release-state")]);
+}
 
 const PROFILE_KEYS = Object.freeze([
   "schemaVersion",

@@ -1,9 +1,11 @@
 #!/usr/bin/env node
 
 import { lstatSync, opendirSync, readFileSync, realpathSync } from "node:fs";
-import { homedir } from "node:os";
 import { resolve } from "node:path";
-import { readProductionProfile } from "./lib/release-profile.mjs";
+import {
+  defaultProductionProfilePath,
+  readProductionProfile
+} from "./lib/release-profile.mjs";
 import {
   RELEASE_JOURNAL_STATES,
   RELEASE_POINTER_KINDS,
@@ -31,8 +33,7 @@ function privateJson(path, validator) {
 }
 
 const profilePath =
-  process.env.SURF_PRODUCTION_PROFILE?.trim() ||
-  resolve(homedir(), "Services/surf/production-profile.json");
+  process.env.SURF_PRODUCTION_PROFILE?.trim() || defaultProductionProfilePath();
 const { profile } = readProductionProfile(profilePath);
 const journalsDirectory = resolve(profile.stateDirectory, "journals");
 
