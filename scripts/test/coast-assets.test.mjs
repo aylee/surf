@@ -57,7 +57,7 @@ test("each break has a unique bundled print and a light preview", async () => {
 test("seasonal power holds validated monthly cutoffs for each catalog point", async () => {
   const file = await bytes("worker/power-climate.json");
   assert.equal(createHash("sha256").update(file).digest("hex"),
-    "2cad5c4d38ef0c827cba8e0ab0f25ed98dcfd1dc94d597e18ec3f4034e3ff0b6");
+    "a9c4304594f2320b3f197e8e2bd8cb698b12b689550d8f12b2a0e33b4a4d11a5");
   const table = JSON.parse(file);
   const points = NORCAL_SPOTS.flatMap((spot) => spot.sourceMap.cdipMop.modelPoint ?? []);
   assert.deepEqual(new Set(Object.keys(table)), new Set(points.map((p) => p.id)));
@@ -72,7 +72,7 @@ test("seasonal power holds validated monthly cutoffs for each catalog point", as
     }
   }
   const all = Object.values(table).flatMap((p) => p.blocks);
-  assert.equal(all.reduce((total, block) => total + block.samples, 0), 2_410_103);
+  assert.equal(all.reduce((total, block) => total + block.samples, 0), 3_505_728);
 });
 
 test("7am history covers only exact catalog points and counts each morning once", async () => {
@@ -84,7 +84,7 @@ test("7am history covers only exact catalog points and counts each morning once"
   assert.equal(history.endDate, "2024-12-31");
   assert.equal(history.sectors.join(" "), "N NNE NE ENE E ESE SE SSE S SSW SW WSW W WNW NW NNW");
   const refs = NORCAL_SPOTS.flatMap((spot) => spot.sourceMap.cdipMop.modelPoint ?? []);
-  assert.equal(refs.length, 13);
+  assert.equal(refs.length, 18);
   const ids = new Set(refs.map((point) => point.id));
   assert.deepEqual(new Set(Object.keys(history.points)), ids);
   let valid = 0;
@@ -128,14 +128,14 @@ test("7am history covers only exact catalog points and counts each morning once"
       valid += m.n;
     }
   }
-  assert.equal(valid, 100418);
+  assert.equal(valid, 146_068);
 });
 
 test("the paired archive reconstructs every monthly count and median within rounding", async () => {
-  const binary = await bytes("public/surf/mornings-ae86446c.bin");
+  const binary = await bytes("public/surf/mornings-4c6affad.bin");
   assert.equal(
     createHash("sha256").update(binary).digest("hex"),
-    "ae86446cd070ae0309d3fe7dce7157039c12948d3829a0df2a0b0ec1674325b6",
+    "4c6affad65a979ec95e69d53cc9d98ae0d382899211d7ec61b608d3f3db81b8c",
   );
   const { points } = await json("src/coast/climate.json");
   const ids = Object.keys(points).sort();

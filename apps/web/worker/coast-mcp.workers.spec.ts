@@ -572,6 +572,37 @@ describe("coast and MCP public reads in workerd", () => {
     });
   });
 
+  it.each([
+    ["Ft. Point", "fort-point"], ["Rockaway", "rockaway"], ["Pacifica Pier", "sharp-park"],
+    ["Surfers Beach", "princeton-jetty"], ["Maverick's", "mavericks"]
+  ])("resolves %s to one coastal break with history and local limits", async (query, spotId) => {
+    // Give catalog searches their own test client, independent of the wire checks below.
+    const { result } = await rpcMessage(await rpc("tools/call",
+      { name: "list_spots", arguments: { query } },
+      { "CF-Connecting-IP": "192.0.2.251" }
+    ));
+    expect(result.structuredContent.spots).toMatchObject([{
+      spotId, similarMornings: true, notes: expect.stringMatching(/\S/)
+    }]);
+  });
+
+  it("keeps the reef limitation on Mavericks forecasts, comparisons and window searches", async () => {
+    const date = localDateForTime(new Date().toISOString(), "America/Los_Angeles");
+    const at = coastDay(date).hours[7]!;
+    const spotIds = ["mavericks", "fort-point"];
+    for (const [name, args] of [
+      ["get_spot_forecast", { spotId: "mavericks", at, format: "brief" }],
+      ["compare_spots", { spotIds, at }],
+      ["find_windows", { spotIds, date }]
+    ] as const) {
+      const { result } = await rpcMessage(await rpc("tools/call", { name, arguments: args },
+        { "CF-Connecting-IP": "192.0.2.251" }));
+      expect(result.structuredContent.spots).toContainEqual(expect.objectContaining({
+        spotId: "mavericks", notes: expect.stringContaining("whether Mavericks will break")
+      }));
+    }
+  });
+
   it("replays matching 7am hindcasts only for fresh, identified CDIP samples", async () => {
     const now = new Date();
     const at = coastDay(localDateForTime(now.toISOString(), "America/Los_Angeles")).hours[7]!;
@@ -609,7 +640,14 @@ describe("coast and MCP public reads in workerd", () => {
       archive: {matchingDates:665, yearsWithMatches:25, roundedInputs:{heightCm:153,peakPeriodSec:14.3,fromDeg:300}}
     });
     const points=r.structuredContent.points;
-    expect(points).toHaveLength(11);
+    expect(points).toHaveLength(16);
+    expect(points).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: "SF070", breaks: [{ spotId: "fort-point", proxy: false }] }),
+      expect.objectContaining({ id: "SM391", breaks: [{ spotId: "rockaway", proxy: true }] }),
+      expect.objectContaining({ id: "SM406", breaks: [{ spotId: "sharp-park", proxy: false }] }),
+      expect.objectContaining({ id: "SM290", breaks: [{ spotId: "princeton-jetty", proxy: true }] }),
+      expect.objectContaining({ id: "SM305", breaks: [{ spotId: "mavericks", proxy: false }] })
+    ]));
     expect(points.find((p:{id:string})=>p.id==="SF015")).toMatchObject({count:665,stats:{higher:665,lower:0}});
     expect(points.find((p:{id:string})=>p.id==="SC149").breaks).toHaveLength(2);
     expect(JSON.parse(r.content[0].text)).toEqual(r.structuredContent);

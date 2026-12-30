@@ -8,7 +8,7 @@ import { Arrow } from "./Controls";
 import { clock, number, source, stamp, tides, type Break, type Selection } from "./model";
 import { modelAt, noteFor } from "./field";
 import { exact, floored, replayNote, waveSpan, windRelation } from "./timetable";
-import { catalogPoint, samplePoint } from "./point";
+import { catalogProfile, samplePoint } from "./point";
 import { CoastView } from "./CoastView";
 
 type Props = {
@@ -35,6 +35,8 @@ export function Forecast({ current, detail, slots, at, now, setAt, evidence, his
   const point = samplePoint(spot, model);
   const held = waveSpan(w?.waveState);
   const note = noteFor(spot);
+  const profile = catalogProfile(spot);
+  const mapped = profile?.sourceMap.cdipMop.modelPoint;
   return (
     <>
       <div className="signals">
@@ -170,7 +172,7 @@ export function Forecast({ current, detail, slots, at, now, setAt, evidence, his
               <h2>{note.landmark}</h2>
             </div>
             <p>{note.story}</p>
-            {catalogPoint(spot) && (
+            {mapped && (
               <button className="textlink" onClick={history}>
                 25 years of 7am waves <ChevronRight size={16} />
               </button>
@@ -185,7 +187,7 @@ export function Forecast({ current, detail, slots, at, now, setAt, evidence, his
             {!w || w.waveHeightFt == null
               ? "No height for this hour."
               : w.waveState?.semantics === "nws_fallback"
-                ? catalogPoint(spot)
+                ? mapped
                   ? "The CDIP reading is unavailable for this hour. Surf uses the NWS coastal grid."
                   : "Surf uses the NWS coastal grid. No CDIP point is mapped here."
                 : w.waveState?.semantics === "cove_proxy"
@@ -197,7 +199,7 @@ export function Forecast({ current, detail, slots, at, now, setAt, evidence, his
                         : "") +
                       "."
                     : "Height source unavailable."}{" "}
-            Breaking faces are unmeasured.
+            Breaking faces are unmeasured. {profile?.localLimit}
           </p>
           {w?.weatherSummary && (
             <div className="datum">

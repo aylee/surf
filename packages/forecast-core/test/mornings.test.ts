@@ -4,10 +4,12 @@ import {
   matchedMornings,
   morningAnchor,
   morningDate,
+  morningDays,
+  morningIds,
   readMornings,
   type MorningAnchor,
 } from "../src/mornings";
-import { getSpotProfile } from "../src/spot-registry";
+import { getSpotProfile, NORCAL_SPOTS } from "../src/spot-registry";
 import type { CoastWindow, WaveProvenance } from "@surf/contracts";
 
 const epoch = "2026-12-28T15:00:00Z";
@@ -57,6 +59,11 @@ const evidence: WaveProvenance = {
 };
 
 describe("similar mornings", () => {
+  it("indexes the archive in model-point order, counting shared points once", () => {
+    const ids = NORCAL_SPOTS.flatMap((spot) => spot.sourceMap.cdipMop.modelPoint?.id ?? []);
+    expect(morningIds).toEqual([...new Set(ids)].sort());
+  });
+
   it("compares unscaled Hs at the actual point, even for a shared proxy", () => {
     expect(morningAnchor("cowells", at, w, evidence)).toMatchObject({
       id: "SC149",
@@ -132,8 +139,7 @@ describe("similar mornings", () => {
     expect(paired.stats?.p90Ft).toBeCloseTo(166.1 / 30.48);
     expect(morningDate(59)).toBe("2000-02-29");
     expect(morningDate(9131)).toBe("2024-12-31");
-    expect(() => readMornings(new ArrayBuffer(602712), new ArrayBuffer(32))).toThrow(
-      /Unrecognized/,
-    );
+    const length = morningIds.length * morningDays * 6;
+    expect(() => readMornings(new ArrayBuffer(length), new ArrayBuffer(32))).toThrow(/Unrecognized/);
   });
 });

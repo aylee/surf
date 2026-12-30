@@ -25,6 +25,26 @@ This includes county and zone products for that land point. Both point checks
 must succeed. An event's `shoreZone` identifies the shore lookup.
 Check NWS for actual warning boundaries. A failed check can retain earlier notices.
 
+### Local model coverage
+
+`/api/spots`, `list_spots`, `get_spot_forecast`, `compare_spots` and `find_windows`
+include local limits in `notes` for these breaks. The hourly forecast,
+historical mornings and seasonal power rank use the same CDIP point when available.
+The shore pin, regional buoy and tide station represent different places.
+
+| Break | CDIP point | Interpretation |
+| --- | --- | --- |
+| Fort Point | [SF070](https://cdip.ucsd.edu/mops/?xitem=info&mop=SF070) | At the bridge. Tide height alone cannot predict current. The bay grid provides wind and alerts but no usable wave fallback, so missing CDIP heights stay unknown. |
+| Rockaway Beach | [SM391](https://cdip.ucsd.edu/mops/?xitem=info&mop=SM391) | Approach outside the cove. The headlands can shelter the beach. |
+| Sharp Park | [SM406](https://cdip.ucsd.edu/mops/?xitem=info&mop=SM406) | Pacifica transect off the beach by the pier. Sandbars shift. |
+| Princeton Jetty | [SM290](https://cdip.ucsd.edu/mops/?xitem=info&mop=SM290) | Approach about 2.3 km from Surfers Beach. The model misses reflections along the breakwater. |
+| Mavericks | [SM305](https://cdip.ucsd.edu/mops/?xitem=info&mop=SM305) | Off the reef. Neither the height nor a window match predicts whether Mavericks breaks or its face height. |
+
+The five profiles apply no height correction. Their initial wind, swell and tide
+preferences are uncalibrated. `sourceMap.nwsWaveGrid.coverageStatus` in
+`/api/spots` describes the wave fallback only. A value of `absent` leaves
+the separate NWS wind and alert checks in place.
+
 ## Buoys and offshore forecasts
 
 `GET /api/buoys` returns the catalog's NOAA NDBC stations and the latest
@@ -133,7 +153,7 @@ the corresponding `evidence` arrays.
 ### Modeled wave power
 
 `get_spot_forecast` and `compare_spots` report CDIP MOP estimates at the
-unscaled model point. A `cove_proxy` uses a point outside the cove.
+unscaled model point. A `cove_proxy` samples the approach to the break.
 Cowell’s shares a point with Steamer Lane, and Jack’s shares one with
 Pleasure Point. The estimates describe energy moving past the point. They
 cannot predict the impact of a breaking wave.

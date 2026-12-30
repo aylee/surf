@@ -66,7 +66,7 @@ export function PowerNote({ current, at }: Props) {
         <p>
           <b>CDIP {source.pointPower.modelPointId}</b>
           {source.semantics === "cove_proxy"
-            ? " proxy modeled outside the cove"
+            ? " proxy modeled on the approach to the break"
             : " nearshore model"}
           {power && held && <span className="power-span"> · {held}</span>}
         </p>

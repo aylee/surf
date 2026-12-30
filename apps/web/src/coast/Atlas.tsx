@@ -851,7 +851,8 @@ function CoastMap({
                       : short(item.spot.name)
                           .replace(" State Beach", "")
                           .replace(" Beach", "")
-                          .replace("Steamer Lane", "Steamer")}
+                          .replace("Steamer Lane", "Steamer")
+                          .replace("Princeton Jetty", small ? "The Jetty" : "Princeton Jetty")}
                   </span>
                   <strong>
                     {buoy ? stationValue(item.station, showWind) : pinReading(item, layer)}

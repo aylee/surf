@@ -106,7 +106,7 @@ export function History({
       <h2>{spot.name}</h2>
       <p>
         CDIP reconstructed these waves from buoy data at {active.id}, at a model depth of{" "}
-        {number(active.waterDepthM, 1)} m. {active.proxy && "This point is outside the cove. "}
+        {number(active.waterDepthM, 1)} m. {active.proxy && "This point samples the approach to the break. "}
         Heights describe the sea at that point. Breaking faces can differ.
       </p>
       <div className="seasonstats" aria-live="polite" aria-atomic="true">
@@ -164,9 +164,7 @@ export function History({
           </b>
         </div>
       </div>
-      <h3>
-        {area(spot) === "San Francisco" ? "One beach, three points" : area(spot) + " · " + name}
-      </h3>
+      <h3>{area(spot)} · {name}</h3>
       <p>
         {name} medians at nearby model points. Choose a break to switch.{" "}
         {shared?.length

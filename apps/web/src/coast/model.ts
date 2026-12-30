@@ -99,7 +99,7 @@ export const short = (name: string) =>
 export function area(spot: ApiSpot) {
   if (spot.lat < 37) return "Santa Cruz";
   if (spot.lat < 37.7) return "San Mateo";
-  if (spot.lat > 37.805) return "Marin";
+  if (spot.lat > 37.82) return "Marin";
   return "San Francisco";
 }
 export const source = (row?: CoastWindow) => {

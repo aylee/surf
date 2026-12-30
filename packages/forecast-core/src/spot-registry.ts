@@ -80,7 +80,8 @@ export type NwsWaveGridSourceMapping = {
     lat: number;
     lon: number;
   };
-  forecastZone: "PZZ535" | "PZZ545";
+  forecastZone: "PZZ530" | "PZZ535" | "PZZ545";
+  coverageStatus: "verified" | "absent";
   forecastGridData: string;
   /**
    * Multiplies modeled height; it is not a second measurement. 1 until a fitted
@@ -100,7 +101,12 @@ export type SpotSourceMap = {
 
 export type NorcalSpotProfile = SpotProfile & {
   sourceMap: SpotSourceMap;
+  localLimit?: string;
 };
+
+function localGuidance(localLimit: string) {
+  return { localLimit, notes: `${localLimit} Swell, wind and tide preferences are uncalibrated.` };
+}
 
 const checkedAt = "2026-07-08";
 const expansionCheckedAt = "2026-08-09";
@@ -198,12 +204,40 @@ const evidence = {
     checkedAt: expansionCheckedAt,
     notes: "Official location map names SC117 as Pleasure Point and SC149 as Steamer Lane; no distinct Cowell's or Jack's/38th named output point is published."
   },
+  cdipFortPoint: {
+    id: "cdip-fort-point",
+    label: "CDIP MOP at the Golden Gate",
+    url: "https://cdip.ucsd.edu/mops/?xitem=info&mop=SF070",
+    checkedAt: "2026-12-29",
+    notes: "The 9.98 m point lies on the short transect at the bridge. SF071 sits farther inside the bay."
+  },
+  surfersBeach: {
+    id: "surfers-beach-monitoring",
+    label: "San Mateo County Harbor District Surfers Beach monitoring plan",
+    url: "https://www.smharbor.com/files/2156be7b8/2025_05_22_Item_G2_Att_2_Surfers%2BBeach%2BMonitoring%2BPlan.pdf#page=13",
+    checkedAt: "2026-12-29",
+    notes: "The east breakwater reflects waves along Surfers Beach."
+  },
+  mavericksReef: {
+    id: "usgs-mavericks",
+    label: "USGS California State Waters Map Series, offshore of Half Moon Bay",
+    url: "https://pubs.usgs.gov/of/2014/1214/",
+    checkedAt: "2026-12-29",
+    notes: "The submerged bedrock off Pillar Point focuses waves at Mavericks."
+  },
   cdipMopSanMateo: {
     id: "cdip-mop-san-mateo",
     label: "CDIP MOP San Mateo County transects",
     url: "https://cdip.ucsd.edu/mops/?xitem=countymap&moplist=San_Mateo_County",
     checkedAt: sanMateoCheckedAt,
     notes: "Official transects and named locations identify SM337 at Montara, SM265 at Poplar, and SM141 at Pescadero. Per-point forecast metadata confirms the modeled coordinates, depths, and shore normals."
+  },
+  cdipPacificaAndPillarPoint: {
+    id: "cdip-pacifica-pillar-point",
+    label: "CDIP MOP points off Pacifica and Pillar Point",
+    url: "https://cdip.ucsd.edu/mops/?xitem=mlmap&moplist=San_Mateo_County",
+    checkedAt: "2026-12-29",
+    notes: "SM406 and SM391 lie off Sharp Park and Rockaway. SM305 is off the reef at Mavericks and SM290 samples the approach south of the jetty."
   },
   montaraStateBeach: {
     id: "montara-state-beach",
@@ -392,6 +426,12 @@ const observedSources = {
 
 const CDIP_MOP_BASE = "https://thredds.cdip.ucsd.edu/thredds";
 
+const pacificaObservedSources: ObservedWaveSourceMapping[] = [
+  { ...observedSources.ndbc46012, role: "primary" },
+  observedSources.ndbc46237,
+  observedSources.ndbc46026
+];
+
 const sanMateoObservedSources: ObservedWaveSourceMapping[] = [
   {
     ...observedSources.ndbc46012,
@@ -514,8 +554,8 @@ const oceanBeachTide = {
 function nwsWaveGrid(
   input: Omit<
     NwsWaveGridSourceMapping,
-    "sourceId" | "provider" | "capability" | "office" | "forecastZone" | "forecastGridData" | "evidence"
-  > & { forecastZone?: NwsWaveGridSourceMapping["forecastZone"]; evidence?: SourceEvidence[] }
+    "sourceId" | "provider" | "capability" | "office" | "forecastZone" | "forecastGridData" | "coverageStatus" | "evidence"
+  > & Partial<Pick<NwsWaveGridSourceMapping, "forecastZone" | "coverageStatus" | "evidence">>
 ): NwsWaveGridSourceMapping {
   const { evidence: pointEvidence = [], forecastZone = "PZZ545", ...mapping } = input;
   return {
@@ -524,6 +564,7 @@ function nwsWaveGrid(
     capability: "forecast_wave_nearshore",
     office: "MTR",
     forecastZone,
+    coverageStatus: "verified",
     forecastGridData: `https://api.weather.gov/gridpoints/MTR/${mapping.gridX},${mapping.gridY}`,
     evidence: [evidence.nwsPoints, evidence.nwsMtrMarineZones, ...pointEvidence],
     ...mapping
@@ -693,11 +734,7 @@ const norcalSpots: NorcalSpotProfile[] = [
     maxOkWindKt: 14,
     notes: "Protected beginner-friendly beach; smaller swell windows matter.",
     sourceMap: {
-      observedWave: [
-        { ...observedSources.ndbc46012, role: "primary" },
-        observedSources.ndbc46237,
-        observedSources.ndbc46026
-      ],
+      observedWave: pacificaObservedSources,
       cdipMop: cdipMop(
         "sf",
         ["142"],
@@ -1185,6 +1222,229 @@ const norcalSpots: NorcalSpotProfile[] = [
         lookupPoint: { lat: 37.2668, lon: -122.4193 },
         breakingHeightScale: 1,
         notes: "PZZ545 marine cell at SM141 carries nonzero wave guidance. Pillar Point tides are regional context for this reach."
+      })
+    }
+  },
+  // Initial preferences use directions at the modeled point. They are uncalibrated.
+  {
+    id: "fort-point",
+    name: "Fort Point",
+    aliases: ["Ft Point", "Ft. Point", "Fort Point San Francisco", "Golden Gate Bridge"],
+    region: "norcal",
+    lat: 37.8111,
+    lon: -122.4777,
+    timezone: "America/Los_Angeles",
+    shoreNormalDeg: 344,
+    bestSwellDeg: { minDeg: 270, maxDeg: 320 },
+    workableSwellDeg: { minDeg: 230, maxDeg: 355 },
+    bestPeriodSec: { min: 9, max: 17 },
+    bestTideFt: { min: 0, max: 3.5 },
+    offshoreWindFromDeg: { minDeg: 135, maxDeg: 210 },
+    maxGoodWindKt: 8,
+    maxOkWindKt: 14,
+    ...localGuidance("Tide height alone cannot predict the current under the bridge."),
+    sourceMap: {
+      observedWave: [observedSources.ndbc46237, observedSources.ndbc46026, observedSources.ndbc46013],
+      cdipMop: cdipMop(
+        "sf",
+        ["142"],
+        {
+          id: "SF070",
+          lat: 37.81147,
+          lon: -122.47805,
+          waterDepthM: 9.98,
+          shoreNormalDeg: 344.09,
+          nearshoreHeightScale: 1,
+          relationship: "direct_nearshore_point"
+        },
+        "SF070 samples the approach at the bridge. The inner SF071 site has no valid shore normal. The final wrap and current are unmeasured.",
+        [evidence.cdipFortPoint]
+      ),
+      coopsTide: coopsTideStations.sanFrancisco,
+      nwsWaveGrid: nwsWaveGrid({
+        gridX: 83,
+        gridY: 107,
+        lookupPoint: { lat: 37.8115, lon: -122.478 },
+        forecastZone: "PZZ530",
+        coverageStatus: "absent",
+        breakingHeightScale: 1,
+        notes: "The bay grid returns all-zero wave heights here. No NWS wave fallback is available. Wind and alerts use the local NWS point."
+      })
+    }
+  },
+  {
+    id: "rockaway",
+    name: "Rockaway Beach",
+    aliases: ["Rockaway", "Rockaway Pacifica", "Rockaway Beach Pacifica"],
+    region: "norcal",
+    lat: 37.6111,
+    lon: -122.4978,
+    timezone: "America/Los_Angeles",
+    shoreNormalDeg: 287,
+    bestSwellDeg: { minDeg: 260, maxDeg: 305 },
+    workableSwellDeg: { minDeg: 215, maxDeg: 330 },
+    bestPeriodSec: { min: 9, max: 17 },
+    bestTideFt: { min: 0, max: 3.5 },
+    offshoreWindFromDeg: { minDeg: 75, maxDeg: 150 },
+    maxGoodWindKt: 8,
+    maxOkWindKt: 14,
+    ...localGuidance("The model samples the approach outside the cove. The headlands can shelter the beach."),
+    sourceMap: {
+      observedWave: pacificaObservedSources,
+      cdipMop: cdipMop(
+        "sf",
+        ["142"],
+        {
+          id: "SM391",
+          lat: 37.61498,
+          lon: -122.5129,
+          waterDepthM: 15,
+          shoreNormalDeg: 287.22,
+          nearshoreHeightScale: 1,
+          relationship: "outside_cove_approach_proxy"
+        },
+        "SM391 samples the approach about 1.4 km from the beach. Shelter in the cove is unmeasured.",
+        [evidence.cdipPacificaAndPillarPoint]
+      ),
+      coopsTide: coopsTideStations.pillarPoint,
+      nwsWaveGrid: nwsWaveGrid({
+        gridX: 80,
+        gridY: 99,
+        lookupPoint: { lat: 37.615, lon: -122.5129 },
+        breakingHeightScale: 1,
+        notes: "The marine grid samples the approach. There is no fitted adjustment for cove shelter."
+      })
+    }
+  },
+  {
+    id: "sharp-park",
+    name: "Sharp Park",
+    aliases: ["Sharp Park Beach", "Pacifica Pier", "Sharp Park Pacifica"],
+    region: "norcal",
+    lat: 37.6331,
+    lon: -122.4955,
+    timezone: "America/Los_Angeles",
+    shoreNormalDeg: 270,
+    bestSwellDeg: { minDeg: 260, maxDeg: 310 },
+    workableSwellDeg: { minDeg: 225, maxDeg: 350 },
+    bestPeriodSec: { min: 9, max: 18 },
+    bestTideFt: { min: 0, max: 5.5 },
+    offshoreWindFromDeg: { minDeg: 45, maxDeg: 135 },
+    maxGoodWindKt: 8,
+    maxOkWindKt: 14,
+    ...localGuidance("Shifting sandbars at Pacifica Pier can change where waves break."),
+    sourceMap: {
+      observedWave: pacificaObservedSources,
+      cdipMop: cdipMop(
+        "sf",
+        ["142"],
+        {
+          id: "SM406",
+          lat: 37.6356,
+          lon: -122.5099,
+          waterDepthM: 15,
+          shoreNormalDeg: 270,
+          nearshoreHeightScale: 1,
+          relationship: "direct_nearshore_point"
+        },
+        "SM406 is the Pacifica transect off Sharp Park. The effect of moving sandbars on breaking waves is unmeasured.",
+        [evidence.cdipPacificaAndPillarPoint]
+      ),
+      coopsTide: coopsTideStations.pillarPoint,
+      nwsWaveGrid: nwsWaveGrid({
+        gridX: 80,
+        gridY: 100,
+        lookupPoint: { lat: 37.6356, lon: -122.5099 },
+        breakingHeightScale: 1,
+        notes: "The marine grid at SM406 carries wave guidance. Wind comes from a separate point by the pier."
+      })
+    }
+  },
+  {
+    id: "princeton-jetty",
+    name: "Princeton Jetty",
+    aliases: ["Surfers Beach", "Surfer's Beach", "Surfer’s Beach", "The Jetty", "Pillar Point Jetty"],
+    region: "norcal",
+    lat: 37.4998,
+    lon: -122.4712,
+    timezone: "America/Los_Angeles",
+    shoreNormalDeg: 240,
+    bestSwellDeg: { minDeg: 230, maxDeg: 275 },
+    workableSwellDeg: { minDeg: 190, maxDeg: 305 },
+    bestPeriodSec: { min: 8, max: 17 },
+    bestTideFt: { min: 2, max: 5.5 },
+    offshoreWindFromDeg: { minDeg: 20, maxDeg: 110 },
+    maxGoodWindKt: 8,
+    maxOkWindKt: 14,
+    ...localGuidance("The model samples waves 2.3 km from the jetty. Shelter and reflections are unresolved."),
+    sourceMap: {
+      observedWave: sanMateoObservedSources,
+      cdipMop: cdipMop(
+        "nocal",
+        [],
+        {
+          id: "SM290",
+          lat: 37.47911,
+          lon: -122.4735,
+          waterDepthM: 15,
+          shoreNormalDeg: 184.83,
+          nearshoreHeightScale: 1,
+          relationship: "outside_cove_approach_proxy"
+        },
+        "SM290 is an approach proxy south of the harbor. Shelter and reflections at Surfers Beach are unmeasured.",
+        [evidence.cdipPacificaAndPillarPoint, evidence.surfersBeach]
+      ),
+      coopsTide: coopsTideStations.pillarPoint,
+      nwsWaveGrid: nwsWaveGrid({
+        gridX: 80,
+        gridY: 93,
+        lookupPoint: { lat: 37.4791, lon: -122.4735 },
+        breakingHeightScale: 1,
+        notes: "The marine grid covers the approach. No adjustment is fitted for breakwater effects."
+      })
+    }
+  },
+  {
+    id: "mavericks",
+    name: "Mavericks",
+    aliases: ["Maverick's", "Maverick’s", "Mavs", "Pillar Point"],
+    region: "norcal",
+    lat: 37.4915,
+    lon: -122.505,
+    timezone: "America/Los_Angeles",
+    shoreNormalDeg: 221,
+    bestSwellDeg: { minDeg: 235, maxDeg: 295 },
+    workableSwellDeg: { minDeg: 215, maxDeg: 325 },
+    bestPeriodSec: { min: 16, max: 22 },
+    bestTideFt: { min: 0, max: 3.5 },
+    offshoreWindFromDeg: { minDeg: 30, maxDeg: 105 },
+    maxGoodWindKt: 8,
+    maxOkWindKt: 14,
+    ...localGuidance("The model cannot tell whether Mavericks will break or how large the faces will be."),
+    sourceMap: {
+      observedWave: sanMateoObservedSources,
+      cdipMop: cdipMop(
+        "nocal",
+        [],
+        {
+          id: "SM305",
+          lat: 37.48944,
+          lon: -122.50636,
+          waterDepthM: 15.01,
+          shoreNormalDeg: 221.01,
+          nearshoreHeightScale: 1,
+          relationship: "direct_nearshore_point"
+        },
+        "SM305 is the Mavericks point off the reef. Directions are local to the model point. Reef amplification is unmeasured.",
+        [evidence.cdipPacificaAndPillarPoint, evidence.mavericksReef]
+      ),
+      coopsTide: coopsTideStations.pillarPoint,
+      nwsWaveGrid: nwsWaveGrid({
+        gridX: 79,
+        gridY: 93,
+        lookupPoint: { lat: 37.4894, lon: -122.5064 },
+        breakingHeightScale: 1,
+        notes: "The marine grid cannot resolve the reef. The forecast applies no amplification."
       })
     }
   }

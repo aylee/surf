@@ -31,6 +31,8 @@ describe("independent GFS-Wave cycles", () => {
     expect(points).toEqual({
       "obsf-north": "46026", "obsf-central": "46026", "obsf-south": "46026",
       "rodeo-beach": "46026", stinson: "46013", bolinas: "46013",
+      "fort-point": "46026", rockaway: "46012", "sharp-park": "46012",
+      "princeton-jetty": "46012", mavericks: "46012",
       "linda-mar": "46012", montara: "46012", "poplar-beach": "46012", pescadero: "46012",
       "steamer-lane": "46042", cowells: "46042", jacks: "46042", "pleasure-point": "46042"
     });

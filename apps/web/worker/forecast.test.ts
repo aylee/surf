@@ -784,6 +784,24 @@ describe("forecast assembly", () => {
     }
   });
 
+  it("keeps wind and tide but no wave call at Fort Point when CDIP is missing", async () => {
+    const rows = liveRows();
+    rows.wave = [];
+    const reads: CapturedQuery[] = [];
+    const response = await buildForecastResponse(env(queryDb(rows, reads)), "fort-point", new Date("2026-07-10T02:53:07Z"));
+    const lookups = reads.filter((q) => q.key === "wave");
+    expect(lookups.length).toBeGreaterThan(0);
+    for (const { bindings } of lookups) {
+      expect(bindings).toContain("cdip:mop-forecast");
+      expect(bindings).not.toContain("nws:mtr-grid-wave");
+    }
+    expect(requireWindow(response)).toMatchObject({
+      ratingStatus: "unknown", waveHeightFt: null, waveState: null, waveProvenance: null,
+      tideFt: 3.2, windDirectionDeg: 90
+    });
+    expect(response.sourceNote).toContain("Only CDIP MOP");
+  });
+
   it("never substitutes a recent ingest or series start for an invalid CDIP update", async () => {
     const read = async (sourceUpdatedAt: string | null, withNws = false) => {
       const rows = liveRows();

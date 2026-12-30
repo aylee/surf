@@ -17,7 +17,7 @@ https://pae-paha.pacioos.hawaii.edu/erddap/griddap/ncep_global.html
 Regional coastline simplified from Natural Earth 1:10m land, v5.1.1 (public domain).
 https://www.naturalearthdata.com/downloads/10m-physical-vectors/10m-land/
 
-The fourteen break illustrations were made for Surf with OpenAI ImageGen.
+The break illustrations were made for Surf with OpenAI ImageGen.
 They interpret local landscapes.
 
 Camera photographs at Cowell's Beach come from USGS CoastCam, public domain.

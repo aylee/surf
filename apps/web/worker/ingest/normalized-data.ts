@@ -18,6 +18,20 @@ import type { Env } from "../index";
 import { runBulkStatements, type BulkStatement } from "./database";
 import type { PersistenceResult } from "./types";
 
+// Manual ingest writes every spot together. Bound each JSON parameter by
+// D1's UTF-8 string limit and let runBulkStatements commit all parts together.
+function bindForecastRows(label: string, values: readonly unknown[], statement: D1PreparedStatement): BulkStatement[] {
+  const json = JSON.stringify(values);
+  if (values.length > 1 && new TextEncoder().encode(json).byteLength > 2_000_000) {
+    const mid = Math.floor(values.length / 2);
+    return [
+      ...bindForecastRows(label, values.slice(0, mid), statement),
+      ...bindForecastRows(label, values.slice(mid), statement)
+    ];
+  }
+  return [{ label, statement: statement.bind(json), rowsWritten: values.length }];
+}
+
 function isDaylightForecastAt(spotId: string, forecastAt: string): boolean {
   const spot = NORCAL_SPOTS.find((candidate) => candidate.id === spotId);
   if (!spot) return false;
@@ -88,9 +102,9 @@ export async function persistTideForecasts(
       tide_trend = excluded.tide_trend,
       payload_json = excluded.payload_json,
       created_at = excluded.created_at`
-  ).bind(JSON.stringify(values));
+  );
 
-  return runBulkStatements(db, [{ label: "bulk tide_forecasts", statement, rowsWritten: rows.length }]);
+  return runBulkStatements(db, bindForecastRows("bulk tide_forecasts", values, statement));
 }
 
 export async function persistTideEvents(
@@ -236,9 +250,9 @@ export async function persistWaveForecasts(
       swell_direction_deg = excluded.swell_direction_deg,
       payload_json = excluded.payload_json,
       created_at = excluded.created_at`
-  ).bind(JSON.stringify(values));
+  );
 
-  return runBulkStatements(db, [{ label: "bulk NWS wave_forecasts", statement, rowsWritten: rows.length }]);
+  return runBulkStatements(db, bindForecastRows("bulk NWS wave_forecasts", values, statement));
 }
 
 export async function persistCdipMopForecasts(
@@ -319,9 +333,9 @@ export async function persistCdipMopForecasts(
       primary_direction_deg = excluded.primary_direction_deg,
       payload_json = excluded.payload_json,
       created_at = excluded.created_at`
-  ).bind(JSON.stringify(values));
+  );
 
-  return runBulkStatements(db, [{ label: "bulk CDIP wave_forecasts", statement, rowsWritten: rows.length }]);
+  return runBulkStatements(db, bindForecastRows("bulk CDIP wave_forecasts", values, statement));
 }
 
 export async function persistWaveObservations(
@@ -506,10 +520,8 @@ export async function persistNwsRows(
 
   const pending: BulkStatement[] = [];
   if (windValues.length > 0) {
-    pending.push({
-      label: "bulk wind_forecasts",
-      rowsWritten: windValues.length,
-      statement: db.prepare(
+    pending.push(...bindForecastRows("bulk wind_forecasts", windValues,
+      db.prepare(
         `insert into wind_forecasts (
           spot_id, source_id, source_run_id, model_cycle_at, forecast_at,
           lead_hour, wind_speed_ms, wind_direction_deg, gust_ms,
@@ -540,14 +552,12 @@ export async function persistNwsRows(
           weather_summary = excluded.weather_summary,
           payload_json = excluded.payload_json,
           created_at = excluded.created_at`
-      ).bind(JSON.stringify(windValues))
-    });
+      )
+    ));
   }
   if (windIssueValues.length > 0) {
-    pending.push({
-      label: "bulk wind_forecast_issues",
-      rowsWritten: windIssueValues.length,
-      statement: db.prepare(
+    pending.push(...bindForecastRows("bulk wind_forecast_issues", windIssueValues,
+      db.prepare(
         `insert into wind_forecast_issues (
           spot_id, source_id, source_run_id, issue_key, issued_at,
           model_cycle_at, forecast_at, lead_hours, wind_speed_ms,
@@ -571,8 +581,8 @@ export async function persistNwsRows(
         from json_each(?) as item
         where 1
         on conflict(spot_id, source_id, issue_key, forecast_at) do nothing`
-      ).bind(JSON.stringify(windIssueValues))
-    });
+      )
+    ));
   }
   if (hazardValues.length > 0) {
     pending.push({

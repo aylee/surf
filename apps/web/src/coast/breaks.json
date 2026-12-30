@@ -330,5 +330,113 @@
         "url": "https://documents.coastal.ca.gov/reports/2024/8/W13/W13-8-2024-report.pdf#page=14"
       }
     }
+  },
+  {
+    "id": "fort-point",
+    "print": "fort-point",
+    "landmark": "The bridge arch",
+    "story": "Early plans for the Golden Gate Bridge called for tearing down Fort Point. Chief engineer Joseph Strauss designed the arch above the fort to save it.",
+    "sources": [
+      {
+        "title": "National Park Service",
+        "url": "https://www.nps.gov/articles/history-culture.htm"
+      },
+      {
+        "title": "NOAA Tides & Currents",
+        "url": "https://tidesandcurrents.noaa.gov/faq.html"
+      }
+    ],
+    "shore": {
+      "landmark": "Golden Gate Promenade",
+      "orientation": "The promenade ends at the fort beneath the bridge. The tide chart doesn’t show how fast the current runs through the Gate.",
+      "source": {
+        "title": "Presidio Trust",
+        "url": "https://presidio.gov/explore/attractions/golden-gate-promenade-bay-trail"
+      }
+    }
+  },
+  {
+    "id": "rockaway",
+    "print": "rockaway",
+    "landmark": "Calera limestone",
+    "story": "The dark blocks in Rockaway’s seawall match the limestone quarried at the north end of the beach. Local lime once whitened walls at the Presidio.",
+    "sources": [
+      {
+        "title": "U.S. Geological Survey",
+        "url": "https://pubs.usgs.gov/gip/2006/16/gip-16_peninsula.pdf#page=23"
+      }
+    ],
+    "shore": {
+      "landmark": "Rockaway Beach Avenue",
+      "orientation": "The avenue ends at a plaza by the water. From the south end of the beach, the Coastal Trail climbs over the headland toward Linda Mar.",
+      "source": {
+        "title": "Pacifica coastal plan",
+        "url": "https://documents.coastal.ca.gov/reports/2025/5/th9a/th9a-5-2025-exhibits.pdf#page=74"
+      }
+    }
+  },
+  {
+    "id": "sharp-park",
+    "print": "sharp-park",
+    "landmark": "Mori Point",
+    "story": "The crumbling blocks on Mori Point once anchored a pulley system. During World War II, workers used it to haul buckets of sand ashore.",
+    "sources": [
+      {
+        "title": "Golden Gate National Parks Conservancy",
+        "url": "https://www.parksconservancy.org/parks/mori-point"
+      }
+    ],
+    "shore": {
+      "landmark": "Pacifica Pier",
+      "orientation": "The pier juts out from the Beach Boulevard promenade. The beach follows the levee south to Mori Point.",
+      "source": {
+        "title": "Pacifica coastal plan",
+        "url": "https://documents.coastal.ca.gov/reports/2025/5/th9a/th9a-5-2025-exhibits.pdf#page=74"
+      }
+    }
+  },
+  {
+    "id": "princeton-jetty",
+    "print": "princeton-jetty",
+    "landmark": "Surfers Beach",
+    "story": "In 2025, crews pumped about 80,000 cubic yards of sand from inside Pillar Point Harbor onto Surfers Beach, just across the jetty.",
+    "sources": [
+      {
+        "title": "San Mateo County Harbor District",
+        "url": "https://www.smharbor.com/files/925b36657/Post%2BConstruction%2BReport%2B.pdf#page=4"
+      }
+    ],
+    "shore": {
+      "landmark": "East breakwater",
+      "orientation": "Highway 1 hugs the beach south of the harbor’s east breakwater. The relief map predates the new sand. Surf can’t resolve how waves wrap around the jetty.",
+      "source": {
+        "title": "San Mateo County Harbor District",
+        "url": "https://www.smharbor.com/files/2156be7b8/2025_05_22_Item_G2_Att_2_Surfers%2BBeach%2BMonitoring%2BPlan.pdf#page=11"
+      }
+    }
+  },
+  {
+    "id": "mavericks",
+    "print": "mavericks",
+    "landmark": "Maverick the dog",
+    "story": "Surfers named the inner break after Maverick, a German shepherd who swam out to meet them. The name stuck to the big wave farther offshore.",
+    "sources": [
+      {
+        "title": "Mavericks Surf Company · History",
+        "url": "https://maverickssurfcompany.com/pages/the-history-of-mavericks"
+      },
+      {
+        "title": "U.S. Geological Survey",
+        "url": "https://pubs.usgs.gov/gip/2006/16/gip-16_peninsula.pdf#page=29"
+      }
+    ],
+    "shore": {
+      "landmark": "Pillar Point",
+      "orientation": "The radar dome marks Pillar Point. Mavericks breaks about half a mile offshore. Surf doesn’t predict wave face height over the reef.",
+      "source": {
+        "title": "Mavericks Surf Company",
+        "url": "https://maverickssurfcompany.com/pages/location-of-mavericks"
+      }
+    }
   }
 ]

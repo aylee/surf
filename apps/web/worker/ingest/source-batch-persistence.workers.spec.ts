@@ -10,8 +10,8 @@ import {
 import type { CdipMopForecastRow } from "../adapters/cdip-mop";
 import type { TideEventRow, TidePredictionRow } from "../adapters/coops";
 import type { NdbcObservationRow } from "../adapters/ndbc";
-import type { NwsContextRow } from "../adapters/nws";
-import type { NwsGridWaveForecastRow } from "../adapters/nws-grid-wave";
+import { fetchNwsContextForSpots, type NwsContextRow } from "../adapters/nws";
+import { fetchNwsGridWaveForSpots, type NwsGridWaveForecastRow } from "../adapters/nws-grid-wave";
 import type { AdapterOutcome, LiveSourceId } from "../adapters/types";
 import { readCoastAlerts } from "../forecast";
 import {
@@ -359,6 +359,60 @@ describe("source-batch persistence in real Workerd D1", () => {
         "select ends_at from hazard_events where spot_id = ? order by updated_at desc limit 1"
       ).bind(spots[0]!.id).first()
     ).toEqual({ ends_at: "2026-08-13T09:00:00.000Z" });
+  });
+
+  it("persists a whole local catalog with hourly wind and offset three-hour wave layers", async ({ onTestFinished }) => {
+    const spots = [...NORCAL_SPOTS];
+    await seedBatchReferences(spots);
+    // Each display block overlaps two provider intervals. Together these exceed one D1 binding.
+    const layer = (uom: string, value: number) => ({
+      uom, values: Array.from({ length: 58 }, (_, i) => ({
+        validTime: instantAtHour(i * 3 - 1) + "/PT3H", value: value + i % 2
+      }))
+    });
+    const grid = await fetchNwsGridWaveForSpots(spots, {
+      now: new Date(GENERATED_AT), horizonEndAt: instantAtHour(169),
+      fetcher: async () => Response.json({ properties: {
+        updateTime: GENERATED_AT, waveHeight: layer("wmoUnit:m", 1.2),
+        wavePeriod: layer("nwsUnit:s", 9), wavePeriod2: layer("nwsUnit:s", 16),
+        primarySwellHeight: layer("wmoUnit:m", 1.1), secondarySwellHeight: layer("wmoUnit:m", 0.4),
+        primarySwellDirection: layer("wmoUnit:degree_(angle)", 300),
+        secondarySwellDirection: layer("wmoUnit:degree_(angle)", 210)
+      } })
+    });
+    const periods = Array.from({ length: 169 }, (_, hour) => ({
+      startTime: instantAtHour(hour), endTime: instantAtHour(hour + 1),
+      windSpeed: "8 mph", windDirection: "NW", shortForecast: "Mostly Cloudy"
+    }));
+    const wind = await fetchNwsContextForSpots(spots, {
+      fetcher: async () => Response.json({ features: [], properties: {
+        updateTime: GENERATED_AT, periods,
+        forecastHourly: "https://api.weather.gov/gridpoints/MTR/80,99/forecast/hourly"
+      } })
+    });
+    expect([...wind.errors, ...grid.errors]).toEqual([]);
+    expect(wind.metadata.windRowCount).toBe(spots.length * periods.length);
+    const grids = spots.filter((spot) => spot.sourceMap.nwsWaveGrid.coverageStatus === "verified");
+    expect(grid.rows).toHaveLength(grids.length * 7 * 8);
+    const [windRun, waveRun] = await recordSourceRuns(env.DB, [wind, grid].map(outcome => ({
+      outcome, startedAt: GENERATED_AT, completedAt: GENERATED_AT, idSuffix: crypto.randomUUID()
+    })));
+    onTestFinished(async () => {
+      await env.DB.batch([
+        env.DB.prepare("delete from wind_forecasts where source_run_id = ?").bind(windRun!.id),
+        env.DB.prepare("delete from wave_forecasts where source_run_id = ?").bind(waveRun!.id),
+        env.DB.prepare("delete from source_runs where id in (?, ?)").bind(windRun!.id, waveRun!.id)
+      ]);
+    });
+    const winds = await persistNwsRows(env.DB, windRun!.id, wind.rows, GENERATED_AT, false);
+    const waves = await persistWaveForecasts(env.DB, waveRun!.id, grid.rows, GENERATED_AT);
+    expect([...winds.errors, ...waves.errors]).toEqual([]);
+    expect(winds.rowsWritten).toBe(wind.metadata.windRowCount);
+    expect(waves.rowsWritten).toBe(grid.rows.length);
+    expect(await env.DB.prepare("select count(*) as n from wind_forecasts where source_run_id = ?")
+      .bind(windRun!.id).first("n")).toBe(winds.rowsWritten);
+    expect(await env.DB.prepare("select count(*) as n from wave_forecasts where source_run_id = ?")
+      .bind(waveRun!.id).first("n")).toBe(waves.rowsWritten);
   });
 
   it("marks a run partial, never failed, when only the raw archive write fails", async () => {

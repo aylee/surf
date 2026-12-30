@@ -59,6 +59,7 @@ export type SpotProfile = z.infer<typeof SpotProfileSchema>;
 
 export const SpotSourceSummarySchema = z.object({
   nwsWaveGrid: z.object({
+    coverageStatus: z.enum(["verified", "absent"]).optional(),
     provider: z.string(),
     forecastGridData: z.string().url(),
     breakingHeightScale: z.number().positive(),
