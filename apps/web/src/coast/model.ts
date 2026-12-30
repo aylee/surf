@@ -10,7 +10,7 @@ import {
   type ForecastHazard,
 } from "@surf/contracts";
 import { localDateParts } from "../forecast-view";
-import { forecastSlotTimestamps, nextLocalDateKey } from "../features/workbench/workbench-time";
+import { forecastSlotTimestamps, nextLocalDateKey } from "./time";
 import { readSession, writeSession, type LinkedSession } from "./window-link";
 
 export const zone = "America/Los_Angeles";

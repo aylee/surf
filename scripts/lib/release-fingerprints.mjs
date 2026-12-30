@@ -220,7 +220,8 @@ export function computeReleaseFingerprints({
   wranglerSourcePath,
   workerSecretsPath,
   secretFingerprintKey,
-  narrativeProtocolFingerprint
+  narrativeProtocolFingerprint,
+  clientBuildEnvironment = {}
 }) {
   if (!SHA256_PATTERN.test(narrativeProtocolFingerprint ?? "")) {
     throw new Error("Narrative protocol fingerprint must be an exact lowercase SHA-256");
@@ -243,7 +244,7 @@ export function computeReleaseFingerprints({
     domain: "surf-release-runner-runtime-v1"
   });
   return assertReleaseFingerprintSet({
-    workerAssets: clientBuildDigest(releaseRoot),
+    workerAssets: clientBuildDigest(releaseRoot, clientBuildEnvironment),
     workerRuntime: sha256File(workerBundlePath),
     materialization: fingerprintMaterializationPaths(releaseRoot),
     migrations: fingerprintReleasePaths(releaseRoot, ["packages/db/migrations"]),

@@ -52,6 +52,22 @@ test("client identity is stable, path-framed, and excludes tests", () => {
   assert.equal(clientBuildDigest(root), first);
   writeFileSync(join(root, "apps/web/src/main.tsx"), "export const ui = 2;\n");
   assert.notEqual(clientBuildDigest(root), first);
+
+  const withoutMapkit = clientBuildDigest(root, {});
+  const withMapkit = clientBuildDigest(root, {
+    SURF_MAPKIT_DOMAIN: "surf.example",
+    SURF_MAPKIT_TOKEN: "t".repeat(32)
+  });
+  const withRotatedToken = clientBuildDigest(root, {
+    SURF_MAPKIT_DOMAIN: "surf.example",
+    SURF_MAPKIT_TOKEN: "u".repeat(32)
+  });
+  assert.notEqual(withMapkit, withoutMapkit);
+  assert.notEqual(withRotatedToken, withMapkit);
+  assert.throws(
+    () => clientBuildDigest(root, { SURF_MAPKIT_DOMAIN: "surf.example" }),
+    /must both be set or both be unset/
+  );
 });
 
 test("client identity rejects symlinked production inputs", () => {

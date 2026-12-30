@@ -3,7 +3,10 @@ export const BUILD_DIGEST_PATTERN: RegExp;
 
 export function clientProductionFiles(root?: string): string[];
 export function digestFiles(root: string, files: string[]): string;
-export function clientBuildDigest(root?: string): string;
+export function clientBuildDigest(
+  root?: string,
+  environment?: NodeJS.ProcessEnv
+): string;
 export function workerBundleDigest(path: string): string;
 export type ClientOutputIdentity = Readonly<{
   schemaVersion: 1;

@@ -36,28 +36,36 @@ Ingest calls live public endpoints and is safe to rerun.
 ## Optional Apple Maps basemap
 
 The checked-in [map configuration](../apps/web/src/coast/mapkit-config.json)
-enables Apple Maps only on the hosted Surf domain. Other hosts use the bundled
-map. Set both strings to `""` before building to omit Apple resources from the
-content security policy. No Apple account is needed for forecasts.
+ships empty so forks and default builds keep the strict self-only content
+security policy (`script-src 'self'`, bundled local map). No Apple account is
+needed for forecasts.
+
+To opt into Apple Maps for your own domain at build time:
 
 1. Once membership is active, [create a Maps token](https://developer.apple.com/documentation/mapkitjs/creating-a-maps-token).
    Choose **MapKit JS** and **Domain**. Restrict it at Apple to the exact
    hostname serving Surf, for example `surf.example.org`.
-2. Set `domain` to that lowercase hostname without a scheme, port or path.
-   Set `token` to the **public, domain-restricted browser token**. Both values
-   are visible in the source and built client. Never put a private key, server
-   token or other secret here. The hostname check controls loading. Apple
-   enforces the token restriction.
-3. Rebuild from that configuration. The file is part of the versioned
-   client inputs. Opening Map on that host loads MapKit JS from Apple,
-   which receives map requests for the viewed area. Check that tiles load,
-   pins follow a pan and pinch, and Apple's legal links remain accessible
-   below the hour controls. Toggle **Satellite** and confirm the view and
-   forecast hour stay in place. Check a different hostname for the local map.
+2. Supply `SURF_MAPKIT_DOMAIN` (that lowercase hostname without scheme, port, or
+   path) and `SURF_MAPKIT_TOKEN` (the **public, domain-restricted browser token**):
+   - For managed production releases (`pnpm release:prod`), add both keys to
+     your private `operatorEnvironmentPath` file (`operator.env`). `release:prod`
+     passes them only to the Vite client build and folds them into the client
+     build digest so rotating a token triggers an `assets-only` release.
+   - For standalone builds, export both variables before running
+     `pnpm --filter @surf/web build`.
+   Never commit tokens to Git and never put a private key or server secret
+   here. Apple enforces the domain restriction on the token.
+3. Build or release (`pnpm release:prod` or `pnpm --filter @surf/web build`). Opening Map on
+   that host loads MapKit JS from Apple, which receives map requests for the
+   viewed area. Check that tiles load, pins follow a pan and pinch, and Apple's
+   legal links remain accessible below the hour controls. Toggle **Satellite**
+   and confirm the view and forecast hour stay in place. Check a different
+   hostname for the local map.
 
 If initialization takes over ten seconds or MapKit reports an error, the
-bundled map remains available. Reload to retry. To disable Apple Maps, clear
-both strings and rebuild. This also restores the default local asset policy.
+bundled map remains available. Reload to retry. To disable Apple Maps, unset
+both variables and rebuild; this also restores the default self-only asset
+policy.
 
 ## Deploy to Cloudflare
 

@@ -1,5 +1,4 @@
 import react from "@vitejs/plugin-react";
-import tailwindcss from "@tailwindcss/vite";
 import { defineConfig } from "vite";
 import { readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -13,18 +12,25 @@ const {
   clientBuildDigest
 } = resolveWebBuildIdentity();
 const buildIdentity = { sourceRevision, clientBuildDigest };
+const mapkit = {
+  domain: process.env.SURF_MAPKIT_DOMAIN?.trim() || maps.domain,
+  token: process.env.SURF_MAPKIT_TOKEN?.trim() || maps.token
+};
 
 export default defineConfig({
+  define: {
+    __SURF_MAPKIT_DOMAIN__: JSON.stringify(mapkit.domain),
+    __SURF_MAPKIT_TOKEN__: JSON.stringify(mapkit.token)
+  },
   plugins: [
     react(),
-    tailwindcss(),
     {
       name: "surf-mapkit-headers",
       writeBundle({ dir }) {
         if (!dir) return;
         const path = resolve(dir, "_headers");
         const source = readFileSync(path, "utf8");
-        const headers = atlasHeaders(source, maps);
+        const headers = atlasHeaders(source, mapkit);
         if (headers !== source) writeFileSync(path, headers);
       }
     },

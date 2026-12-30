@@ -586,7 +586,7 @@ describe("One clock across surfaces", () => {
     fireEvent.click(screen.getByRole("button", { name: "Copy forecast link" }));
     await screen.findByText("Copied");
     const link = new URL(writeText.mock.calls[0]![0]);
-    expect(link.origin).toBe("https://surf.alexlee.ai");
+    expect(link.origin).toBe(location.origin);
     expect(link.searchParams.get("spot")).toBe(spot.id);
     expect(link.searchParams.get("at")).toBe(iso(0));
     expect(link.searchParams.has("issue")).toBe(false);

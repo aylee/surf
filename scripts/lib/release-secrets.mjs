@@ -16,8 +16,11 @@ const REQUIRED_WORKER_SECRET_KEYS = Object.freeze([
 const OPERATOR_ENVIRONMENT_KEYS = Object.freeze([
   "CLOUDFLARE_ACCOUNT_ID",
   "CLOUDFLARE_API_TOKEN",
-  "SURF_INGEST_TOKEN"
+  "SURF_INGEST_TOKEN",
+  "SURF_MAPKIT_DOMAIN",
+  "SURF_MAPKIT_TOKEN"
 ]);
+const MAPKIT_DOMAIN_LABEL = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 const RELEASE_SYSTEM_ENVIRONMENT_KEYS = Object.freeze([
   "COREPACK_HOME",
   "HOME",
@@ -89,7 +92,47 @@ export function validateProductionOperatorEnvironment(values) {
       16
     );
   }
+  const hasMapkitDomain = values.SURF_MAPKIT_DOMAIN !== undefined;
+  const hasMapkitToken = values.SURF_MAPKIT_TOKEN !== undefined;
+  if (hasMapkitDomain !== hasMapkitToken) {
+    throw new Error(
+      "SURF_MAPKIT_DOMAIN and SURF_MAPKIT_TOKEN must both be set or both be omitted"
+    );
+  }
+  if (hasMapkitDomain) {
+    const domain = values.SURF_MAPKIT_DOMAIN;
+    if (
+      typeof domain !== "string" ||
+      domain.length === 0 ||
+      domain.length > 253 ||
+      domain !== domain.trim() ||
+      !domain.split(".").every((label) => MAPKIT_DOMAIN_LABEL.test(label))
+    ) {
+      throw new Error(
+        "SURF_MAPKIT_DOMAIN must be an exact lowercase hostname without a scheme or port"
+      );
+    }
+    normalized.SURF_MAPKIT_DOMAIN = domain;
+    normalized.SURF_MAPKIT_TOKEN = exactToken(
+      values.SURF_MAPKIT_TOKEN,
+      "SURF_MAPKIT_TOKEN",
+      16
+    );
+  }
   return Object.freeze(normalized);
+}
+
+export function optionalClientBuildEnvironment(operatorEnvironment) {
+  if (
+    operatorEnvironment?.SURF_MAPKIT_DOMAIN &&
+    operatorEnvironment?.SURF_MAPKIT_TOKEN
+  ) {
+    return Object.freeze({
+      SURF_MAPKIT_DOMAIN: operatorEnvironment.SURF_MAPKIT_DOMAIN,
+      SURF_MAPKIT_TOKEN: operatorEnvironment.SURF_MAPKIT_TOKEN
+    });
+  }
+  return Object.freeze({});
 }
 
 export function createReleaseLocalEnvironment(

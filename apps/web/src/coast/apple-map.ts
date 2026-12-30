@@ -1,6 +1,19 @@
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import config from "./mapkit-config.json";
 
+declare const __SURF_MAPKIT_DOMAIN__: string | undefined;
+declare const __SURF_MAPKIT_TOKEN__: string | undefined;
+
+function mapkitConfig() {
+  const domain =
+    (typeof __SURF_MAPKIT_DOMAIN__ === "string" && __SURF_MAPKIT_DOMAIN__.trim()) ||
+    config.domain.trim();
+  const token =
+    (typeof __SURF_MAPKIT_TOKEN__ === "string" && __SURF_MAPKIT_TOKEN__.trim()) ||
+    config.token.trim();
+  return { domain, token };
+}
+
 type Coordinate = { latitude: number; longitude: number };
 type Region = {
   center: Coordinate;
@@ -126,12 +139,13 @@ export function useAppleMap(
 
   useEffect(() => {
     const element = host.current;
+    const { domain, token } = mapkitConfig();
     if (
       !enabled ||
       unavailable ||
       !element ||
-      !config.token.trim() ||
-      config.domain !== location.hostname
+      !token ||
+      domain !== location.hostname
     )
       return;
     const lifetime = new AbortController();
@@ -178,7 +192,7 @@ export function useAppleMap(
       frame = 0;
       update();
     }
-    loadMapKit(config.token.trim())
+    loadMapKit(token)
       .then((kit) => {
         if (signal.aborted || unavailable) return;
         kit.addEventListener("error", fallback, { signal });
