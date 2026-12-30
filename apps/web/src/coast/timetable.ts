@@ -33,6 +33,10 @@ export function waveSpan(
   const start = Date.parse(state.validFrom),
     end = Date.parse(state.validTo);
   if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) return;
+  return timeSpan(start, end);
+}
+
+export function timeSpan(start: number, end: number) {
   // Disambiguate the repeated hour and intervals crossing the DST boundary.
   const offsetChanges = zoneOf(start) !== zoneOf(end);
   const format = (ms: number) => {
@@ -44,7 +48,9 @@ export function waveSpan(
   // A full Pacific day can be 23 hours. Equal clock labels alone would
   // make a long grid interval look empty.
   if (end - start >= 23 * hourMs) return weekday.format(start) + " " + a + "–" + weekday.format(end) + " " + b;
-  return (/[ap]m$/.test(a) && a.slice(-2) === b.slice(-2) ? a.slice(0, -2) : a) + "–" + b;
+  // A long period can end in the same meridiem on the next day.
+  const shorten = end - start < 12 * hourMs && /[ap]m$/.test(a) && a.slice(-2) === b.slice(-2);
+  return (shorten ? a.slice(0, -2) : a) + "–" + b;
 }
 export const replayNote =
   "Past hours show model estimates. The original forecast and observed conditions may differ.";
