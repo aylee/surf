@@ -56,13 +56,21 @@ describe("browser intake", () => {
     }));
     observeMcp({ method: "tools/call", tool: "send_feedback", durationMs: 7, status: 200, outcome: "invalid_tool_call" });
     expect(harness.setAttributes).toHaveBeenLastCalledWith(expect.objectContaining({
-      "surf.surface": "mcp", "surf.outcome": "invalid_tool_call", "surf.status": 200,
+      "surf.surface": "mcp",
+      "surf.outcome": "invalid_tool_call",
+      "surf.status": 200,
+      "http.request.method": "POST",
+      "http.route": "/api/mcp",
+      "http.response.status_code": 200,
+      "error.type": "invalid_tool_call",
     }));
     expect(JSON.stringify(harness.setAttributes.mock.calls)).not.toContain(mark);
     expect(recordFeedback({ tool_name: "other", blocked: true, what_happened: mark })).toBe(true);
     expect(harness.enterSpan).toHaveBeenLastCalledWith("mcp.send_feedback", expect.any(Function));
     expect(harness.setAttributes).toHaveBeenLastCalledWith(expect.objectContaining({
-      "surf.feedback.what_happened": mark, "surf.feedback.blocked": true,
+      "surf.feedback.what_happened": mark,
+      "surf.feedback.blocked": true,
+      "surf.feedback.untrusted": true,
     }));
     expect((await receiveEvents(post([view]), () => { throw new Error("unavailable"); })).status).toBe(204);
   });
@@ -98,6 +106,11 @@ it("classifies partial reads and isolates trace failures without rerunning work"
   const broken = vi.fn(async () => { throw new TypeError(mark); });
   await expect(measure("queue", {}, broken)).rejects.toThrow(mark);
   expect(broken).toHaveBeenCalledTimes(1);
-  expect(harness.setAttributes.mock.calls.at(-1)?.[0]).toMatchObject({ "surf.error": "TypeError", "surf.outcome": "failed" });
+  expect(harness.setAttributes.mock.calls.at(-1)?.[0]).toMatchObject({
+    "surf.error": "TypeError",
+    "error.type": "TypeError",
+    "surf.outcome": "failed",
+    "surf.duration_ms": expect.any(Number),
+  });
   expect(JSON.stringify(harness.setAttributes.mock.calls.at(-1))).not.toContain(mark);
 });

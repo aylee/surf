@@ -212,7 +212,7 @@ test("instance validation protects the outbound narrative pull boundary", () => 
   ]);
 });
 
-test("observability validation requires persisted full-sample logs and automatic traces", () => {
+test("observability validation enforces enabled observability with valid sampling and storage or export", () => {
   const config = structuredClone(canonical);
   config.observability.logs.head_sampling_rate = 0.5;
   config.observability.logs.invocation_logs = false;
@@ -222,8 +222,37 @@ test("observability validation requires persisted full-sample logs and automatic
   config.observability.traces.persist = false;
 
   assert.deepEqual(wranglerStructureFailures(config, configPath), [
-    "Worker observability logs must be enabled, persisted, invocation-complete, and sampled at 100%.",
-    "Worker automatic traces must be enabled, persisted, and sampled at 100%."
+    "Worker observability logs must be enabled with a valid sampling rate and either persist locally or export to a destination.",
+    "Worker automatic traces must be enabled with a valid sampling rate and either persist locally or export to a destination."
+  ]);
+
+  const overlay = structuredClone(canonical);
+  overlay.$schema = resolve(root, "apps/web", canonical.$schema);
+  overlay.main = resolve(root, "apps/web", canonical.main);
+  overlay.d1_databases[0].migrations_dir = resolve(
+    root,
+    "apps/web",
+    canonical.d1_databases[0].migrations_dir
+  );
+  overlay.observability.logs.persist = false;
+  overlay.observability.logs.destinations = ["surf-logfire-logs"];
+  overlay.observability.traces.persist = false;
+  overlay.observability.traces.destinations = ["surf-logfire-traces"];
+  overlay.observability.traces.head_sampling_rate = 0.25;
+  assert.deepEqual(
+    wranglerStructureFailures(
+      overlay,
+      resolve(root, ".release-state/attempts/release-1/wrangler.jsonc")
+    ),
+    []
+  );
+});
+
+test("static assets validation requires not_found_handling so 404 probes do not invoke the Worker", () => {
+  const config = structuredClone(canonical);
+  delete config.assets.not_found_handling;
+  assert.deepEqual(wranglerStructureFailures(config, configPath), [
+    "Static assets must configure not_found_handling (404-page or single-page-application) so unknown paths do not invoke the Worker."
   ]);
 });
 

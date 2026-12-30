@@ -549,7 +549,10 @@ export function createWorkerReleaseOperations({
   if (!WORKER_VERSION_ID_PATTERN.test(predecessorWorkerVersionId ?? "")) {
     throw new Error("Predecessor Worker version ID is invalid");
   }
-  const origins = Object.freeze([customOrigin, workersDevOrigin]);
+  const origins = Object.freeze([
+    customOrigin,
+    ...(workersDevOrigin ? [workersDevOrigin] : [])
+  ]);
   const seedPath = resolve(
     context.releaseRoot,
     "packages/db/seeds/0000_v1_norcal.sql"

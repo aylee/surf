@@ -1793,4 +1793,26 @@ describe("Optional Apple basemap", () => {
     expect(maps).toHaveLength(1);
     expect(screen.getByText(/Illustrative map/)).toBeTruthy();
   });
+
+  it("reuses the loaded spot catalog across refreshes", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(now);
+    const urls: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        urls.push(String(url));
+        return Response.json(String(url).includes("/api/spots") ? catalog : fixture());
+      }),
+    );
+    render(<SurfApp />);
+    await screen.findByText(/Checked 10:53 AM/);
+    expect(urls.filter((u) => u === "/api/spots")).toHaveLength(1);
+    const coastBefore = urls.filter((u) => u.startsWith("/api/coast")).length;
+    fireEvent.click(screen.getByRole("button", { name: "Refresh forecasts" }));
+    await waitFor(() =>
+      expect(urls.filter((u) => u.startsWith("/api/coast")).length).toBeGreaterThan(coastBefore),
+    );
+    expect(urls.filter((u) => u === "/api/spots")).toHaveLength(1);
+  });
 });

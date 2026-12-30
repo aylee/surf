@@ -43,13 +43,22 @@ function publish(spotId: string, date: string | string[], issued: Date, wind: nu
 }
 
 async function compare(date: string, now: Date, projectedSpots: number) {
-  const { startAt, endAt } = coastDay(date);
+  const { startAt, endAt, hours } = coastDay(date);
   const reports: CoastHealth[] = [];
   const { coast } = await readCoast({ db, date, now, spotIds, observe: (report) => reports.push(report) });
-  // Explicit ranges take the original SQL path used by detailed MCP reads.
-  const raw = await readCoast({ db, date, now, spotIds, range: { startAt, endAt } });
+  // Compare projected coast_days reads against the raw full-document SQL path.
+  const raw = await readCoast({ db, date, now, spotIds, range: { startAt, endAt }, useProjection: false });
   expect(coast).toEqual(raw.coast);
   expect(reports).toEqual([expect.objectContaining({ projectedSpots, alertLookupFailed: false })]);
+  // Sub-day brief reads also use coast_days and match raw SQL identically.
+  const slice = { startAt: hours[6]!, endAt: hours[9]! };
+  const briefReports: CoastHealth[] = [];
+  const briefProjected = await readCoast({
+    db, date, now, spotIds, range: slice, observe: (report) => briefReports.push(report)
+  });
+  const briefRaw = await readCoast({ db, date, now, spotIds, range: slice, useProjection: false });
+  expect(briefProjected.coast).toEqual(briefRaw.coast);
+  expect(briefReports).toEqual([expect.objectContaining({ projectedSpots })]);
   return { spots: coast.spots, health: reports[0]! };
 }
 

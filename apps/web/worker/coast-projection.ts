@@ -140,12 +140,14 @@ export function storeCoastDays(db: D1Database, hourly: ForecastResponse, generat
 
 export function readCoastRows(
   db: D1Database, spotIds: readonly string[], date: string, range: { startAt: string; endAt: string },
-  fullDay: boolean, includeEvidence: boolean
+  _fullDay: boolean, includeEvidence: boolean,
+  options: { useProjection?: boolean } = {}
 ) {
   // One consistent read even when only some breaks have been republished.
   // Materialize only the small ready rows and the unprojected models. The
-  // common path never reads forecast_json or traverses the hourly arrays.
-  const useDays = fullDay && !includeEvidence;
+  // common path (including brief MCP sub-day reads) never reads forecast_json
+  // or traverses the full hourly document in SQLite.
+  const useDays = (options.useProjection ?? true) && !includeEvidence;
   const ready = `ready as materialized (
        select days.* from coast_days as days
        join forecast_read_models as model indexed by current_coast_inputs_v2

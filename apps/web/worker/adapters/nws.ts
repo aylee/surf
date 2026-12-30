@@ -2,6 +2,7 @@ import type { NwsShoreZone, SpotId, SpotProfile } from "@surf/contracts";
 import type { AdapterOutcome, SourceCaveat, SourceFetch } from "./types";
 import { combineStatus, errorMessage } from "./types";
 import { PUBLIC_FEED_USER_AGENT } from "./http";
+import { boundedText } from "../request-body";
 
 export type NwsWindForecastRow = {
   spotId: SpotId;
@@ -204,6 +205,8 @@ function parseSpeedKt(input: unknown): number | null {
   return Math.abs(speed - whole) <= Number.EPSILON * speed ? whole : speed;
 }
 
+const NWS_MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
+
 async function readJson<T>(fetcher: SourceFetch, url: string, hourly = false): Promise<T> {
   const target = new URL(url);
   if (target.origin !== NWS_BASE_URL || target.username || target.password) {
@@ -211,9 +214,10 @@ async function readJson<T>(fetcher: SourceFetch, url: string, hourly = false): P
   }
   const response = await fetcher(url, { headers: nwsHeaders(hourly), redirect: "manual" });
   if (!response.ok) {
+    void response.body?.cancel().catch(() => {});
     throw new Error(`NWS returned HTTP ${response.status} for ${url}`);
   }
-  return (await response.json()) as T;
+  return JSON.parse(await boundedText(response, NWS_MAX_RESPONSE_BYTES)) as T;
 }
 
 function forecastUrlFromPoint(point: NwsPointResponse, caveats: SourceCaveat[]): string | null {

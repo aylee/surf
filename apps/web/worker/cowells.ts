@@ -25,8 +25,9 @@ export async function cowellsPhoto(path: string, get = fetch) {
     return new Response(bytes, {
       headers: {
         "Content-Type": "image/jpeg",
-        "Cache-Control": "public, max-age=120",
+        "Cache-Control": "public, max-age=120, s-maxage=120, stale-while-revalidate=120",
         "X-Content-Type-Options": "nosniff",
+        "Referrer-Policy": "no-referrer",
         "Cross-Origin-Resource-Policy": "same-origin"
       }
     });

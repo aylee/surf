@@ -61,7 +61,11 @@ it("serves only public station facts and refuses writes", async () => {
   const url = "https://surf.example.com/api/buoys";
   const response = await SELF.fetch(url);
   expect(response.status).toBe(200);
-  expect(response.headers.get("Cache-Control")).toBe("no-store");
+  expect(response.headers.get("Cache-Control")).toBe(
+    "public, max-age=30, s-maxage=60, stale-while-revalidate=60"
+  );
+  expect(response.headers.get("X-Content-Type-Options")).toBe("nosniff");
+  expect((await SELF.fetch(url + "?cb=1")).status).toBe(400);
   const { asOf, stations } = BuoysResponseSchema.parse(await response.json());
   expect(stations.every(({ status, windStatus }) => status === "missing" && windStatus === "missing")).toBe(true);
   const spoof = { ...stations[0], sourceUrl: "https://example.org/bad-link" };

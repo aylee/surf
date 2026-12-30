@@ -131,6 +131,14 @@ export function wranglerStructureFailures(config, configPath) {
   }
 
   if (config?.assets?.binding !== "ASSETS") failures.push("Static assets binding must be ASSETS.");
+  if (
+    config?.assets?.not_found_handling !== "404-page" &&
+    config?.assets?.not_found_handling !== "single-page-application"
+  ) {
+    failures.push(
+      "Static assets must configure not_found_handling (404-page or single-page-application) so unknown paths do not invoke the Worker."
+    );
+  }
   const versionMetadata = config?.version_metadata;
   if (
     versionMetadata?.binding !== "CF_VERSION_METADATA" ||
@@ -217,24 +225,35 @@ export function wranglerStructureFailures(config, configPath) {
   if (config?.observability?.enabled !== true) {
     failures.push("Worker observability must be enabled at the top level.");
   }
+  const validSampleRate = (value) =>
+    typeof value === "number" && Number.isFinite(value) && value > 0 && value <= 1;
   const logs = config?.observability?.logs;
+  const logsHasDestinations = (logs?.destinations?.length ?? 0) > 0;
   if (
     logs?.enabled !== true ||
-    logs?.head_sampling_rate !== 1 ||
-    logs?.invocation_logs !== true ||
-    logs?.persist !== true
+    !validSampleRate(logs?.head_sampling_rate) ||
+    (isTrackedCanonicalConfig && logs?.head_sampling_rate !== 1) ||
+    typeof logs?.invocation_logs !== "boolean" ||
+    (isTrackedCanonicalConfig && logs?.invocation_logs !== true) ||
+    typeof logs?.persist !== "boolean" ||
+    (!logs?.persist && !logsHasDestinations)
   ) {
     failures.push(
-      "Worker observability logs must be enabled, persisted, invocation-complete, and sampled at 100%."
+      "Worker observability logs must be enabled with a valid sampling rate and either persist locally or export to a destination."
     );
   }
   const traces = config?.observability?.traces;
+  const tracesHasDestinations = (traces?.destinations?.length ?? 0) > 0;
   if (
     traces?.enabled !== true ||
-    traces?.head_sampling_rate !== 1 ||
-    traces?.persist !== true
+    !validSampleRate(traces?.head_sampling_rate) ||
+    (isTrackedCanonicalConfig && traces?.head_sampling_rate !== 1) ||
+    typeof traces?.persist !== "boolean" ||
+    (!traces?.persist && !tracesHasDestinations)
   ) {
-    failures.push("Worker automatic traces must be enabled, persisted, and sampled at 100%.");
+    failures.push(
+      "Worker automatic traces must be enabled with a valid sampling rate and either persist locally or export to a destination."
+    );
   }
   if (
     isTrackedCanonicalConfig &&

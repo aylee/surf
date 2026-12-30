@@ -141,14 +141,14 @@ export function useDetail(current: Break | undefined, enabled: boolean, refresh:
   const [match, setMatch] = useState<Matched>();
   useEffect(() => {
     if (!enabled || !spotId || !generation || !issued) return;
-    if (match?.key === key && match.refresh === refresh && match.detail) return;
+    if (match?.key === key && match.detail) return;
     const request = new AbortController();
     const timer = setTimeout(() => request.abort("timeout"), 15000);
     async function read() {
       for (let attempt = 0; attempt < 2; attempt++) {
         const response = await fetchSurf("forecast", `/api/forecast/${encodeURIComponent(spotId!)}?interval=1h`, {
           signal: request.signal,
-          cache: "no-store",
+          cache: attempt > 0 ? "reload" : "default",
         });
         if (!response.ok) continue;
         const result = ForecastResponseSchema.parse(await response.json());

@@ -194,12 +194,13 @@ export function assertProductionProfile(value) {
     }
   }
   const customOrigin = bareHttpsOrigin(value.customOrigin, "Production customOrigin");
-  const workersDevOrigin = bareHttpsOrigin(
-    value.workersDevOrigin,
-    "Production workersDevOrigin",
-    { workersDev: true }
-  );
-  if (customOrigin === workersDevOrigin) {
+  const workersDevOrigin =
+    value.workersDevOrigin === null
+      ? null
+      : bareHttpsOrigin(value.workersDevOrigin, "Production workersDevOrigin", {
+          workersDev: true
+        });
+  if (workersDevOrigin && customOrigin === workersDevOrigin) {
     throw new Error("Production origins must be distinct");
   }
   return Object.freeze({

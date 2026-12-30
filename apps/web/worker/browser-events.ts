@@ -25,13 +25,26 @@ function recordBrowserEvent(event: BrowserEvent) {
 // even on the same origin. No arbitrary names, text, headers or attributes.
 export async function receiveEvents(request: Request, record = recordBrowserEvent) {
   const url = new URL(request.url);
-  const reply = (status: number) => new Response(null, { status, headers: { "Cache-Control": "no-store" } });
-  if (request.method !== "POST") return reply(405);
+  const reply = (status: number, extraHeaders: Record<string, string> = {}) =>
+    new Response(null, {
+      status,
+      headers: {
+        "Cache-Control": "no-store",
+        "X-Content-Type-Options": "nosniff",
+        "Referrer-Policy": "no-referrer",
+        "X-Frame-Options": "DENY",
+        ...extraHeaders
+      }
+    });
+  if (request.method !== "POST") return reply(405, { Allow: "POST" });
   const site = request.headers.get("Sec-Fetch-Site");
   if (request.headers.get("Origin") !== url.origin || (site && site !== "same-origin") ||
     url.search || request.headers.has("Authorization")) return reply(403);
   if (request.headers.get("DNT") === "1" || request.headers.get("Sec-GPC") === "1") return reply(204);
-  if (!budget(request, new Date()).allowed) return reply(429);
+  const limit = budget(request, new Date());
+  if (!limit.allowed) {
+    return reply(429, { ...limit.headers, "Retry-After": limit.headers["RateLimit-Reset"] });
+  }
   if (request.headers.get("Content-Type")?.split(";")[0]?.trim().toLowerCase() !== "application/json") {
     return reply(415);
   }

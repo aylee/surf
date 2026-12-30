@@ -3,26 +3,29 @@
 import { rmSync } from "node:fs";
 import { resolve } from "node:path";
 import {
-  assertActiveWranglerConfig,
-  runWrangler
+  runWrangler,
+  selectTrackedWranglerConfigForSecretlessDryRun
 } from "./lib/cloudflare-commands.mjs";
 import { repoRoot } from "./lib/root-env.mjs";
 
 const persistenceDirectory = resolve(repoRoot, "dist/verify-local-d1");
 
-assertActiveWranglerConfig();
+selectTrackedWranglerConfigForSecretlessDryRun();
 rmSync(persistenceDirectory, { recursive: true, force: true });
 
 try {
-  runWrangler([
-    "d1",
-    "migrations",
-    "apply",
-    "DB",
-    "--local",
-    "--persist-to",
-    persistenceDirectory
-  ]);
+  runWrangler(
+    [
+      "d1",
+      "migrations",
+      "apply",
+      "DB",
+      "--local",
+      "--persist-to",
+      persistenceDirectory
+    ],
+    { env: { CI: "true" } }
+  );
   runWrangler([
     "d1",
     "execute",

@@ -26,7 +26,7 @@ function fixture(name, { productionOverlay = false } = {}) {
     name,
     main: "worker/index.ts",
     compatibility_date: "2026-07-08",
-    assets: { directory: "./dist/client", binding: "ASSETS" },
+    assets: { directory: "./dist/client", binding: "ASSETS", not_found_handling: "404-page" },
     limits: { cpu_ms: 2000 },
     version_metadata: { binding: "CF_VERSION_METADATA" },
     vars: {

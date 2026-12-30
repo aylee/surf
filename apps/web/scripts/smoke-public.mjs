@@ -96,7 +96,7 @@ let offshore;
 for (let attempt = 0; attempt < 2; attempt++) {
   const response = await fetch(new URL("/api/swell-outlook/" + spotId, baseUrl), { signal: AbortSignal.timeout(15_000) });
   assert.equal(response.status, 200);
-  assert.equal(response.headers.get("Cache-Control"), "no-store");
+  assert.equal(response.headers.get("Cache-Control"), "public, max-age=60, s-maxage=300, stale-while-revalidate=300");
   const api = await response.json();
   const agent = await tool("get_swell_outlook", { spotId });
   if (agent.issuedAt !== api.issuedAt) continue;
@@ -117,7 +117,7 @@ for (let attempt = 0; attempt < 3; attempt++) {
     signal: AbortSignal.timeout(15_000)
   });
   assert.equal(response.status, 200);
-  assert.equal(response.headers.get("Cache-Control"), "no-store");
+  assert.equal(response.headers.get("Cache-Control"), "public, max-age=30, s-maxage=60, stale-while-revalidate=60");
   assert.equal(response.headers.get("Access-Control-Allow-Origin"), "*");
   const coast = await response.json();
   assert.equal(coast.timezone, timezone);

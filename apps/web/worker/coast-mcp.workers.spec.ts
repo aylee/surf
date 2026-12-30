@@ -167,7 +167,10 @@ describe("coast and MCP public reads in workerd", () => {
       .bind(cycle, now.toISOString(), JSON.stringify(Array(385).fill({ heightFt: 5, periodSec: 12, directionDeg: 276 }))).run();
     const response = await SELF.fetch(url + spotId);
     expect(response.status).toBe(200);
-    expect(response.headers.get("Cache-Control")).toBe("no-store");
+    expect(response.headers.get("Cache-Control")).toBe(
+      "public, max-age=60, s-maxage=300, stale-while-revalidate=300"
+    );
+    expect((await SELF.fetch(url + spotId + "?cb=1")).status).toBe(400);
     const api = await response.json<{ days: unknown[] }>();
     expect(api.days).toHaveLength(16);
     expect((await read()).structuredContent).toMatchObject(api);
@@ -335,7 +338,13 @@ describe("coast and MCP public reads in workerd", () => {
     const { startAt, endAt, hours } = coastDay(date);
     const now = new Date(startAt);
     await publishAt(now, [hours[1]!, hours[2]!, endAt]);
-    const coast = await getCoast(date);
+    const { readCoast } = await import("./coast-read");
+    const { coast } = await readCoast({
+      db: env.DB,
+      spotIds: NORCAL_SPOTS.map(({ id }) => id),
+      date,
+      now: new Date(now.getTime() + 17 * HOUR_MS)
+    });
     expect(coast).toMatchObject({ date, startAt: "2026-11-01T07:00:00.000Z", endAt: "2026-11-02T08:00:00.000Z" });
     const lindaMar = coast.spots.find(({ spotId }) => spotId === "linda-mar")!;
     expect(lindaMar.status).toBe("available");
@@ -355,7 +364,11 @@ describe("coast and MCP public reads in workerd", () => {
       missingForecastAts: hours
     });
     expect((await SELF.fetch(`${ORIGIN}/api/coast?date=2026-02-30`)).status).toBe(400);
-    expect((await SELF.fetch(`${ORIGIN}/api/coast?date=${date}&date=${date}`)).status).toBe(400);
+    expect((await SELF.fetch(`${ORIGIN}/api/coast?date=${date}`)).status).toBe(400);
+    expect((await SELF.fetch(`${ORIGIN}/api/coast?date=2099-01-01`)).status).toBe(400);
+    const today = localDateForTime(new Date().toISOString(), "America/Los_Angeles");
+    expect((await SELF.fetch(`${ORIGIN}/api/coast?date=${today}&cb=1`)).status).toBe(400);
+    expect((await SELF.fetch(`${ORIGIN}/api/coast?date=${today}&date=${today}`)).status).toBe(400);
   });
 
   it("keeps zone provenance in both APIs and requires a complete check to clear the coast", async ({ onTestFinished }) => {

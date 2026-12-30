@@ -23,6 +23,7 @@ export async function measure<T>(
   surface: Surface, fields: Attributes, operation: (fields: Attributes) => Promise<T>
 ): Promise<T> {
   if (!tracing?.enterSpan) return operation(fields);
+  const started = Date.now();
   let pending: Promise<T> | undefined;
   try {
     return await tracing.enterSpan("surf." + surface, (span) => {
@@ -30,10 +31,13 @@ export async function measure<T>(
         try {
           return await operation(fields);
         } catch (error) {
+          const errorName = boundedErrorName(error);
           fields["surf.outcome"] = "failed";
-          fields["surf.error"] = boundedErrorName(error);
+          fields["surf.error"] = errorName;
+          fields["error.type"] = errorName;
           throw error;
         } finally {
+          fields["surf.duration_ms"] ??= Date.now() - started;
           try { span.setAttributes({ ...surfaceFields(surface), ...fields }); } catch { /* Best effort. */ }
         }
       })();
@@ -47,11 +51,16 @@ export async function measure<T>(
 // SSE can return HTTP 200 before the tool completes. Only observe the
 // bounded result at completion, never tool input or output.
 export function observeMcp(event: McpObservation) {
+  const isError = event.status >= 400 || (event.outcome !== "ok" && event.outcome !== "degraded");
   tracing?.enterSpan("surf.mcp", (span) => span.setAttributes({
     ...surfaceFields("mcp"),
+    "http.request.method": event.httpMethod ?? "POST",
+    "http.route": "/api/mcp",
+    "http.response.status_code": event.status,
     "surf.method": event.method, "surf.tool": event.tool, "surf.outcome": event.outcome,
     "surf.result_bytes": event.resultBytes, "surf.duration_ms": event.durationMs,
     "surf.status": event.status,
+    ...(isError ? { "error.type": event.outcome } : {}),
   }));
 }
 

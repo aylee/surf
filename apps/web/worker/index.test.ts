@@ -901,9 +901,10 @@ describe("worker api", () => {
       throw new Error(`unexpected URL ${url}`);
     });
 
-    const request = new Request("http://127.0.0.1/api/ingest/once", { method: "POST" }) as unknown as Parameters<
-      typeof worker.fetch
-    >[0];
+    const request = new Request("http://127.0.0.1/api/ingest/once", {
+      method: "POST",
+      headers: { "X-Surf-Local-Ingest": "1" }
+    }) as unknown as Parameters<typeof worker.fetch>[0];
     const response = await worker.fetch(request, env(db), {} as ExecutionContext);
     const body = (await response.json()) as {
       status: string;
@@ -1599,5 +1600,239 @@ describe("worker api", () => {
       infoLog.mockRestore();
       errorLog.mockRestore();
     }
+  });
+
+  it("rejects unexpected query parameters on public endpoints while allowing release probes on health", async () => {
+    const rejectedPaths = [
+      "/api/spots?cb=1",
+      "/api/ocean/waves?cb=1",
+      "/api/swell-outlook/obsf-central?cb=1",
+      "/api/buoys?cb=1",
+      "/api/coast?date=2026-08-02&cb=1",
+      "/api/forecast-readiness?cb=1",
+      "/api/forecast/obsf-central?cb=1",
+      "/api/forecast/obsf-central/brief?cb=1",
+      "/api/health?cb=1"
+    ];
+    for (const path of rejectedPaths) {
+      const response = await worker.fetch(
+        new Request(`https://surf.test${path}`) as unknown as Parameters<typeof worker.fetch>[0],
+        env(),
+        {} as ExecutionContext
+      );
+      expect(response.status, path).toBe(400);
+      expect(await response.json()).toEqual({ error: "unexpected_query_parameter" });
+      expect(response.headers.get("X-Content-Type-Options")).toBe("nosniff");
+      expect(response.headers.get("Referrer-Policy")).toBe("no-referrer");
+      expect(response.headers.get("X-Frame-Options")).toBe("DENY");
+    }
+
+    const healthProbe = await worker.fetch(
+      new Request(
+        "https://surf.test/api/health?surf-release=1&surf_rollout_probe=2&phase=post&attempt=1"
+      ) as unknown as Parameters<typeof worker.fetch>[0],
+      env(),
+      {} as ExecutionContext
+    );
+    expect(healthProbe.status).toBe(200);
+    expect(healthProbe.headers.get("X-Content-Type-Options")).toBe("nosniff");
+  });
+
+  it("rejects /api/coast dates outside the 7-day Pacific forecast window before hitting D1", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-08-02T18:00:00.000Z"));
+    const { db, preparedSql } = dbMock();
+
+    for (const date of ["2026-08-01", "2026-08-09", "2099-01-01"]) {
+      const response = await worker.fetch(
+        new Request(`https://surf.test/api/coast?date=${date}`) as unknown as Parameters<
+          typeof worker.fetch
+        >[0],
+        env(db),
+        {} as ExecutionContext
+      );
+      expect(response.status, date).toBe(400);
+      expect(await response.json()).toEqual({
+        error: "date_outside_forecast_window",
+        message: "Supply a Pacific date from 2026-08-02 through 2026-08-08."
+      });
+    }
+    expect(preparedSql).toEqual([]);
+  });
+
+  it("limits wildcard CORS to public read routes and blocks loopback ingest bypass when deployed or token-gated", async () => {
+    const publicRead = await worker.fetch(
+      new Request("https://surf.test/api/spots", {
+        headers: { Origin: "https://client.example" }
+      }) as unknown as Parameters<typeof worker.fetch>[0],
+      env(),
+      {} as ExecutionContext
+    );
+    expect(publicRead.status).toBe(200);
+    expect(publicRead.headers.get("Access-Control-Allow-Origin")).toBe("*");
+    expect(publicRead.headers.get("X-Content-Type-Options")).toBe("nosniff");
+    expect(publicRead.headers.get("Referrer-Policy")).toBe("no-referrer");
+    expect(publicRead.headers.get("X-Frame-Options")).toBe("DENY");
+
+    const ingestCors = await worker.fetch(
+      new Request("https://surf.test/api/ingest/once", {
+        method: "POST",
+        headers: { Origin: "https://evil.example" }
+      }) as unknown as Parameters<typeof worker.fetch>[0],
+      { ...env(), ENVIRONMENT: "production", INGEST_TOKEN: "secret" },
+      {} as ExecutionContext
+    );
+    expect(ingestCors.status).toBe(401);
+    expect(ingestCors.headers.get("Access-Control-Allow-Origin")).toBeNull();
+
+    const internalCors = await worker.fetch(
+      new Request("https://surf.test/api/internal/narratives/results", {
+        method: "POST",
+        headers: { Origin: "https://evil.example" }
+      }) as unknown as Parameters<typeof worker.fetch>[0],
+      { ...env(), NARRATIVE_RESULT_TOKEN: "secret" },
+      {} as ExecutionContext
+    );
+    expect(internalCors.status).toBe(401);
+    expect(internalCors.headers.get("Access-Control-Allow-Origin")).toBeNull();
+
+    const encodedIngestCors = await worker.fetch(
+      new Request("https://surf.test/api/%69ngest/once", {
+        method: "POST",
+        headers: { Origin: "https://evil.example" }
+      }) as unknown as Parameters<typeof worker.fetch>[0],
+      { ...env(), ENVIRONMENT: "production", INGEST_TOKEN: "secret" },
+      {} as ExecutionContext
+    );
+    expect(encodedIngestCors.headers.get("Access-Control-Allow-Origin")).toBeNull();
+
+    // Anonymous local ingest rejects browser/cross-site or headerless simple POSTs.
+    const forbiddenHeaders: Array<Record<string, string>> = [
+      {},
+      { "X-Surf-Local-Ingest": "1", Origin: "https://evil.example" },
+      { "X-Surf-Local-Ingest": "1", "Sec-Fetch-Site": "cross-site" }
+    ];
+    for (const headers of forbiddenHeaders) {
+      const localForbidden = await worker.fetch(
+        new Request("http://127.0.0.1/api/ingest/once", {
+          method: "POST",
+          headers
+        }) as unknown as Parameters<typeof worker.fetch>[0],
+        env(),
+        {} as ExecutionContext
+      );
+      expect(localForbidden.status).toBe(403);
+    }
+
+    // Even on 127.0.0.1, setting INGEST_TOKEN or a deployed revision disables the local dev bypass.
+    for (const override of [
+      { INGEST_TOKEN: "secret" },
+      { SURF_SOURCE_REVISION: "1".repeat(40) }
+    ]) {
+      const blocked = await worker.fetch(
+        new Request("http://127.0.0.1/api/ingest/once", {
+          method: "POST",
+          headers: { "X-Surf-Local-Ingest": "1" }
+        }) as unknown as Parameters<typeof worker.fetch>[0],
+        { ...env(), ...override },
+        {} as ExecutionContext
+      );
+      expect(blocked.status).toBe(401);
+    }
+  });
+
+  it("stamps X-Surf-Worker-Version and X-Frame-Options on /api/mcp and /api/events, rejects HEAD on D1 routes, and rejects non-canonical query strings", async () => {
+    const versionId = "11111111-2222-4333-8444-555555555555";
+    const versionedEnv = {
+      ...env(),
+      CF_VERSION_METADATA: { id: versionId, tag: "", timestamp: "" }
+    };
+    const mcpResponse = await worker.fetch(
+      new Request("https://surf.test/api/mcp", {
+        method: "GET",
+        headers: { Host: "surf.test" }
+      }) as unknown as Parameters<typeof worker.fetch>[0],
+      versionedEnv,
+      {} as ExecutionContext
+    );
+    expect(mcpResponse.status).toBe(405);
+    expect(mcpResponse.headers.get("X-Surf-Worker-Version")).toBe(versionId);
+    expect(mcpResponse.headers.get("X-Frame-Options")).toBe("DENY");
+
+    const eventsResponse = await worker.fetch(
+      new Request("https://surf.test/api/events", {
+        method: "GET"
+      }) as unknown as Parameters<typeof worker.fetch>[0],
+      versionedEnv,
+      {} as ExecutionContext
+    );
+    expect(eventsResponse.status).toBe(405);
+    expect(eventsResponse.headers.get("X-Surf-Worker-Version")).toBe(versionId);
+    expect(eventsResponse.headers.get("X-Frame-Options")).toBe("DENY");
+
+    const preparedSql: string[] = [];
+    const trackingDb = {
+      prepare(sql: string) {
+        preparedSql.push(sql);
+        return { bind() { return this; }, all: async () => ({ results: [] }), first: async () => null };
+      }
+    } as unknown as D1Database;
+    const headCoast = await worker.fetch(
+      new Request("https://surf.test/api/coast?date=2026-08-02", {
+        method: "HEAD"
+      }) as unknown as Parameters<typeof worker.fetch>[0],
+      env(trackingDb),
+      {} as ExecutionContext
+    );
+    expect(headCoast.status).toBe(405);
+    expect(headCoast.headers.get("Allow")).toBe("GET");
+    expect(preparedSql).toEqual([]);
+
+    for (const badUrl of [
+      "https://surf.test/api/spots?&",
+      "https://surf.test/api/coast?%64ate=2026-08-02",
+      "https://surf.test/api/coast?date=2026-08-02&"
+    ]) {
+      const badQuery = await worker.fetch(
+        new Request(badUrl) as unknown as Parameters<typeof worker.fetch>[0],
+        env(trackingDb),
+        {} as ExecutionContext
+      );
+      expect(badQuery.status, badUrl).toBe(400);
+    }
+    expect(preparedSql).toEqual([]);
+  });
+
+  it("allows disabling MCP send_feedback via MCP_FEEDBACK_ENABLED=false", async () => {
+    const response = await worker.fetch(
+      new Request("https://surf.test/api/mcp", {
+        method: "POST",
+        headers: {
+          Host: "surf.test",
+          "Content-Type": "application/json",
+          Accept: "application/json, text/event-stream"
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: {
+            name: "send_feedback",
+            arguments: {
+              tool_name: "get_spot_forecast",
+              blocked: false,
+              what_happened: "Test disabled feedback"
+            }
+          }
+        })
+      }) as unknown as Parameters<typeof worker.fetch>[0],
+      { ...env(), MCP_FEEDBACK_ENABLED: "false" },
+      {} as ExecutionContext
+    );
+    expect(response.status).toBe(200);
+    expect(response.headers.get("X-Content-Type-Options")).toBe("nosniff");
+    expect(response.headers.get("Referrer-Policy")).toBe("no-referrer");
+    const text = await response.text();
+    expect(text).toContain("isError");
   });
 });
