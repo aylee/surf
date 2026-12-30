@@ -334,6 +334,29 @@ describe("One clock across surfaces", () => {
     expect(screen.queryByRole("button", { name: "Now" })).toBeNull();
   });
 
+  it("keeps the grabbed hour under the label when dragging from midnight", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(now);
+    vi.stubGlobal("fetch", async (url: string) =>
+      Response.json(url.includes("spots") ? catalog : fixture()),
+    );
+    history.replaceState(null, "", "/?view=graph&at=" + iso(-10));
+    render(<SurfApp />);
+    const slider = await screen.findByRole("slider", { name: "Forecast hour on charts" });
+    const label = slider.querySelector("time")!;
+    // 10 pixels per hour. The 44px tag extends well beyond midnight's slot.
+    Object.assign(slider, {
+      setPointerCapture: vi.fn(),
+      getBoundingClientRect: () => new DOMRect(100, 0, 240, 200),
+    });
+    label.getBoundingClientRect = () => new DOMRect(83, 2, 44, 23);
+    const pointer = { pointerId: 1, isPrimary: true, pointerType: "mouse", button: 0, clientY: 12 };
+    fireEvent.pointerDown(label, { ...pointer, clientX: 120 });
+    expect(slider.getAttribute("aria-valuenow")).toBe("0");
+    fireEvent.pointerUp(slider, { ...pointer, clientX: 180 });
+    expect(slider.getAttribute("aria-valuenow")).toBe("6");
+  });
+
   it("selects a one-hour clean window between table steps and keeps it on the cursor", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(now);

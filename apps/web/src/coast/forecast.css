@@ -372,7 +372,7 @@
 }
 .hour-tag {
   top: 2px;
-  left: clamp(16px, var(--cursor), 100% - 16px);
+  left: var(--cursor);
   min-width: 44px;
   text-align: center;
   line-height: 23px;

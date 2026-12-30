@@ -157,10 +157,12 @@ export function Charts({ current, at, slots, onSelect, expanded, session, replay
     x: number;
     y: number;
     mode: "tap" | "drag" | "scroll";
+    offset: number;
   } | null>(null);
   function scrub(e: PointerEvent<HTMLDivElement>) {
     const box = e.currentTarget.getBoundingClientRect();
-    choose(Math.floor(((e.clientX - box.left) * count) / box.width));
+    const x = e.clientX - box.left - (finger.current?.offset ?? 0);
+    choose(Math.floor((x * count) / box.width));
   }
   const ticks = slots.flatMap((t, i) => (i % 3 === 0 && count - i >= 3 ? [{ t, i }] : []));
   const cursor = ((index + 0.5) * 100) / count + "%";
@@ -423,9 +425,6 @@ export function Charts({ current, at, slots, onSelect, expanded, session, replay
             </span>
           );
         })}
-        <time className="hour-tag" dateTime={new Date(at).toISOString()}>
-          {clock(at)}
-        </time>
       </div>
       <div
         className="scrubber"
@@ -460,7 +459,11 @@ export function Charts({ current, at, slots, onSelect, expanded, session, replay
           if (finger.current || !e.isPrimary || e.button !== 0) return;
           e.currentTarget.setPointerCapture(e.pointerId);
           const mode = e.pointerType === "mouse" ? "drag" : "tap";
-          finger.current = { id: e.pointerId, x: e.clientX, y: e.clientY, mode };
+          // The time label spans several hours on a phone. Keep the cursor
+          // under the same part of the label while dragging from it.
+          const label = e.target instanceof HTMLTimeElement ? e.target.getBoundingClientRect() : null;
+          const offset = label ? e.clientX - label.left - label.width / 2 : 0;
+          finger.current = { id: e.pointerId, x: e.clientX, y: e.clientY, mode, offset };
           if (mode === "drag") scrub(e);
         }}
         onPointerMove={(e) => {
@@ -486,6 +489,9 @@ export function Charts({ current, at, slots, onSelect, expanded, session, replay
           if (finger.current?.id === e.pointerId) finger.current = null;
         }}
       >
+        <time aria-hidden="true" className="hour-tag" dateTime={new Date(at).toISOString()}>
+          {clock(at)}
+        </time>
         <span />
       </div>
     </section>

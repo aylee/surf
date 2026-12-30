@@ -1,3 +1,4 @@
+import { useLayoutEffect, useRef } from "react";
 import type { CoastSpot } from "@surf/contracts";
 import { clock, surfaceOf } from "./model";
 import { dayLabel, hourMs, timeSpan } from "./timetable";
@@ -23,27 +24,29 @@ function periodsFor(slots: number[], day: CoastSpot) {
   return periods;
 }
 
-// A stable callback ref follows a new selection without interrupting manual
-// scrolling on a clock tick or moving the page during a chart drag.
-function revealPeriod(item: HTMLButtonElement | null) {
-  const box = item?.parentElement;
-  if (!item || !box) return;
-  const reveal = () => {
-    const padding = parseFloat(getComputedStyle(box).paddingInlineStart);
-    if (
-      item.offsetLeft < box.scrollLeft + padding ||
-      item.offsetLeft + item.offsetWidth > box.scrollLeft + box.clientWidth - padding
-    ) {
-      box.scrollLeft = item.offsetLeft - (box.clientWidth - item.offsetWidth) / 2;
-    }
-  };
-  reveal();
-  window.addEventListener("resize", reveal);
-  return () => window.removeEventListener("resize", reveal);
-}
-
 export function SurfacePeriods({ day, slots, at, setAt }: Props) {
   const periods = periodsFor(slots, day);
+  const active = useRef<HTMLButtonElement>(null);
+  // A new break can reuse the same hour button at a different position.
+  // Keep manual scrolling intact when only the freshness clock ticks.
+  useLayoutEffect(() => {
+    const item = active.current;
+    const box = item?.parentElement;
+    if (!item || !box) return;
+    const reveal = () => {
+      const padding = parseFloat(getComputedStyle(box).paddingInlineStart);
+      if (
+        item.offsetLeft < box.scrollLeft + padding ||
+        item.offsetLeft + item.offsetWidth > box.scrollLeft + box.clientWidth - padding
+      ) {
+        box.scrollLeft = item.offsetLeft - (box.clientWidth - item.offsetWidth) / 2;
+      }
+    };
+    reveal();
+    window.addEventListener("resize", reveal);
+    return () => window.removeEventListener("resize", reveal);
+  }, [at, day.spotId, day.generationId, periods.length]);
+
   const only = periods[0];
   if (!only) return null;
   if (periods.length === 1) {
@@ -64,7 +67,7 @@ export function SurfacePeriods({ day, slots, at, setAt }: Props) {
         return (
           <button
             key={start}
-            ref={selected ? revealPeriod : undefined}
+            ref={selected ? active : undefined}
             className={surface}
             style={{ flexGrow: (end - start) / hourMs }}
             aria-pressed={selected}
