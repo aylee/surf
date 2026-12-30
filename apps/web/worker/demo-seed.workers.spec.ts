@@ -10,7 +10,7 @@ import {
 import { NORCAL_SPOTS } from "@surf/forecast-core";
 import { env } from "cloudflare:workers";
 import { SELF } from "cloudflare:test";
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { smokeForecastInstance } from "../../../scripts/lib/smoke-instance.mjs";
 import { buildDemoSeed, demoSeedSql } from "../scripts/demo-seed";
 import { FORECAST_READ_MODEL_SCHEMA_VERSION } from "./forecast-read-model";
@@ -51,7 +51,6 @@ async function seedCatalogAndDemo(now: Date) {
   for (const sql of statements) {
     await env.DB.prepare(sql).run();
   }
-  return seed;
 }
 
 async function mcpRpc(method: string, params?: unknown) {
@@ -74,10 +73,13 @@ async function mcpRpc(method: string, params?: unknown) {
 }
 
 describe("offline demo seed in workerd D1", () => {
-  it("populates all 19 breaks, buoys, ocean grids, swell outlooks, and MCP offline", async () => {
-    const now = new Date();
-    await seedCatalogAndDemo(now);
+  const now = new Date();
 
+  beforeEach(async () => {
+    await seedCatalogAndDemo(now);
+  });
+
+  it("populates all 19 breaks, buoys, ocean grids, swell outlooks, and MCP offline", async () => {
     const today = localDateForTime(now.toISOString(), COAST_TIMEZONE);
     const day7 = localDatePlusDays(today, 6);
 
