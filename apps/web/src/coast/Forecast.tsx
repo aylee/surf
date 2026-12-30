@@ -5,7 +5,7 @@ import { Charts } from "./Charts";
 import { PowerNote } from "./Power";
 import { Buoys } from "./Buoys";
 import { Arrow } from "./Controls";
-import { clock, number, source, stamp, tides, type Break, type Selection } from "./model";
+import { clock, number, source, stamp, surfaceOf, tides, type Break, type Selection } from "./model";
 import { modelAt, noteFor } from "./field";
 import { exact, floored, replayNote, waveSpan, windRelation } from "./timetable";
 import { catalogProfile, samplePoint } from "./point";
@@ -40,9 +40,9 @@ export function Forecast({ current, detail, slots, at, now, setAt, evidence, his
   return (
     <>
       <div className="signals">
-        <Charts {...{ current, slots, at, expanded, session }} onSelect={setAt} />
+        <Charts {...{ current, slots, at, expanded, session }} replay={at < floored(now)} onSelect={setAt} />
         {(!day || day.windows.length < slots.length ||
-          day.windows.some((w) => !w.surfaceCondition || w.surfaceCondition === "unknown")) && (
+          day.windows.some((w) => surfaceOf(w) === "unknown")) && (
           <div className="legendrow">
             <span><i className="unknown" /> Unknown</span>
           </div>
@@ -75,7 +75,7 @@ export function Forecast({ current, detail, slots, at, now, setAt, evidence, his
                   setAt(slots.reduce((a, b) => (Math.abs(a - t) <= Math.abs(b - t) ? a : b)));
                   const hour = document.querySelector<HTMLElement>(".scrubber");
                   hour?.focus({ preventScroll: true });
-                  document.querySelector(".overview .when")?.scrollIntoView({
+                  hour?.scrollIntoView({
                     block: "start",
                     behavior: matchMedia("(prefers-reduced-motion: reduce)").matches
                       ? "instant"

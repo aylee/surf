@@ -16,6 +16,7 @@ import {
   area,
   checkDelayed,
   clock,
+  surfaceOf,
   coastAt,
   notices,
   number,
@@ -96,6 +97,7 @@ function Reading({
   open,
 }: Props & { open: () => void }) {
   const { window: w, spot } = current;
+  const surface = surfaceOf(w);
   const wind = windBearing(current);
   const { at } = choice;
   const warnings = notices([current], at, at + hour);
@@ -124,7 +126,7 @@ function Reading({
             <Size row={w} />
           </b>
           <span>
-            <Surface value={w?.surfaceCondition} /> {w?.surfaceCondition ?? "Unknown"}
+            <Surface value={surface} /> {surface}
           </span>
         </span>
         <span>
@@ -384,7 +386,7 @@ export function Compare(props: Props) {
               {times.map((t) => {
                 const w = samples.get(t);
                 const chosen = spot === id && t === at;
-                const status = w?.surfaceCondition ?? "unknown";
+                const status = surfaceOf(w);
                 const stale =
                   w && [w.sourceStatus.wind, w.sourceStatus.wave].some((s) => s !== "fresh");
                 const wind = windBearing({ spot: b.spot, window: w });
@@ -455,7 +457,7 @@ function range(values: number[]) {
 function Result({ item, open, disabled }: { item: Run; open: () => void; disabled: boolean }) {
   const { samples, start, end, name, alerts, gust } = item;
   const confidence = confidenceLabel(Math.min(...samples.map((w) => w.confidence)));
-  const surfaces = Array.from(new Set(samples.map((w) => w.surfaceCondition)));
+  const surfaces = Array.from(new Set(samples.map(surfaceOf)));
   const sources = Array.from(new Set(samples.map(source)));
   return (
     <button className="run" onClick={open} disabled={disabled}>

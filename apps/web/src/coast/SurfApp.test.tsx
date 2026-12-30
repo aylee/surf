@@ -39,6 +39,7 @@ import {
 import { curve, contiguous, stepPaths } from "./Charts";
 import { defaultFilters, findWindows } from "./windows";
 import { pinLabel } from "./Atlas";
+import { SurfacePeriods } from "./SurfacePeriods";
 import { SurfApp } from "./SurfApp";
 import { useCoast } from "./useCoast";
 import { outlook } from "./timetable";
@@ -323,13 +324,72 @@ describe("One clock across surfaces", () => {
     expect(screen.queryByRole("button", { name: "Share forecast" })).toBeNull();
     const hour = screen.getByRole("slider", { name: "Forecast hour on charts" });
     fireEvent.keyDown(hour, { key: "ArrowRight" });
-    expect(hour.getAttribute("aria-valuetext")).toBe("11am PST");
-    const reset = screen.getByRole("button", { name: "Now" });
-    reset.focus();
-    fireEvent.click(reset);
-    expect(document.activeElement).toBe(hour);
-    expect(hour.getAttribute("aria-valuetext")).toBe("10am PST");
+    expect(hour.getAttribute("aria-valuetext")).toBe("11am PST, clean");
     expect(screen.queryByRole("button", { name: "Now" })).toBeNull();
+    const today = screen.getByRole("button", { name: /^Today,/ });
+    today.focus();
+    fireEvent.click(today);
+    expect(document.activeElement).toBe(today);
+    expect(hour.getAttribute("aria-valuetext")).toBe("10am PST, clean");
+    expect(screen.queryByRole("button", { name: "Now" })).toBeNull();
+  });
+
+  it("selects a one-hour clean window between table steps and keeps it on the cursor", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(now);
+    const coast = fixture();
+    const rows = coast.spots[0]!.windows;
+    rows.forEach((row, i) => {
+      row.surfaceCondition = i === 10 ? "clean" : "choppy";
+    });
+    vi.stubGlobal("fetch", async (url: string) =>
+      Response.json(url.includes("spots") ? catalog : coast),
+    );
+    history.replaceState(null, "", "/?view=table&interval=3h&at=" + iso(-1));
+    const { container } = render(<SurfApp />);
+    const periods = within(await screen.findByRole("group", { name: /surface conditions/ }));
+    const clean = periods.getByRole("button", { name: /clean 10–11am/i });
+    expect(screen.queryByRole("button", { name: "10am" })).toBeNull();
+    fireEvent.click(clean);
+    expect(clean.getAttribute("aria-pressed")).toBe("true");
+    expect(container.querySelector("tr.on time")?.getAttribute("datetime")).toBe(iso(0));
+    expect(container.querySelector("tr.on .surftd > small")?.textContent).toBe("clean");
+    expect(container.querySelector(".rowdetail time")?.textContent).toBe("10am");
+    fireEvent.click(screen.getByRole("button", { name: "Graph" }));
+    const hour = screen.getByRole("slider", { name: "Forecast hour on charts" });
+    expect(hour.getAttribute("aria-valuetext")).toBe("10am PST, clean");
+    expect(container.querySelector(".hour-tag")?.textContent).toBe("10am");
+    fireEvent.keyDown(hour, { key: "ArrowRight" });
+    expect(hour.getAttribute("aria-valuetext")).toBe("11am PST, choppy");
+    expect(periods.getByRole("button", { pressed: true }).textContent).toContain("11am–12am");
+    fireEvent.click(screen.getByRole("button", { name: "Table" }));
+    expect(container.querySelector("tr.on time")?.textContent).toBe("11am");
+    expect(screen.queryByRole("button", { name: "Now" })).toBeNull();
+  });
+
+  it("separates missing and stale hours from clean periods on the repeated Pacific hour", () => {
+    const slots = hoursOf("2026-11-01");
+    const day = fixture().spots[0]!;
+    const sample = day.windows[0]!;
+    day.windows = slots.flatMap((t, i): typeof day.windows => {
+      if (i === 5) return [];
+      return [{
+        ...sample,
+        forecastAt: new Date(t).toISOString(),
+        sourceStatus: { ...sample.sourceStatus, wind: i === 6 ? "stale" : "fresh" },
+        surfaceCondition: i === 1 ? "fair" : "clean",
+      }];
+    });
+    const select = vi.fn();
+    render(
+      <SurfacePeriods day={day} slots={slots} at={slots[1]!} setAt={select} />,
+    );
+    const fold = screen.getByRole("button", { name: /fair 1am PDT–1am PST/i, pressed: true });
+    fireEvent.click(fold);
+    expect(select).toHaveBeenCalledWith(slots[1]);
+    fireEvent.click(screen.getByRole("button", { name: /clean 1am PST/i }));
+    expect(select).toHaveBeenLastCalledWith(slots[2]);
+    expect(screen.getByRole("button", { name: /unknown 4–6am/i })).toBeDefined();
   });
 
   it("shows three real surface samples on a break card and returns the map to the live hour", async () => {
@@ -355,9 +415,11 @@ describe("One clock across surfaces", () => {
     expect(card.textContent).toContain("0 kt Calm");
     expect(card.querySelector(".condition")?.textContent).toBe("clean");
     expect(container.querySelector(".legend")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Now" }));
+    const today = screen.getByRole("button", { name: "Today" });
+    today.focus();
+    fireEvent.click(today);
     expect(hour.getAttribute("aria-valuetext")).toBe("10am PST");
-    expect(document.activeElement).toBe(hour);
+    expect(document.activeElement).toBe(today);
     expect(screen.queryByRole("button", { name: "Now" })).toBeNull();
   });
 
@@ -634,7 +696,7 @@ describe("One clock across surfaces", () => {
       expect(location.search).toBe(before);
     },
   );
-  it("labels elapsed selections as model replays and clears the label on Now", async () => {
+  it("labels elapsed selections as model replays and clears the label on reselecting Today", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(now);
     const coast = fixture();
@@ -660,7 +722,7 @@ describe("One clock across surfaces", () => {
     ).toBeTruthy();
     expect(screen.getByText("Replay")).toBeTruthy();
     expect(screen.queryByText(/Past hours show|Three-hour steps|Hourly tide at/)).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Now" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Today,/ }));
     expect(screen.queryByText("Replay")).toBeNull();
     const past = screen.getByRole("button", { name: "9am" });
     expect(past.getAttribute("aria-description")).toBe("Model estimate");
@@ -712,7 +774,7 @@ describe("One clock across surfaces", () => {
     },
   );
 
-  it("returns an expired or pinned link to live time with Now, even at the same hour", async () => {
+  it("returns an expired or pinned link to live time via Today, even at the same hour", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(now);
     vi.stubGlobal("fetch", async (url: string) =>
@@ -722,7 +784,7 @@ describe("One clock across surfaces", () => {
       history.replaceState(null, "", "/?view=table&" + query);
       const before = render(<SurfApp />);
       await screen.findByText(query === "at=" ? /Requested time unavailable/ : /Forecast changed/);
-      fireEvent.click(await screen.findByRole("button", { name: "Now" }));
+      fireEvent.click(await screen.findByRole("button", { name: /^Today,/ }));
       await waitFor(() => {
         expect(history.state?.surfLive).toBe(location.search);
         expect(history.state?.surfNotice).toBeUndefined();
@@ -737,7 +799,7 @@ describe("One clock across surfaces", () => {
       vi.setSystemTime(now);
     }
   });
-  it("keeps Now live after reload and Back but leaves the same link in a new tab fixed", async () => {
+  it("keeps the clock live after reload and Back but leaves the same link in a new tab fixed", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(now);
     vi.stubGlobal("fetch", async (url: string) =>
@@ -836,7 +898,7 @@ describe("One clock across surfaces", () => {
     ).toBeNull();
     expect(size()).toEqual(before);
     await act(async () => resolve(new Response(null, { status: 503 })));
-    expect(screen.getByText(/Previous outlook shown/)).toBeDefined();
+    expect(screen.getByText(/Previous outlook shown · 10am PST/)).toBeDefined();
     expect(screen.getByText(/Alerts unknown/)).toBeDefined();
     expect(screen.queryByText(/Loading forecast…/)).toBeNull();
     expect(size()).toEqual(before);
@@ -927,7 +989,10 @@ describe("One clock across surfaces", () => {
         directionDeg: null,
       },
     };
+    expect(postcard(current, at, true)?.condition).toBe("Clean");
+    current.window.sourceStatus.wind = "stale";
     const print = postcard(current, at, true);
+    expect(print?.condition).toBe("Unknown");
     expect(print?.metrics[0][2]).toBe("Bearing unknown");
     expect(print?.advisories).toEqual([
       "NWS · Coastal Flood Warning +6",
@@ -982,10 +1047,12 @@ describe("One clock across surfaces", () => {
     });
     expect(container.querySelector(".traces")?.textContent).toContain("SF tide");
     expect(container.querySelectorAll(".events button")).toHaveLength(1);
-    const target = container.querySelector(".overview .when");
-    if (target) Object.assign(target, { scrollIntoView: vi.fn() });
+    const target = screen.getByRole("slider", { name: "Forecast hour on charts" });
+    Object.assign(target, { scrollIntoView: vi.fn() });
     vi.stubGlobal("matchMedia", () => ({ matches: true }));
     fireEvent.click(button);
+    expect(target.scrollIntoView).toHaveBeenCalledOnce();
+    expect(document.activeElement).toBe(target);
     await waitFor(() =>
       expect(Date.parse(new URL(location.href).searchParams.get("at")!)).toBe(Date.parse(iso(1))),
     );
@@ -1005,7 +1072,9 @@ describe("One clock across surfaces", () => {
     const selected = () => container.querySelector("tr.on th")?.textContent;
     await screen.findByText(/Forecast changed since/);
     expect(selected()).toBe("10am");
-    fireEvent.click(screen.getByRole("button", { name: /Coastal Flood Warning.*7 NWS alerts/ }));
+    const badge = screen.getByRole("button", { name: /Coastal Flood Warning.*7 NWS alerts/ });
+    expect(badge.querySelector(".notice-badge")?.textContent).toBe("7");
+    fireEvent.click(badge);
     expect(screen.getByRole("dialog").querySelectorAll(".alert")).toHaveLength(7);
     fireEvent.click(screen.getByRole("button", { name: "Close" }));
     fireEvent.click(screen.getByRole("button", { name: "3h" }));
@@ -1031,7 +1100,7 @@ describe("One clock across surfaces", () => {
     const outlook = screen.getByRole("region", { name: /Seven-day surf estimates/ });
     const card = screen.getByRole("button", { name: /Share an illustrated forecast for/ });
     fireEvent.click(screen.getByRole("button", { name: "Graph" }));
-    expect(screen.getByRole("slider").getAttribute("aria-valuetext")).toBe("10am PST");
+    expect(screen.getByRole("slider").getAttribute("aria-valuetext")).toBe("10am PST, clean");
     expect(screen.getByRole("region", { name: /Seven-day surf estimates/ })).toBe(outlook);
     expect(screen.getByRole("button", { name: /Share an illustrated forecast for/ })).toBe(card);
     expect(readSelection(location.search, now).view).toBe("graph");
@@ -1396,7 +1465,7 @@ describe("One clock across surfaces", () => {
       });
     },
   );
-  it("keeps following Now when returning through the Compare forecast action", async () => {
+  it("keeps following the clock when returning through the Compare forecast action", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(now);
     vi.stubGlobal("scrollTo", vi.fn());

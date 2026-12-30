@@ -8,6 +8,8 @@ const dateLabel = new Intl.DateTimeFormat("en-US", {
   month: "short",
   timeZone: zone,
 });
+const monthDay = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", timeZone: zone });
+export const calendarDay = (at: number) => monthDay.format(at);
 const weekday = new Intl.DateTimeFormat("en-US", { weekday: "short", timeZone: zone });
 const minutes = new Intl.DateTimeFormat("en-US", {
   hour: "numeric",
@@ -16,7 +18,7 @@ const minutes = new Intl.DateTimeFormat("en-US", {
 });
 export const dayLabel = (at: number) => dateLabel.format(at);
 export const hourMs = 3600000;
-const zoneOf = (ms: number) => clock(ms, true).split(" ").at(-1);
+export const zoneOf = (ms: number) => clock(ms, true).split(" ").at(-1);
 const repeat = (ms: number) =>
   clock(ms) === "1am" && (clock(ms - hourMs) === "1am" || clock(ms + hourMs) === "1am");
 const minuteLabel = (ms: number) => minutes.format(ms).replace(/\s/g, "").toLowerCase();

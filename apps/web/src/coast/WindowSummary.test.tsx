@@ -159,7 +159,7 @@ it("brings a 12 kt Compare search into the same forecast, including its original
   fireEvent.click(document.querySelectorAll(".finder .run:enabled")[4]!);
   await screen.findByText("Matches your filters");
   expect(readSelection(location.search, now)).toMatchObject(choice);
-  fireEvent.click(screen.getByRole("button", { name: "Now" }));
+  fireEvent.click(screen.getByRole("button", { name: /^Today,/ }));
   expect(document.querySelector(".window-summary")).toBeNull();
   expect(readSelection(location.search, now).issue).toBeUndefined();
 });

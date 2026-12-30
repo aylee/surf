@@ -286,17 +286,10 @@ nav button.active {
   font-weight: 600;
   white-space: nowrap;
 }
-.whenDate,
-.return-now {
+.whenDate {
   color: var(--muted);
   font-size: var(--forecast-label);
   font-weight: 500;
-}
-.return-now {
-  margin-left: auto;
-  color: var(--blue);
-  min-height: 44px;
-  min-width: 44px;
 }
 .seg {
   padding: 2px;
@@ -308,9 +301,6 @@ nav button.active {
 }
 .timecontrols .when {
   gap: 16px;
-}
-.timecontrols .return-now {
-  margin-left: 12px;
 }
 .empty {
   text-align: center;
@@ -346,9 +336,6 @@ nav button.active {
   .timecontrols {
     margin-top: 10px;
   }
-  .timecontrols .return-now {
-    margin: 0 0 0 auto;
-  }
   .timecontrols .when {
     flex: 1;
   }
@@ -361,16 +348,12 @@ nav button.active {
     display: none;
   }
   .timecontrols {
-    display: block;
     margin: 0 0 10px;
     border-top: none;
   }
   .timecontrols .when {
     min-height: 60px;
     gap: 12px;
-  }
-  .timecontrols .warn {
-    padding: 0 2px;
   }
 }
 @media (max-width: 699px) {
@@ -466,12 +449,6 @@ nav button.active {
   font-size: 1.75rem;
   letter-spacing: -0.045em;
 }
-.tableflags .warn,
-.advisory .warn {
-  font-size: var(--forecast-label);
-  line-height: 1.2;
-  text-align: left;
-}
 @media (min-width: 921px) {
   .topline .dates button {
     white-space: nowrap;
@@ -499,20 +476,6 @@ nav button.active {
   }
   .page-compare .timecontrols {
     margin-bottom: 0;
-  }
-  .tableflags .warn {
-    padding: 0 8px;
-    width: 100%;
-    font-size: 0.75rem;
-  }
-  .advisory .warn {
-    padding: 0 10px;
-  }
-  .tableflags .warn svg {
-    width: 14px;
-  }
-  .tableflags .warn {
-    background: #fff5dc;
   }
 }
 
@@ -576,10 +539,6 @@ nav button.active {
   .page-compare .timecontrols .when {
     flex: 1;
   }
-  .page-compare .warn {
-    font-size: 0.78rem;
-    padding: 0 5px;
-  }
   .page-compare .whenDate {
     font-size: 0.8rem;
     white-space: nowrap;
@@ -592,9 +551,6 @@ nav button.active {
   }
   .trackReading {
     line-height: 1.12;
-  }
-  .timeaxis {
-    margin-bottom: 3px;
   }
 }
 @media (max-width: 699px) and (max-height: 620px) {
@@ -913,9 +869,35 @@ a:focus-visible,
 }
 .mastactions {
   display: flex;
-  gap: 20px;
+  flex-wrap: wrap;
+  column-gap: 20px;
   align-items: center;
   margin-bottom: 1px;
+}
+.weather {
+  min-width: 44px;
+  min-height: 44px;
+}
+.notice-badge {
+  display: inline-flex;
+  align-items: center;
+  white-space: nowrap;
+  gap: 4px;
+  padding: 2px 7px;
+  line-height: 16px;
+  font-size: var(--forecast-detail);
+  font-weight: 600;
+  color: #814813;
+  background: #fbefd4;
+  border: 1px solid #eddbb8;
+  border-radius: 99px;
+}
+.notice-badge svg {
+  width: 14px;
+  height: 14px;
+}
+.weather:hover .notice-badge {
+  border-color: #b37724;
 }
 .mastactions .eyebrow {
   color: var(--muted);
@@ -1087,7 +1069,7 @@ a:focus-visible,
     display: none;
   }
   .mastactions {
-    gap: 14px;
+    column-gap: 14px;
     margin: 0;
     max-width: calc(100% - 88px);
   }
@@ -1095,9 +1077,32 @@ a:focus-visible,
     font-size: clamp(1.55rem, 7.75vw, 2.2rem);
   }
 }
-@media (max-width: 445px) {
+@media (max-width: 540px) {
   .mastactions:has(.beachcam) .eyebrow {
     display: none;
+  }
+  .mastactions:has(.beachcam) {
+    column-gap: 6px;
+  }
+}
+@media (max-width: 410px) {
+  .mastactions {
+    max-width: calc(100% - 75px);
+    column-gap: 10px;
+  }
+}
+@media (max-width: 379px) {
+  .mastactions .eyebrow {
+    font-size: var(--forecast-detail);
+  }
+  .mastactions:has(.weather) {
+    column-gap: 6px;
+  }
+  .mastactions:has(.weather) :is(.openGuide, .beachcam) svg {
+    display: none;
+  }
+  .notice-badge {
+    padding-inline: 4px;
   }
 }
 @media (max-width: 370px) {
@@ -1114,6 +1119,11 @@ a:focus-visible,
   }
   .mastactions button {
     font-size: var(--forecast-detail);
+  }
+}
+@media (max-width: 349px) {
+  .mastactions:has(.weather) .eyebrow {
+    display: none;
   }
 }
 @media (max-width: 699px) and (max-height: 740px) {
@@ -1139,8 +1149,7 @@ a:focus-visible,
   }
 }
 @media (max-width: 370px) {
-  .whenDate,
-  .return-now {
+  .whenDate {
     font-size: var(--forecast-detail);
   }
 }

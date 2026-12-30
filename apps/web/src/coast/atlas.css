@@ -12,6 +12,7 @@
   z-index: 2;
 }
 .hero {
+  container-type: inline-size;
   padding: 23px 6% 19px;
   position: relative;
   color: white;
@@ -51,14 +52,15 @@
 .paperHead > *,
 .jbuttons,
 .prefs,
-.heroFacts span {
+.heroFacts > span {
   display: flex;
   align-items: center;
   gap: 7px;
 }
 .heroFacts {
   margin-top: 13px;
-  gap: 13px;
+  flex-wrap: wrap;
+  gap: 0 12px;
 }
 .heroFacts b {
   font-size: 2.32rem;
@@ -66,12 +68,22 @@
   line-height: 1;
 }
 .heroFacts b small,
-.three b small,
-.heroFacts b small {
+.three b small {
   font-size: 0.55em;
   letter-spacing: -0.03em;
 }
-.heroFacts > span:last-child {
+@container (max-width: 360px) {
+  .heroFacts:has(.weather) {
+    column-gap: 6px;
+  }
+  .heroFacts:has(.weather) b {
+    font-size: 1.6rem;
+  }
+  .heroFacts .condition {
+    padding-inline: 6px;
+  }
+}
+.heroFacts > span:last-of-type {
   font-size: 0.84rem;
   opacity: 0.9;
 }
@@ -335,7 +347,6 @@
 .satellite,
 .zoom,
 .pin,
-.under .return-now,
 .map-mode {
   box-shadow:
     0 1px 4px #173b5d19,
@@ -471,11 +482,6 @@
 .under {
   justify-content: space-between;
   margin: 0 0 11px;
-}
-.under .return-now {
-  margin: 0 10px 0 auto;
-  padding: 0 12px;
-  border-radius: 5px;
 }
 .map-mode {
   display: flex;
@@ -708,12 +714,6 @@
 .lochead button {
   min-height: 44px;
 }
-.spotdata > .warn {
-  margin-top: 12px;
-  min-height: 44px;
-  text-align: left;
-  width: 100%;
-}
 .pin {
   cursor: pointer;
 }
@@ -773,7 +773,7 @@
   }
   .hero {
     min-height: 136px;
-    padding: 16px var(--gutter);
+    padding-block: 16px;
   }
   .hero .area {
     margin-bottom: 0;
@@ -783,9 +783,6 @@
   }
   .spotdata {
     padding: 14px var(--gutter) 0;
-  }
-  .spotdata > .warn {
-    font-size: 0.79rem;
   }
 }
 #map {
@@ -838,10 +835,6 @@
   .under select {
     min-height: 44px;
     padding: 0 28px 0 10px;
-  }
-  .under .return-now {
-    margin-right: 6px;
-    padding: 0 10px;
   }
   .map-mode button {
     font-size: 0.8rem;
@@ -909,12 +902,6 @@
   }
 }
 @container (max-width:405px) {
-  .under .return-now {
-    padding: 0;
-  }
-  .under .return-now svg {
-    display: none;
-  }
   .under .map-mode button {
     padding-inline: 7px;
     font-size: 0.75rem;
@@ -975,7 +962,6 @@
     color: #c57c07;
   }
   .hero .heroFacts {
-    gap: 12px;
     margin-top: 0;
   }
   .heroFacts b {
@@ -1066,9 +1052,6 @@
   }
   .spotdata {
     padding-top: 5px;
-  }
-  .spotdata > .warn {
-    margin: 12px 0 2px;
   }
 }
 

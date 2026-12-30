@@ -10,7 +10,7 @@ type Props = {
   at: number;
   days: string[];
   detail: ForecastResponse | null | undefined;
-  select: (date: string, at: number) => void;
+  select: (date: string) => void;
 };
 
 export function Outlook({ current, days, date, at, detail, select }: Props) {
@@ -36,8 +36,10 @@ export function Outlook({ current, days, date, at, detail, select }: Props) {
               data-tentative={tentative(i) || undefined}
               key={date}
               aria-pressed={selected}
+              aria-description={i === 0 && selected ? "Follow the current hour" : undefined}
               title={dayLabel(target) + " at " + clock(target, true) + " · " + label + note}
               aria-label={
+                (i === 0 ? "Today, " : "") +
                 dayLabel(target) +
                 ", " +
                 clock(target, times.length > 24) +
@@ -45,10 +47,10 @@ export function Outlook({ current, days, date, at, detail, select }: Props) {
                 (height == null ? "size unavailable" : label) +
                 note
               }
-              onClick={() => select(date, target)}
+              onClick={() => select(date)}
             >
               <span>
-                {weekday.format(target)} <em>{Number(date.slice(-2))}</em>
+                {i === 0 ? "Today" : <>{weekday.format(target)} <em>{Number(date.slice(-2))}</em></>}
               </span>
               <b>
                 {label.replace(" ft", "")}

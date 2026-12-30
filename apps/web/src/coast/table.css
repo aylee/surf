@@ -77,13 +77,19 @@ table small,
   margin-top: 2px;
 }
 .surftd {
-  border-left: 3px solid var(--c);
-  padding-left: 8px;
   white-space: nowrap;
 }
 .surftd > small {
   font-weight: 600;
+  width: fit-content;
+  padding: 1px 5px;
+  border-radius: 3px;
+  background: var(--bg);
   color: var(--tone);
+}
+tr.on .surftd > small {
+  background: var(--tone);
+  color: white;
 }
 .swell {
   white-space: nowrap;
@@ -150,6 +156,10 @@ tr:last-child > * {
     justify-content: space-between;
     gap: 6px;
   }
+  .rowdetail time {
+    color: var(--ink);
+    white-space: nowrap;
+  }
   .rowdetail > div:nth-child(2) {
     flex-wrap: wrap;
     gap: 4px;
@@ -212,9 +222,6 @@ thead th .reference {
     width: 26%;
     padding-left: var(--gutter);
   }
-  .surftd {
-    padding-left: 5px;
-  }
   .second .dir {
     width: 12px;
   }
@@ -222,10 +229,25 @@ thead th .reference {
     display: none;
   }
 }
-@media (max-width: 369px) {
-  .surftd {
-    padding-left: 3px;
+@media (max-width: 699px) and (max-height: 620px) {
+  .rowdetail {
+    padding: 2px 0 5px;
+    line-height: 1.1;
+    gap: 2px;
   }
+  tbody th,
+  tbody td {
+    height: 47px;
+  }
+  tbody td {
+    padding-block: 2px;
+  }
+  .tablewrap {
+    /* Header, five rows and borders. Keep row buttons at least 44px high. */
+    max-height: min(271px, 100dvh - var(--bottom) - 230px);
+  }
+}
+@media (max-width: 369px) {
   th,
   td {
     padding-inline: 2px;

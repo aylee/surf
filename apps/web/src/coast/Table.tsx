@@ -6,6 +6,7 @@ import { cardinalDirection } from "../forecast-view";
 import {
   clock,
   source,
+  surfaceOf,
   hourOf,
   number,
   notices,
@@ -14,7 +15,7 @@ import {
   type Selection,
 } from "./model";
 import { Arrow, Size } from "./Controls";
-import { floored, waveSpan } from "./timetable";
+import { calendarDay, floored, waveSpan } from "./timetable";
 import { inSession } from "./window-link";
 
 function Swell({ part }: { part?: SwellComponent | null }) {
@@ -85,8 +86,8 @@ export function Table({
     const reveal = (resize?: Event) => {
       const { top, bottom } = row.getBoundingClientRect(),
         bounds = box.getBoundingClientRect();
-      const limit = mobileTableLimit();
-      const visible = Math.min(limit ?? window.innerHeight - 4, bounds.bottom) - bounds.top;
+      const limit = mobileTableLimit() ?? window.innerHeight - 4;
+      const visible = Math.min(limit, bounds.bottom) - bounds.top;
       const header = box.querySelector("thead")?.getBoundingClientRect().height ?? 40;
       const rowHeight = bottom - top;
       // A stacked mobile summary can place the table below the fold.
@@ -99,9 +100,9 @@ export function Table({
       ) {
         const preceding = Math.floor(Math.max(0, (height - header) / rowHeight - 1) / 2);
         box.scrollTop += top - bounds.top - header - preceding * rowHeight;
-        // At the end of the day the table may run out of scroll before the row clears the nav.
+        // The last rows can hit the end of the table before clearing the viewport or mobile nav.
         // Leave the page alone on resize, including when mobile browser chrome moves.
-        if (!resize && limit != null && visible >= header + rowHeight) {
+        if (!resize && visible >= header + rowHeight) {
           const covered = row.getBoundingClientRect().bottom - limit;
           if (covered > 0) window.scrollBy(0, Math.ceil(covered));
         }
@@ -127,7 +128,9 @@ export function Table({
     <>
       <div className="rowdetail" aria-live="polite">
         <div>
-          <b>Regional swell</b>
+          <b>
+            <time dateTime={new Date(at).toISOString()}>{clock(at, repeated)}</time> · Regional swell
+          </b>
           <span>{active?.weatherSummary}</span>
         </div>
         <div>
@@ -172,7 +175,12 @@ export function Table({
                   key={label}
                   aria-label={label === "Tide" ? tideLabel : undefined}
                 >
-                  {label}
+                  {label === "Time" ? (
+                    <>
+                      <span className="sr">Time · </span>
+                      <span>{at < currentHour ? "Replay" : calendarDay(at)}</span> · PT
+                    </>
+                  ) : label}
                   {label === "Tide" && (
                     <span className="reference" title={tideLabel}>
                       {tideReference(spot)}
@@ -205,7 +213,7 @@ export function Table({
                   sun && (t < Date.parse(sun.firstLight) || t >= Date.parse(sun.lastLight));
                 const count = notices([current], t, t + 3600000).length;
                 const act = () => select({ at: t });
-                const surface = w?.surfaceCondition ?? "unknown";
+                const surface = surfaceOf(w);
                 const repeat = repeated && clock(t) === "1am";
                 return (
                   <tr
@@ -221,11 +229,12 @@ export function Table({
                           act();
                         }}
                         aria-pressed={t === at}
+                        aria-current={t === currentHour ? "time" : undefined}
                         aria-description={modeled ? "Model estimate" : undefined}
                       >
                         {sun && !repeat && (dark ? <Moon size={14} /> : <Sun size={14} />)}
                         <span>
-                          {clock(t, repeat)}
+                          <time dateTime={new Date(t).toISOString()}>{clock(t, repeat)}</time>
                           {modeled && (
                             <small className="second" aria-hidden="true">
                               Modeled
