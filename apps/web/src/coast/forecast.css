@@ -19,6 +19,7 @@
   grid-row: 1 / span 2;
 }
 .outlook {
+  --day-inset: 3px;
   display: grid;
   grid-auto-flow: column;
   grid-auto-columns: minmax(0, 1fr);
@@ -68,7 +69,8 @@
   font-weight: 500;
 }
 .outlook svg {
-  width: 100%;
+  width: calc(100% - 2 * var(--day-inset));
+  align-self: center;
   height: 32px;
   margin-top: 5px;
   fill: #c0d4cf;
@@ -93,35 +95,31 @@
 .day-marks {
   display: flex;
   align-items: center;
-  gap: 2px;
-  margin: 4px 4px 7px;
+  margin: 4px var(--day-inset) 7px;
   height: 6px;
 }
 .day-marks i {
   display: flex;
-  align-items: center;
-  height: 100%;
+  /* Keep each hour aligned with the height chart above the marks. */
+  clip-path: inset(0 0.65px round 3px);
+  height: 5px;
 }
-.day-marks i span:first-child {
-  border-radius: 3px 0 0 3px;
+.day-marks i span {
+  flex: 1;
+  background: var(--c);
 }
-.day-marks i span:last-child {
-  border-radius: 0 3px 3px 0;
-}
-.day-marks i span,
 .surfacebar i {
   flex: 1;
 }
-.day-marks i span,
 .surfacebar i,
 .surface-key i {
   height: 4px;
   background: var(--c);
 }
-:is(.day-marks, .surface-key, .surfacebar) .clean {
+:is(.surface-key, .surfacebar) .clean {
   height: 6px;
 }
-:is(.day-marks, .surface-key, .surfacebar) .fair {
+:is(.surface-key, .surfacebar) .fair {
   height: 5px;
 }
 .surface-hours {
@@ -866,6 +864,9 @@
   }
 }
 @media (max-width: 699px) {
+  .outlook {
+    --day-inset: 1.5px;
+  }
   .outlook button {
     line-height: 1.25;
     padding-top: 5px;
@@ -883,8 +884,7 @@
     display: none;
   }
   .day-marks {
-    margin: 2px 2.5px 4px;
-    gap: 1.5px;
+    margin-block: 2px 4px;
   }
   .traces {
     --read: 96px;

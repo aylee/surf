@@ -65,10 +65,12 @@ type Reading = Pick<
   "forecastAt" | "waveHeightFt" | "windSpeedKt" | "tideFt" | "surfaceCondition" | "sourceFreshness"
 >;
 export type OutlookDetail = { windows: Reading[] };
-const hourly = <T extends { forecastAt: string }>(rows?: T[]) =>
-  new Map(rows?.map((w) => [Date.parse(w.forecastAt), w]));
-
 const instant = z.iso.datetime({ offset: true });
+const hourly = <T extends { forecastAt: string }>(rows?: T[]) =>
+  new Map(
+    rows?.filter((w) => instant.safeParse(w.forecastAt).success).map((w) => [Date.parse(w.forecastAt), w]),
+  );
+
 function forecastSurface(row: Reading | undefined, now: Date) {
   const wind = row?.sourceFreshness?.find((s) => s.capability === "wind");
   if (row?.windSpeedKt == null || !wind || !instant.safeParse(wind.updatedAt).success) return "unknown";
@@ -103,9 +105,9 @@ export function outlook(
     const target = selected ? at : moveDay(at, d);
     const samples = times.map((t) => (selected && current.day ? active : issue).get(t));
     // A previous issue can carry the height outlook during a day switch.
-    // Show color only for a matched issue, using the actual Pacific hours.
+    // A loaded day can still identify a matched issue even if its own rows are missing.
     const surfaces = times.map((time) => {
-      if (current.day?.status !== "available") return { time, surface: "unknown" };
+      if (!current.day) return { time, surface: "unknown" };
       const surface = selected ? surfaceOf(active.get(time)) : forecastSurface(issue.get(time), now);
       return { time, surface };
     });

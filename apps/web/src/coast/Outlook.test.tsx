@@ -67,6 +67,32 @@ it("never fills coast gaps from detail or colors a previous issue, even with val
   }
 });
 
+it("keeps matched conditions on other days when the selected day has no rows", () => {
+  const date = "2026-03-07";
+  const next = "2026-03-08";
+  const windows = [sample(next + "T11:00:00-07:00", "clean")];
+  const missing: Break = {
+    ...current,
+    day: { ...day, status: "missing", generationId: "matched", generatedAt: now.toISOString() },
+  };
+  const view = outlook([date, next], date, hoursOf(date)[11]!, missing, now, { windows });
+  expect(view.forecast[0]?.conditions).toBe("All day unknown");
+  expect(view.forecast[1]?.conditions).toContain("11am–12pm clean");
+  const pending = { ...current, day: undefined };
+  const loading = outlook([date, next], date, hoursOf(date)[11]!, pending, now, { windows });
+  expect(loading.forecast[1]?.conditions).toBe("All day unknown");
+});
+
+it("does not turn a date-only forecast into 4pm on the previous Pacific day", () => {
+  const date = "2026-03-07";
+  const next = "2026-03-08";
+  const windows = [{ ...sample(next, "clean"), waveHeightFt: 6 }];
+  const view = outlook([date, next], next, hoursOf(next)[15]!, current, now, { windows });
+  expect(view.forecast[0]?.conditions).toBe("All day unknown");
+  expect(view.forecast[0]?.height).toBeNull();
+  expect(view.forecast[0]?.covered).toBe(0);
+});
+
 it("does not color wind with an absent or malformed source clock", () => {
   const date = "2026-03-07";
   const next = "2026-03-08";
