@@ -372,7 +372,7 @@
 }
 .hour-tag {
   top: 2px;
-  left: var(--cursor);
+  left: clamp(1em, var(--cursor), 100% - 1em);
   min-width: 44px;
   text-align: center;
   line-height: 23px;
@@ -957,9 +957,6 @@
   }
 }
 @media (max-width: 370px) {
-  .traces {
-    --read: 87px;
-  }
   .trace {
     height: 78px;
   }

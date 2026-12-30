@@ -157,12 +157,14 @@ export function Charts({ current, at, slots, onSelect, expanded, session, replay
     x: number;
     y: number;
     mode: "tap" | "drag" | "scroll";
-    offset: number;
+    grabbed: number | null;
   } | null>(null);
   function scrub(e: PointerEvent<HTMLDivElement>) {
     const box = e.currentTarget.getBoundingClientRect();
-    const x = e.clientX - box.left - (finger.current?.offset ?? 0);
-    choose(Math.floor((x * count) / box.width));
+    const press = finger.current;
+    const step = box.width / count;
+    if (press?.grabbed != null) choose(press.grabbed + Math.round((e.clientX - press.x) / step));
+    else choose(Math.floor((e.clientX - box.left) / step));
   }
   const ticks = slots.flatMap((t, i) => (i % 3 === 0 && count - i >= 3 ? [{ t, i }] : []));
   const cursor = ((index + 0.5) * 100) / count + "%";
@@ -459,11 +461,9 @@ export function Charts({ current, at, slots, onSelect, expanded, session, replay
           if (finger.current || !e.isPrimary || e.button !== 0) return;
           e.currentTarget.setPointerCapture(e.pointerId);
           const mode = e.pointerType === "mouse" ? "drag" : "tap";
-          // The time label spans several hours on a phone. Keep the cursor
-          // under the same part of the label while dragging from it.
-          const label = e.target instanceof HTMLTimeElement ? e.target.getBoundingClientRect() : null;
-          const offset = label ? e.clientX - label.left - label.width / 2 : 0;
-          finger.current = { id: e.pointerId, x: e.clientX, y: e.clientY, mode, offset };
+          // Drag the label relative to its hour, even where it is inset at midnight.
+          const grabbed = e.target instanceof HTMLTimeElement ? index : null;
+          finger.current = { id: e.pointerId, x: e.clientX, y: e.clientY, mode, grabbed };
           if (mode === "drag") scrub(e);
         }}
         onPointerMove={(e) => {

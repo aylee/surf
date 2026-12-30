@@ -26,6 +26,7 @@ function periodsFor(slots: number[], day: CoastSpot) {
 
 export function SurfacePeriods({ day, slots, at, setAt }: Props) {
   const periods = periodsFor(slots, day);
+  const selectedStart = periods.find(({ start, end }) => at >= start && at < end)?.start;
   const active = useRef<HTMLButtonElement>(null);
   // A new break can reuse the same hour button at a different position.
   // Keep manual scrolling intact when only the freshness clock ticks.
@@ -45,7 +46,7 @@ export function SurfacePeriods({ day, slots, at, setAt }: Props) {
     reveal();
     window.addEventListener("resize", reveal);
     return () => window.removeEventListener("resize", reveal);
-  }, [at, day.spotId, day.generationId, periods.length]);
+  }, [at, selectedStart, day.spotId, day.generationId, periods.length]);
 
   const only = periods[0];
   if (!only) return null;
@@ -63,7 +64,7 @@ export function SurfacePeriods({ day, slots, at, setAt }: Props) {
       aria-label={dayLabel(at) + " surface conditions, Pacific time"}
     >
       {periods.map(({ start, end, surface }) => {
-        const selected = at >= start && at < end;
+        const selected = start === selectedStart;
         return (
           <button
             key={start}

@@ -349,7 +349,6 @@ describe("One clock across surfaces", () => {
       setPointerCapture: vi.fn(),
       getBoundingClientRect: () => new DOMRect(100, 0, 240, 200),
     });
-    label.getBoundingClientRect = () => new DOMRect(83, 2, 44, 23);
     const pointer = { pointerId: 1, isPrimary: true, pointerType: "mouse", button: 0, clientY: 12 };
     fireEvent.pointerDown(label, { ...pointer, clientX: 120 });
     expect(slider.getAttribute("aria-valuenow")).toBe("0");
@@ -413,6 +412,30 @@ describe("One clock across surfaces", () => {
     fireEvent.click(screen.getByRole("button", { name: /clean 1am PST/i }));
     expect(select).toHaveBeenLastCalledWith(slots[2]);
     expect(screen.getByRole("button", { name: /unknown 4–6am/i })).toBeDefined();
+  });
+
+  it("reveals a changed period even when expiring wind leaves the same number of periods", () => {
+    const day = fixture().spots[0]!;
+    const slots = hoursOf(date);
+    const view = (until: number) => {
+      const windows = day.windows.map((w, i) =>
+        i < until ? { ...w, sourceStatus: { ...w.sourceStatus, wind: "stale" as const } } : w,
+      );
+      return <SurfacePeriods day={{ ...day, windows }} slots={slots} at={at} setAt={vi.fn()} />;
+    };
+    const { container, rerender } = render(view(6));
+    const strip = container.querySelector<HTMLElement>(".surface-periods")!;
+    expect(strip.querySelector("[aria-pressed=true]")?.textContent).toContain("clean");
+    expect(strip.children).toHaveLength(2);
+    strip.style.paddingInlineStart = "12px";
+    Object.defineProperty(strip, "clientWidth", { value: 300 });
+    strip.scrollLeft = 400;
+    rerender(view(6));
+    expect(strip.scrollLeft).toBe(400);
+    rerender(view(11));
+    expect(strip.children).toHaveLength(2);
+    expect(strip.scrollLeft).toBeLessThan(400);
+    expect(strip.querySelector("[aria-pressed=true]")?.textContent).toContain("unknown");
   });
 
   it("shows three real surface samples on a break card and returns the map to the live hour", async () => {
