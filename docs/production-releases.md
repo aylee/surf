@@ -17,7 +17,7 @@ Both private input files are required:
 | Profile key | Contents |
 |---|---|
 | `wranglerSourcePath` | The private Wrangler source from self-hosting, including the D1 `database_id` |
-| `operatorEnvironmentPath` | `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN` and `SURF_INGEST_TOKEN` only |
+| `operatorEnvironmentPath` | `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN`, `SURF_INGEST_TOKEN` (required whenever forecast generation runs, including first managed and `--force-full` releases), optional literal `SURF_MAPKIT_DOMAIN` + `SURF_MAPKIT_TOKEN`, and optional `OP_ACCOUNT` when using `op://` references |
 
 Make the profile and its inputs private:
 
@@ -26,6 +26,33 @@ chmod 600 /Users/YOU/Services/surf/production-profile.json
 chmod 600 /Users/YOU/Services/surf/config/wrangler.source.jsonc
 chmod 600 /Users/YOU/Services/surf/secrets/operator.env
 ```
+
+### Optional 1Password secret references
+
+Instead of storing plaintext server secrets in `operator.env`,
+`CLOUDFLARE_API_TOKEN` and `SURF_INGEST_TOKEN` may use `op://vault/item/field`
+references resolved in memory via `op run`. Account IDs and public
+client-bundle MapKit settings (`CLOUDFLARE_ACCOUNT_ID`, `SURF_MAPKIT_DOMAIN`,
+`SURF_MAPKIT_TOKEN`) must remain literal so private server credentials cannot
+be referenced into the browser bundle. The `op://` substring
+(case-insensitive) is reserved and cannot appear in plain token values.
+
+```dotenv
+OP_ACCOUNT=my.1password.com
+CLOUDFLARE_ACCOUNT_ID=0123456789abcdef0123456789abcdef
+CLOUDFLARE_API_TOKEN=op://Infra-Prod/surf-production/cloudflare-api-token
+SURF_INGEST_TOKEN=op://Infra-Prod/surf-production/ingest-token
+SURF_MAPKIT_DOMAIN=surf.example.com
+SURF_MAPKIT_TOKEN=<public-domain-scoped-mapkit-js-token>
+```
+
+When `op://` references are used, `release-prod.mjs` resolves them into child
+process memory only (not written back to `operator.env`), strips ambient
+`OP_SERVICE_ACCOUNT_TOKEN` and related `OP_*` auth variables before spawning
+`op` or outer git subprocesses, and binds the prepared-release receipt to both
+the verified file snapshot and resolved credential digest. If no value starts
+with `op://`, `op` is never invoked. Finish any pending `--resume` recovery
+before migrating an existing `operator.env` to `op://` pointers.
 
 The first managed release adopts the live Worker and takes the
 `conservative-full` lane.

@@ -77,11 +77,13 @@ import {
   sha256File
 } from "./lib/release-fingerprints.mjs";
 import {
+  assertSafeChildProcessDebugEnvironment,
+  createOuterSubprocessEnvironment,
   createProductionChildEnvironment,
   createReleaseLocalEnvironment,
+  loadProductionOperatorEnvironment,
   optionalClientBuildEnvironment,
-  requireProductionIngestToken,
-  validateProductionOperatorEnvironment
+  requireProductionIngestToken
 } from "./lib/release-secrets.mjs";
 import {
   assertNoRetiredLiveSecretBindings,
@@ -92,7 +94,6 @@ import {
 } from "./lib/release-worker.mjs";
 import { createReleaseStorage } from "./lib/release-storage.mjs";
 import { acquireReleaseLock } from "./lib/release-lock.mjs";
-import { readStrictDotenvFile } from "./lib/strict-env-file.mjs";
 import { readVerifiedFileSnapshot } from "./lib/verified-file-snapshot.mjs";
 import {
   assertBeforeUploadReplacementArtifactsAbsent,
@@ -204,12 +205,17 @@ function consumeInternalHandoff(options) {
   }
 }
 
-function run(file, args, options = {}) {
+function runRaw(file, args, options = {}) {
   return execFileSync(file, args, {
     encoding: "utf8",
     maxBuffer: 32 * 1024 * 1024,
+    env: createOuterSubprocessEnvironment(process.env),
     ...options
-  }).trim();
+  });
+}
+
+function run(file, args, options = {}) {
+  return runRaw(file, args, options).trim();
 }
 
 function profilePath() {
@@ -498,7 +504,9 @@ async function outerMain(options) {
       }
       targetSha = linkedTargetSha;
     } else {
-      const fetchedMain = resolveGitRevision(profile.repositoryPath, "origin/main");
+      const fetchedMain = resolveGitRevision(profile.repositoryPath, "origin/main", {
+        run: runRaw
+      });
       if (options.sha !== null && options.sha !== fetchedMain) {
         throw new Error("--sha must equal the freshly fetched origin/main commit");
       }
@@ -510,7 +518,8 @@ async function outerMain(options) {
     releasesDirectory: profile.releasesDirectory,
     targetSha,
     install: true,
-    environment: localEnvironment
+    environment: localEnvironment,
+    run: runRaw
   });
   const handoff = createInternalHandoff({
     releaseRoot: prepared.path,
@@ -706,12 +715,11 @@ async function internalMain(options) {
     }
   }
   const store = createReleaseStateStore({ rootDir: stateDirectory });
-  const operatorEnvironment = validateProductionOperatorEnvironment(
-    readStrictDotenvFile(
-      profile.operatorEnvironmentPath,
-      "Production operator environment"
-    )
+  const loadedOperatorEnvironment = loadProductionOperatorEnvironment(
+    profile.operatorEnvironmentPath,
+    { systemEnvironment: process.env }
   );
+  const { operatorEnvironment } = loadedOperatorEnvironment;
   const localEnvironment = createReleaseLocalEnvironment(process.env);
   const environment = createProductionChildEnvironment({
     systemEnvironment: process.env,
@@ -731,6 +739,17 @@ async function internalMain(options) {
     (!resumeJournal || resumeJournal.targetGitSha !== targetGitSha)
   ) {
     throw new Error("Resume journal does not match the exact target release");
+  }
+  if (
+    resumeJournal &&
+    resumeJournal.receipts.profileSha256 !== null &&
+    (resumeJournal.receipts.profileSha256 !== profileSha256 ||
+      resumeJournal.receipts.operatorEnvironmentFingerprint !==
+        loadedOperatorEnvironment.fingerprint)
+  ) {
+    throw new Error(
+      "Resume production inputs differ from the journaled prepared release"
+    );
   }
   const explicitlySelectedReleaseId =
     options.resume ??
@@ -874,13 +893,14 @@ async function internalMain(options) {
   let finalProbeContext;
   let workerBuild;
   const configSourceSha256 = sha256File(profile.wranglerSourcePath);
-  const operatorEnvironmentFingerprint = sha256File(profile.operatorEnvironmentPath);
+  const operatorEnvironmentFileSha256 = loadedOperatorEnvironment.fileSha256;
+  const operatorEnvironmentFingerprint = loadedOperatorEnvironment.fingerprint;
   const guardSources = () => {
     validateImmutableRelease(releaseRoot, targetGitSha);
     if (
       readProductionProfile(profilePath()).sha256 !== profileSha256 ||
       sha256File(profile.wranglerSourcePath) !== configSourceSha256 ||
-      sha256File(profile.operatorEnvironmentPath) !== operatorEnvironmentFingerprint
+      sha256File(profile.operatorEnvironmentPath) !== operatorEnvironmentFileSha256
     ) {
       throw new Error("Production profile input changed during release");
     }
@@ -1974,6 +1994,7 @@ async function internalMain(options) {
   }
 }
 
+assertSafeChildProcessDebugEnvironment(process.env);
 const options = parseReleaseProdArguments(process.argv.slice(2));
 if (process.env[INTERNAL_ENV]) {
   consumeInternalHandoff(options);

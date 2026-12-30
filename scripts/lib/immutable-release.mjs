@@ -51,10 +51,10 @@ function processIsAlive(pid, signal) {
   }
 }
 
-function defaultProcessIdentity(pid) {
+function defaultProcessIdentity(pid, run = defaultRun) {
   let startedAtSeconds;
   try {
-    const output = execFileSync(
+    const output = run(
       "ps",
       ["-o", "lstart=", "-p", String(pid)],
       { encoding: "utf8", maxBuffer: 64 * 1024 }
@@ -513,7 +513,7 @@ export function prepareImmutableRelease({
   pid = process.pid,
   now = () => new Date(),
   signal = process.kill,
-  processIdentity = defaultProcessIdentity
+  processIdentity = (targetPid) => defaultProcessIdentity(targetPid, run)
 }) {
   const canonicalRepository = directory(repositoryPath, "Source repository");
   const expectedSha = exactSha(targetSha, "Immutable release SHA");
