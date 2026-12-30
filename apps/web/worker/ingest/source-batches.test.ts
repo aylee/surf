@@ -108,7 +108,12 @@ function expectedRequestsForBatch(
     ["obsf-north", buildNwsAlertsUrl(37.7817, -122.5130)],
     ["stinson", buildNwsAlertsUrl(37.8997, -122.6435)],
     ["rodeo-beach", buildNwsAlertsUrl(37.8309, -122.5372)],
-    ["pescadero", buildNwsAlertsUrl(37.2657, -122.4124)]
+    ["pescadero", buildNwsAlertsUrl(37.2657, -122.4124)],
+    ["fort-point", buildNwsAlertsUrl(37.8105, -122.4777)],
+    ["rockaway", buildNwsAlertsUrl(37.6111, -122.4956)],
+    ["sharp-park", buildNwsAlertsUrl(37.6331, -122.4939)],
+    ["princeton-jetty", buildNwsAlertsUrl(37.5007, -122.4712)],
+    ["mavericks", buildNwsAlertsUrl(37.4967, -122.4981)]
   ]);
   return [
     ...spots.flatMap(({id})=>land.has(id)?[{method:"GET",url:land.get(id)!}]:[]),
@@ -129,7 +134,7 @@ function expectedRequestsForBatch(
         { method: "GET", url: buildNwsAlertsUrl(spot.lat, spot.lon) }
       ];
     }),
-    ...spots.map((spot) => ({
+    ...spots.filter((spot) => spot.id !== "fort-point").map((spot) => ({
       method: "GET",
       url: spot.sourceMap.nwsWaveGrid.forecastGridData
     })),
@@ -160,7 +165,9 @@ describe("configured source batches", () => {
       "spots.linda-mar.obsf-central.obsf-north.obsf-south",
       "spots.bolinas.rodeo-beach.steamer-lane.stinson",
       "spots.cowells.jacks.pleasure-point",
-      "spots.montara.pescadero.poplar-beach"
+      "spots.montara.pescadero.poplar-beach",
+      "spots.fort-point.rockaway.sharp-park",
+      "spots.mavericks.princeton-jetty"
     ]);
     expect(new Set(allBatchSpotIds).size).toBe(NORCAL_SPOTS.length);
     expect([...allBatchSpotIds].sort()).toEqual(NORCAL_SPOTS.map(({ id }) => id).sort());
@@ -188,10 +195,10 @@ describe("configured source batches", () => {
       region: "norcal"
     };
 
-    expect(normalizeIngestMessage(base, "norcal")).toEqual({
-      ...base,
-      spotIds: [...configured.spotIds]
-    });
+    for (const { spotIds, batchKey } of NORCAL_SOURCE_BATCHES) {
+      const reordered = { ...base, batchKey, spotIds: [...spotIds].reverse() };
+      expect(normalizeIngestMessage(reordered, "norcal")).toEqual({ ...base, batchKey, spotIds });
+    }
     expect(() =>
       normalizeIngestMessage({ ...base, spotIds: [configured.spotIds[0], configured.spotIds[0]] }, "norcal")
     ).toThrow(/invalid spot IDs/i);
@@ -204,6 +211,10 @@ describe("configured source batches", () => {
     expect(() =>
       normalizeIngestMessage({ ...base, batchKey: "spots.wrong" }, "norcal")
     ).toThrow(/mismatched batch key/i);
+    const mixed = ["fort-point", "mavericks"];
+    expect(() =>
+      normalizeIngestMessage({ ...base, spotIds: mixed, batchKey: sourceBatchKey(mixed) }, "norcal")
+    ).toThrow(/configured batch/i);
     const subset = [configured.spotIds[0]!];
     expect(() =>
       normalizeIngestMessage(
@@ -436,6 +447,6 @@ describe("configured source batches", () => {
       totals.push(requests.length);
     }
 
-    expect(totals).toEqual(fallback ? [46, 45, 32, 32] : [38, 39, 26, 26]);
+    expect(totals).toEqual(fallback ? [46, 45, 32, 32, 37, 24] : [38, 39, 26, 26, 31, 20]);
   });
 });

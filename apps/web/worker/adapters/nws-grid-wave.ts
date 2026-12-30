@@ -429,8 +429,10 @@ export async function fetchNwsGridWaveForSpots(
   ) {
     throw new Error("NWS grid-wave horizonEndAt must be a valid instant after now");
   }
+  // A marine point can provide wind and alerts without usable wave guidance.
+  const configured = spots.filter((spot) => spot.sourceMap.nwsWaveGrid.coverageStatus === "verified");
   const outcomes = await Promise.all(
-    spots.map(async (spot) => {
+    configured.map(async (spot) => {
       try {
         return await fetchSpotGridWave(fetcher, spot, now, horizonHours, horizonEndMs);
       } catch (error) {
@@ -447,13 +449,18 @@ export async function fetchNwsGridWaveForSpots(
 
   const rows = outcomes.flatMap((outcome) => outcome.rows);
   const caveats = outcomes.flatMap((outcome) => outcome.caveats);
+  for (const spot of spots) {
+    if (spot.sourceMap.nwsWaveGrid.coverageStatus === "absent") {
+      caveats.push({ code: "nws_grid_wave_unavailable", message: `${spot.name} has no NWS wave fallback.` });
+    }
+  }
   const errors = outcomes.flatMap((outcome) => outcome.errors);
   const statuses: AdapterStatus[] = outcomes.map((outcome) =>
     outcome.rows.length > 0 && outcome.errors.length === 0 ? "success" : "failure"
   );
-  const rowCountBySpot = Object.fromEntries(spots.map((spot, index) => [spot.id, outcomes[index]?.rows.length ?? 0]));
+  const rowCountBySpot = Object.fromEntries(configured.map((spot, index) => [spot.id, outcomes[index]?.rows.length ?? 0]));
   const modelCycleBySpot = Object.fromEntries(
-    spots.flatMap((spot, index) => {
+    configured.flatMap((spot, index) => {
       const modelCycleAt = outcomes[index]?.modelCycleAt;
       return modelCycleAt ? [[spot.id, modelCycleAt]] : [];
     })
@@ -463,13 +470,13 @@ export async function fetchNwsGridWaveForSpots(
     sourceId: NWS_GRID_WAVE_SOURCE_ID,
     provider: "NOAA/NWS MTR coastal grid",
     capabilities: ["forecast_wave_nearshore"],
-    status: rows.length === 0 ? "failure" : combineStatus(statuses),
+    status: spots.length > 0 && configured.length === 0 ? "success" : combineStatus(statuses),
     rows,
     caveats,
     errors,
     fetchedAt: new Date().toISOString(),
     metadata: {
-      spotCount: spots.length,
+      spotCount: configured.length,
       rowCount: rows.length,
       requestUrls: outcomes.map((outcome) => outcome.requestUrl),
       rowCountBySpot,

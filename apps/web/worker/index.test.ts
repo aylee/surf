@@ -74,9 +74,10 @@ function dbMock(options: {
           };
         }
         if (sql.includes("from wave_forecasts") && waveForecastAt) {
+          const grid = values.includes("nws:mtr-grid-wave");
           return {
             results: [{
-              source_id: "nws:mtr-grid-wave",
+              source_id: grid ? "nws:mtr-grid-wave" : "cdip:mop-forecast",
               forecast_at: waveForecastAt,
               model_cycle_at: new Date(
                 new Date(waveForecastAt).getTime() - 3 * 60 * 60 * 1000
@@ -89,11 +90,18 @@ function dbMock(options: {
               swell_height_m: 1,
               swell_period_s: 10,
               swell_direction_deg: 290,
-              payload_json: JSON.stringify({
+              payload_json: JSON.stringify(grid ? {
                 sourceUrl: "https://api.weather.gov/gridpoints/MTR/fixture",
                 breakingHeightScale: 0.75,
                 significantHeightM: 1.3,
                 estimatedBreakingHeightM: 1
+              } : {
+                sourceUrl: "https://thredds.cdip.ucsd.edu/fixture",
+                sourceUpdatedAt: new Date(waveStart).toISOString(),
+                pointRelationship: "direct_nearshore_point",
+                nearshoreHeightScale: 1,
+                modelPointId: "SF070",
+                modelPointWaterDepthM: 9.98
               }),
               source_run_id: "wave-run",
               created_at: new Date(
@@ -377,6 +385,9 @@ describe("worker api", () => {
       }>;
     };
     expect(body.spots).toHaveLength(NORCAL_SPOTS.length);
+    expect(body.spots.find((s) => s.id === "fort-point")).toMatchObject({
+      sourceMap: { nwsWaveGrid: { coverageStatus: "absent" } }
+    });
     expect(body.spots.find((spot) => spot.id === "stinson")?.sourceMap.observedWave).toEqual([
       expect.objectContaining({ provider: "NDBC", stationId: "46237" }),
       expect.objectContaining({ provider: "NDBC", stationId: "46013" }),
@@ -916,7 +927,7 @@ describe("worker api", () => {
     const fixtureRowsPerSpot = 2;
     // The first marine sample at 12Z is inside the 10Z–13Z storage block.
     const firstWaveBlock = "2026-07-08T10:00:00.000Z";
-    const expectedNwsWaveRows = NORCAL_SPOTS.reduce(
+    const expectedNwsWaveRows = NORCAL_SPOTS.filter((spot) => spot.id !== "fort-point").reduce(
       (total, spot) =>
         total +
         stableThreeHourForecastTimes(now, 168, spot.timezone).filter(
@@ -1026,6 +1037,7 @@ describe("worker api", () => {
       modelCycleAt: "2026-07-08T18:30:00.000Z",
       leadHour: 1
     });
+    expect(bulkRows("insert into wave_forecasts").some(({ spotId }) => spotId === "fort-point")).toBe(false);
     const bolinasWaveWrites = bulkRows("insert into wave_forecasts").filter(
       ({ spotId }) => spotId === "bolinas"
     );

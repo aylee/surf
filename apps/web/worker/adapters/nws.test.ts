@@ -104,6 +104,30 @@ describe("adjacent NWS shoreline zones", () => {
     return { ...outcome, requests };
   }
 
+  it("checks the right county at each new shore and keeps the water point for wind", async () => {
+    const additions = ["fort-point", "rockaway", "sharp-park", "princeton-jetty", "mavericks"].map(getSpotProfile);
+    const water = additions.map((s) => buildNwsAlertsUrl(s.lat, s.lon));
+    const result = await fetchNwsContextForSpots(additions, {
+      fetcher: async (input) => {
+        const url = String(input);
+        if (url.includes("/points/")) return Response.json({ properties: { forecastHourly: hourlyUrl } });
+        if (url === hourlyUrl) return Response.json({ properties: { periods: [{
+          startTime: "2026-12-28T15:00Z", endTime: "2026-12-28T16:00Z", windSpeed: "8 mph"
+        }] } });
+        return Response.json({ features: water.includes(url) ? [] : [
+          feature("sf", "Flood Watch", "CAC075"), feature("sm", "Flood Watch", "CAC081")
+        ] });
+      }
+    });
+    expect(result.status).toBe("success");
+    for (const row of result.rows) {
+      const sf = row.spotId === "fort-point";
+      expect(row.hazards).toMatchObject([{ providerId: sf ? "sf" : "sm", shoreZone: sf ? "CAZ006" : "CAZ509" }]);
+      expect(row.windForecasts).toHaveLength(1);
+    }
+    expect(result.rows).toHaveLength(additions.length);
+  });
+
   it("pairs four marine points with their land references, keeping their wind grids and matching UGCs", async () => {
     const outcome = await read({ features: [
       beach, feature("gale", "Gale Warning", "CAZ006"), feature("rain", "Flood Watch", "CAZ509"),

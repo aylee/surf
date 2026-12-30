@@ -132,7 +132,7 @@ describe("NWS coastal-grid wave adapter", () => {
       .toBe(true);
   });
 
-  it("locks all verified MTR marine-grid mappings and explicit cold-start scales", () => {
+  it("locks MTR marine-grid mappings and explicit cold-start scales", () => {
     expect(
       Object.fromEntries(
         NORCAL_SPOTS.map((spot) => [
@@ -158,7 +158,12 @@ describe("NWS coastal-grid wave adapter", () => {
       jacks: { grid: "MTR/93,66", zone: "PZZ535", scale: 1 },
       montara: { grid: "MTR/79,96", zone: "PZZ545", scale: 1 },
       "poplar-beach": { grid: "MTR/80,92", zone: "PZZ545", scale: 1 },
-      pescadero: { grid: "MTR/80,83", zone: "PZZ545", scale: 1 }
+      pescadero: { grid: "MTR/80,83", zone: "PZZ545", scale: 1 },
+      "fort-point": { grid: "MTR/83,107", zone: "PZZ530", scale: 1 },
+      rockaway: { grid: "MTR/80,99", zone: "PZZ545", scale: 1 },
+      "sharp-park": { grid: "MTR/80,100", zone: "PZZ545", scale: 1 },
+      "princeton-jetty": { grid: "MTR/80,93", zone: "PZZ545", scale: 1 },
+      mavericks: { grid: "MTR/79,93", zone: "PZZ545", scale: 1 }
     });
   });
 
@@ -205,18 +210,34 @@ describe("NWS coastal-grid wave adapter", () => {
       ...options,
       fetcher: async () => Response.json(gridPayload())
     });
+    expect(wet.status).toBe("success");
+    expect(wet.errors).toEqual([]);
+    expect(wet.metadata.requestUrls).not.toContain("https://api.weather.gov/gridpoints/MTR/83,107");
+    expect(wet.metadata.rowCountBySpot["sharp-park"]).toBe(6);
     for (const spot of NORCAL_SPOTS) {
       const scale = spot.sourceMap.nwsWaveGrid.breakingHeightScale;
       const heights = wet.rows
         .filter((row) => row.spotId === spot.id)
         .map((row) => row.estimatedBreakingHeightM);
-      expect(heights, spot.id).toEqual(Array(6).fill(Number((1.2 * scale).toFixed(5))));
+      expect(heights, spot.id).toEqual(spot.id === "fort-point" ? [] : Array(6).fill(Number((1.2 * scale).toFixed(5))));
     }
     const dry = await fetchNwsGridWaveForSpots(NORCAL_SPOTS, {
       ...options,
       fetcher: async () => Response.json(gridPayload(0))
     });
     expect(dry.rows).toEqual([]);
+  });
+
+  it("skips the unsupported bay wave grid without producing a source error or a synthetic zero", async () => {
+    expect((await fetchNwsGridWaveForSpots([])).status).toBe("failure");
+    const outcome = await fetchNwsGridWaveForSpots([getSpotProfile("fort-point")], {
+      fetcher: async () => { throw new Error("Unexpected grid request"); }
+    });
+    expect(outcome).toMatchObject({
+      status: "success", rows: [], errors: [],
+      caveats: [{ code: "nws_grid_wave_unavailable" }],
+      metadata: { requestUrls: [], modelCycleBySpot: {}, rowCountBySpot: {} }
+    });
   });
 
   it("rejects an all-zero marine mapping instead of manufacturing a wave forecast", async () => {

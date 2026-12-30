@@ -22,7 +22,12 @@ const expectedSpotIds = [
   "jacks",
   "montara",
   "poplar-beach",
-  "pescadero"
+  "pescadero",
+  "fort-point",
+  "rockaway",
+  "sharp-park",
+  "princeton-jetty",
+  "mavericks"
 ] as const;
 
 describe("NorCal reference source mapping", () => {
@@ -63,9 +68,12 @@ describe("NorCal reference source mapping", () => {
 
       expect(sourceMap.nwsWaveGrid.sourceId).toBe("nws:mtr-grid-wave");
       expect(sourceMap.nwsWaveGrid.capability).toBe("forecast_wave_nearshore");
-      expect(["PZZ535", "PZZ545"]).toContain(sourceMap.nwsWaveGrid.forecastZone);
+      expect(["PZZ530", "PZZ535", "PZZ545"]).toContain(sourceMap.nwsWaveGrid.forecastZone);
       expect(sourceMap.nwsWaveGrid.forecastGridData).toContain("api.weather.gov/gridpoints/MTR/");
       expect(sourceMap.nwsWaveGrid.breakingHeightScale).toBeGreaterThan(0);
+      if (sourceMap.nwsWaveGrid.coverageStatus === "absent") {
+        expect(sourceMap.cdipMop.modelPoint, spot.id).not.toBeNull();
+      }
     }
 
     expect(
@@ -89,7 +97,12 @@ describe("NorCal reference source mapping", () => {
       jacks: ["46236", "46042"],
       montara: ["46012", "46026"],
       "poplar-beach": ["46012", "46026"],
-      pescadero: ["46012", "46026"]
+      pescadero: ["46012", "46026"],
+      "fort-point": ["46237", "46026", "46013"],
+      rockaway: ["46012", "46237", "46026"],
+      "sharp-park": ["46012", "46237", "46026"],
+      "princeton-jetty": ["46012", "46026"],
+      mavericks: ["46012", "46026"]
     });
   });
 
@@ -127,7 +140,12 @@ describe("NorCal reference source mapping", () => {
       jacks: "SC117",
       montara: "SM337",
       "poplar-beach": "SM265",
-      pescadero: "SM141"
+      pescadero: "SM141",
+      "fort-point": "SF070",
+      rockaway: "SM391",
+      "sharp-park": "SM406",
+      "princeton-jetty": "SM290",
+      mavericks: "SM305"
     });
     expect(getSpotSourceMap("linda-mar").cdipMop.modelPoint).toMatchObject({
       waterDepthM: 15.01,
@@ -145,6 +163,20 @@ describe("NorCal reference source mapping", () => {
       nearshoreHeightScale: 1,
       relationship: "outside_cove_approach_proxy"
     });
+  });
+
+  it.each([
+    ["fort-point", "Ft Point", 37.8111, -122.4777, 37.81147, -122.47805, 344.09, "9414290"],
+    ["rockaway", "Rockaway", 37.6111, -122.4978, 37.61498, -122.5129, 287.22, "9414131"],
+    ["sharp-park", "Pacifica Pier", 37.6331, -122.4955, 37.6356, -122.5099, 270, "9414131"],
+    ["princeton-jetty", "Surfers Beach", 37.4998, -122.4712, 37.47911, -122.4735, 184.83, "9414131"],
+    ["mavericks", "Maverick's", 37.4915, -122.505, 37.48944, -122.50636, 221.01, "9414131"]
+  ])("keeps the %s pin, wave point and tide reference distinct", (id, alias, lat, lon, x, y, normal, stationId) => {
+    const spot = NORCAL_SPOTS.find((s) => s.id === id)!;
+    expect(spot).toMatchObject({ lat, lon, aliases: expect.arrayContaining([alias]) });
+    expect(spot.sourceMap.cdipMop.modelPoint).toMatchObject({ lat: x, lon: y, shoreNormalDeg: normal });
+    expect(spot.sourceMap.coopsTide.stationId).toBe(stationId);
+    expect(spot.sourceMap.coopsTide.localSubordinateStation).toBeUndefined();
   });
 
   it("says a height scale is uncalibrated wherever one is applied", () => {

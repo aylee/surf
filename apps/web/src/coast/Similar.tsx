@@ -147,10 +147,10 @@ function Comparison({
       {anchor.proxy && (
         <p>
           <b>
-            {surfSizeRange(estimate)} at {spot.name}.
+            {surfSizeRange(estimate)} {scale === 1 ? "on the approach to" : "at"} {spot.name}.
           </b>{" "}
           {scale != null && scale !== 1 && "Surf applies a local adjustment here. "}
-          Historical matches use the unscaled height outside the cove.
+          Historical matches use the unscaled height at the model point.
         </p>
       )}
       <h3>

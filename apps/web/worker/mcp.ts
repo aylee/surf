@@ -90,7 +90,7 @@ const units = {
 };
 const forecastUnits = {
   ...units,
-  pointPower: "CDIP MOP model estimate at the unscaled point, in kW/m of crest. The 12 s share covers periods of 12 s or longer. cove_proxy uses a point outside the cove.",
+  pointPower: "CDIP MOP model estimate at the unscaled point, in kW/m of crest. The 12 s share covers periods of 12 s or longer. cove_proxy samples the approach to the break.",
   powerEnergy: "Modeled kJ crossing 1 m of crest over one spectral energy period Te (periodSec).",
   powerSeasonal: "Rounded % of 2000–2024 CDIP model hours here with kW/m ≤ forecast. Match forecastAt by Pacific month and 6-hour block. Overnight, morning, afternoon and evening start at 00/06/12/18 PT. Model differences can shift the rank. Show 0 as <1% and 100 as >99%.",
 };
@@ -297,6 +297,7 @@ function createSurfServer(
           spotId: spot.id,
           name: spot.name,
           aliases: spot.aliases,
+          notes: spot.localLimit ? spot.notes : undefined,
           lat: spot.lat,
           lon: spot.lon,
           timezone: spot.timezone,
@@ -373,6 +374,7 @@ function createSurfServer(
           return {
             spotId: spot.spotId,
             name: profile.name,
+            notes: profile.localLimit,
             offshoreWindFromDeg: profile.offshoreWindFromDeg,
             status: spot.status,
             freshHours: freshHours(windows, timestamps),
@@ -746,6 +748,7 @@ function createSurfServer(
           return {
             spotId,
             name: profile.name,
+            notes: profile.localLimit,
             status,
             generationId,
             generatedAt,

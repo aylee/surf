@@ -43,7 +43,9 @@ const batchMembership = [
   ["obsf-north", "obsf-central", "obsf-south", "linda-mar"],
   ["stinson", "bolinas", "rodeo-beach", "steamer-lane"],
   ["pleasure-point", "cowells", "jacks"],
-  ["montara", "poplar-beach", "pescadero"]
+  ["montara", "poplar-beach", "pescadero"],
+  ["fort-point", "rockaway", "sharp-park"],
+  ["princeton-jetty", "mavericks"]
 ] as const;
 
 export const NORCAL_SOURCE_BATCHES: readonly ConfiguredSourceBatch[] = Object.freeze(

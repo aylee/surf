@@ -315,7 +315,12 @@ describe("CDIP MOP forecast adapter", () => {
       jacks: { point: "SC117", depth: 15, scale: 1, relationship: "outside_cove_approach_proxy" },
       montara: { point: "SM337", depth: 15.02, scale: 1, relationship: "direct_nearshore_point" },
       "poplar-beach": { point: "SM265", depth: 15, scale: 1, relationship: "direct_nearshore_point" },
-      pescadero: { point: "SM141", depth: 15.02, scale: 1, relationship: "direct_nearshore_point" }
+      pescadero: { point: "SM141", depth: 15.02, scale: 1, relationship: "direct_nearshore_point" },
+      "fort-point": { point: "SF070", depth: 9.98, scale: 1, relationship: "direct_nearshore_point" },
+      rockaway: { point: "SM391", depth: 15, scale: 1, relationship: "outside_cove_approach_proxy" },
+      "sharp-park": { point: "SM406", depth: 15, scale: 1, relationship: "direct_nearshore_point" },
+      "princeton-jetty": { point: "SM290", depth: 15, scale: 1, relationship: "outside_cove_approach_proxy" },
+      mavericks: { point: "SM305", depth: 15.01, scale: 1, relationship: "direct_nearshore_point" }
     });
     expect(getSpotProfile("bolinas").sourceMap.cdipMop.coverageStatus).toBe("absent");
   });

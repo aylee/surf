@@ -1,6 +1,6 @@
 {
   "dataset": "Surf Northern California coastal relief",
-  "attribution": "Adapted from CIRES, University of Colorado Boulder (2014), CUDEM 1/9 arc-second, NOAA National Centers for Environmental Information. Northern California subset, 2022v1 and 2023v1. Accessed 2026-12-28 UTC.",
+  "attribution": "Adapted from CIRES, University of Colorado Boulder (2014), CUDEM 1/9 arc-second, NOAA National Centers for Environmental Information. Northern California subset, 2022v1 and 2023v1. Accessed 2026-12-28 and 2026-12-30 UTC.",
   "license": "CC0 1.0",
   "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
   "publisherUrl": "https://www.ncei.noaa.gov/access/metadata/landing-page/bin/iso?id=gov.noaa.ngdc.mgg.dem%3A199919",
@@ -48,7 +48,13 @@
       "horizontalEPSG": 4269,
       "verticalEPSG": 5703,
       "noData": -9999,
-      "bytesDownloaded": 33823404
+      "bytesDownloaded": 33823404,
+      "additionalReads": [
+        {
+          "retrievedUTC": "2026-12-30T00:44:45.332627+00:00",
+          "bytesDownloaded": 2195653
+        }
+      ]
     },
     "ncei19_n38x00_w122x50_2022v1": {
       "url": "https://noaa-nos-coastal-lidar-pds.s3.amazonaws.com/dem/NCEI_ninth_Topobathy_2014_8483/CA/ncei19_n38x00_w122x50_2022v1.tif",
@@ -68,7 +74,13 @@
       "horizontalEPSG": 4269,
       "verticalEPSG": 5703,
       "noData": -9999,
-      "bytesDownloaded": 4771453
+      "bytesDownloaded": 4771453,
+      "additionalReads": [
+        {
+          "retrievedUTC": "2026-12-30T00:44:45.349755+00:00",
+          "bytesDownloaded": 9917743
+        }
+      ]
     },
     "ncei19_n37x75_w122x75_2022v1": {
       "url": "https://noaa-nos-coastal-lidar-pds.s3.amazonaws.com/dem/NCEI_ninth_Topobathy_2014_8483/CA/ncei19_n37x75_w122x75_2022v1.tif",
@@ -88,7 +100,13 @@
       "horizontalEPSG": 4269,
       "verticalEPSG": 5703,
       "noData": -9999,
-      "bytesDownloaded": 18308478
+      "bytesDownloaded": 18308478,
+      "additionalReads": [
+        {
+          "retrievedUTC": "2026-12-30T00:44:45.349221+00:00",
+          "bytesDownloaded": 15736474
+        }
+      ]
     },
     "ncei19_n37x75_w122x50_2022v1": {
       "url": "https://noaa-nos-coastal-lidar-pds.s3.amazonaws.com/dem/NCEI_ninth_Topobathy_2014_8483/CA/ncei19_n37x75_w122x50_2022v1.tif",
@@ -108,7 +126,13 @@
       "horizontalEPSG": 4269,
       "verticalEPSG": 5703,
       "noData": -9999,
-      "bytesDownloaded": 10720217
+      "bytesDownloaded": 10720217,
+      "additionalReads": [
+        {
+          "retrievedUTC": "2026-12-30T00:44:45.321194+00:00",
+          "bytesDownloaded": 17432070
+        }
+      ]
     },
     "ncei19_n37x00_w122x25_2023v1": {
       "url": "https://noaa-nos-coastal-lidar-pds.s3.amazonaws.com/dem/NCEI_ninth_Topobathy_2014_8483/CA/ncei19_n37x00_w122x25_2023v1.tif",
@@ -168,7 +192,13 @@
       "horizontalEPSG": 4269,
       "verticalEPSG": 5703,
       "noData": -9999,
-      "bytesDownloaded": 21020815
+      "bytesDownloaded": 21020815,
+      "additionalReads": [
+        {
+          "retrievedUTC": "2026-12-30T00:44:45.350265+00:00",
+          "bytesDownloaded": 6106257
+        }
+      ]
     },
     "ncei19_n37x25_w122x50_2023v1": {
       "url": "https://noaa-nos-coastal-lidar-pds.s3.amazonaws.com/dem/NCEI_ninth_Topobathy_2014_8483/CA/ncei19_n37x25_w122x50_2023v1.tif",
@@ -189,6 +219,26 @@
       "verticalEPSG": 5703,
       "noData": -9999,
       "bytesDownloaded": 3095788
+    },
+    "ncei19_n37x50_w122x75_2022v1": {
+      "url": "https://noaa-nos-coastal-lidar-pds.s3.amazonaws.com/dem/NCEI_ninth_Topobathy_2014_8483/CA/ncei19_n37x50_w122x75_2022v1.tif",
+      "edition": "2022v1",
+      "geoTiffDateTime": "2022-05-28T15:51:35",
+      "lastModified": "Sat, 06 Jan 2024 00:12:38 GMT",
+      "etag": "117ccf1ef723ae7cbb10b6a31b2f3a73-16",
+      "retrievedUTC": "2026-12-30T00:44:45.332818+00:00",
+      "geoTiffUpperLeftEdgeLonLat": [
+        -122.75018518518628,
+        37.50018518518628
+      ],
+      "pixelDegreesXY": [
+        3.0864197531134774e-05,
+        3.086419753113603e-05
+      ],
+      "horizontalEPSG": 4269,
+      "verticalEPSG": 5703,
+      "noData": -9999,
+      "bytesDownloaded": 4343771
     }
   },
   "spots": {
@@ -1018,6 +1068,350 @@
         "SE": [
           37.242629765906926,
           -122.38414779265172
+        ]
+      }
+    },
+    "fort-point": {
+      "id": "fort-point",
+      "file": "fort-point.bin",
+      "lat": 37.8111,
+      "lon": -122.4777,
+      "sha256": "82227a2426cc817cfc9ad858fe68f8690ea5e0188e32028ef08deb2e2f30fef0",
+      "sourcePixelApproxMetersXY": [
+        2.7178,
+        3.4257
+      ],
+      "tiles": {
+        "ncei19_n38x00_w122x75_2022v1": {
+          "sourceWindowColRowWidthHeight": [
+            7885,
+            5378,
+            216,
+            1497
+          ],
+          "sourceWindowNoData": 0,
+          "samples": 7710,
+          "missing": 0
+        },
+        "ncei19_n38x00_w122x50_2022v1": {
+          "sourceWindowColRowWidthHeight": [
+            6,
+            5378,
+            1666,
+            1497
+          ],
+          "sourceWindowNoData": 0,
+          "samples": 58339,
+          "missing": 0
+        }
+      },
+      "missing": 0,
+      "belowDatum": 42437,
+      "atDatum": 57,
+      "aboveDatum": 23555,
+      "minM": -114.5,
+      "maxM": 277.9,
+      "centerM": -1.1,
+      "cornersLatLon": {
+        "NW": [
+          37.83416090298987,
+          -122.50678103224689
+        ],
+        "NE": [
+          37.83416090298987,
+          -122.44861896775312
+        ],
+        "SW": [
+          37.78803183183252,
+          -122.50676294552596
+        ],
+        "SE": [
+          37.78803183183252,
+          -122.44863705447405
+        ]
+      }
+    },
+    "rockaway": {
+      "id": "rockaway",
+      "file": "rockaway.bin",
+      "lat": 37.6111,
+      "lon": -122.4978,
+      "sha256": "ff4d6c99e6b4a7d245d7a06925b7675b2724d370f55bc82e18942e07df832768",
+      "sourcePixelApproxMetersXY": [
+        2.7251,
+        3.4256
+      ],
+      "tiles": {
+        "ncei19_n37x75_w122x75_2022v1": {
+          "sourceWindowColRowWidthHeight": [
+            7237,
+            3758,
+            868,
+            1497
+          ],
+          "sourceWindowNoData": 0,
+          "samples": 30583,
+          "missing": 0
+        },
+        "ncei19_n37x75_w122x50_2022v1": {
+          "sourceWindowColRowWidthHeight": [
+            10,
+            3758,
+            1008,
+            1497
+          ],
+          "sourceWindowNoData": 0,
+          "samples": 35466,
+          "missing": 0
+        }
+      },
+      "missing": 0,
+      "belowDatum": 27894,
+      "atDatum": 58,
+      "aboveDatum": 38097,
+      "minM": -22.4,
+      "maxM": 301.1,
+      "centerM": -1.2,
+      "cornersLatLon": {
+        "NW": [
+          37.63416171310915,
+          -122.52680291320151
+        ],
+        "NE": [
+          37.63416171310915,
+          -122.46879708679847
+        ],
+        "SW": [
+          37.58803107311883,
+          -122.52678500447412
+        ],
+        "SE": [
+          37.58803107311883,
+          -122.46881499552586
+        ]
+      }
+    },
+    "sharp-park": {
+      "id": "sharp-park",
+      "file": "sharp-park.bin",
+      "lat": 37.6331,
+      "lon": -122.4955,
+      "sha256": "75a6b63a0773f85543009cf9be144079663591adcee97b6c674b9e7c482e9968",
+      "sourcePixelApproxMetersXY": [
+        2.7243,
+        3.4256
+      ],
+      "tiles": {
+        "ncei19_n37x75_w122x75_2022v1": {
+          "sourceWindowColRowWidthHeight": [
+            7311,
+            3045,
+            795,
+            1497
+          ],
+          "sourceWindowNoData": 0,
+          "samples": 28013,
+          "missing": 0
+        },
+        "ncei19_n37x75_w122x50_2022v1": {
+          "sourceWindowColRowWidthHeight": [
+            11,
+            3045,
+            1082,
+            1497
+          ],
+          "sourceWindowNoData": 0,
+          "samples": 38036,
+          "missing": 0
+        }
+      },
+      "missing": 0,
+      "belowDatum": 33059,
+      "atDatum": 47,
+      "aboveDatum": 32943,
+      "minM": -21.2,
+      "maxM": 292.8,
+      "centerM": -0.7,
+      "cornersLatLon": {
+        "NW": [
+          37.656161624072126,
+          -122.5245114683979
+        ],
+        "NE": [
+          37.656161624072126,
+          -122.46648853160211
+        ],
+        "SW": [
+          37.610031156514374,
+          -122.52449354018277
+        ],
+        "SE": [
+          37.610031156514374,
+          -122.46650645981724
+        ]
+      }
+    },
+    "princeton-jetty": {
+      "id": "princeton-jetty",
+      "file": "princeton-jetty.bin",
+      "lat": 37.4998,
+      "lon": -122.4712,
+      "sha256": "4eec1d957db7b9b45d0fb9b489d89254652b5a65eb9803803e2193194d6057c5",
+      "sourcePixelApproxMetersXY": [
+        2.7292,
+        3.4255
+      ],
+      "tiles": {
+        "ncei19_n37x75_w122x75_2022v1": {
+          "sourceWindowColRowWidthHeight": [
+            8100,
+            7364,
+            2,
+            738
+          ],
+          "sourceWindowNoData": 0,
+          "samples": 127,
+          "missing": 0
+        },
+        "ncei19_n37x75_w122x50_2022v1": {
+          "sourceWindowColRowWidthHeight": [
+            7,
+            7364,
+            1871,
+            738
+          ],
+          "sourceWindowNoData": 0,
+          "samples": 32512,
+          "missing": 0
+        },
+        "ncei19_n37x50_w122x75_2022v1": {
+          "sourceWindowColRowWidthHeight": [
+            8100,
+            6,
+            2,
+            755
+          ],
+          "sourceWindowNoData": 0,
+          "samples": 130,
+          "missing": 0
+        },
+        "ncei19_n37x50_w122x50_2022v1": {
+          "sourceWindowColRowWidthHeight": [
+            7,
+            6,
+            1871,
+            755
+          ],
+          "sourceWindowNoData": 0,
+          "samples": 33280,
+          "missing": 0
+        }
+      },
+      "missing": 0,
+      "belowDatum": 24975,
+      "atDatum": 38,
+      "aboveDatum": 41036,
+      "minM": -29.2,
+      "maxM": 354.2,
+      "centerM": -1.9,
+      "cornersLatLon": {
+        "NW": [
+          37.52286216326374,
+          -122.50015977448484
+        ],
+        "NE": [
+          37.52286216326374,
+          -122.44224022551516
+        ],
+        "SW": [
+          37.47673065145561,
+          -122.50014196400367
+        ],
+        "SE": [
+          37.47673065145561,
+          -122.44225803599633
+        ]
+      }
+    },
+    "mavericks": {
+      "id": "mavericks",
+      "file": "mavericks.bin",
+      "lat": 37.4915,
+      "lon": -122.505,
+      "sha256": "3252517293f24f9deaad1c1101830020a602b42ed95838a104138ea8ee2509db",
+      "sourcePixelApproxMetersXY": [
+        2.7295,
+        3.4255
+      ],
+      "tiles": {
+        "ncei19_n37x75_w122x75_2022v1": {
+          "sourceWindowColRowWidthHeight": [
+            7005,
+            7633,
+            1101,
+            469
+          ],
+          "sourceWindowNoData": 0,
+          "samples": 12231,
+          "missing": 0
+        },
+        "ncei19_n37x75_w122x50_2022v1": {
+          "sourceWindowColRowWidthHeight": [
+            12,
+            7633,
+            771,
+            469
+          ],
+          "sourceWindowNoData": 0,
+          "samples": 8586,
+          "missing": 0
+        },
+        "ncei19_n37x50_w122x75_2022v1": {
+          "sourceWindowColRowWidthHeight": [
+            7005,
+            6,
+            1101,
+            1024
+          ],
+          "sourceWindowNoData": 0,
+          "samples": 26576,
+          "missing": 0
+        },
+        "ncei19_n37x50_w122x50_2022v1": {
+          "sourceWindowColRowWidthHeight": [
+            11,
+            6,
+            772,
+            1024
+          ],
+          "sourceWindowNoData": 0,
+          "samples": 18656,
+          "missing": 0
+        }
+      },
+      "missing": 0,
+      "belowDatum": 55756,
+      "atDatum": 46,
+      "aboveDatum": 10247,
+      "minM": -46.4,
+      "maxM": 118.6,
+      "centerM": -8.5,
+      "cornersLatLon": {
+        "NW": [
+          37.5145621968136,
+          -122.53395656702244
+        ],
+        "NE": [
+          37.5145621968136,
+          -122.47604343297752
+        ],
+        "SW": [
+          37.46843062002718,
+          -122.53393876384487
+        ],
+        "SE": [
+          37.46843062002718,
+          -122.4760612361551
         ]
       }
     }

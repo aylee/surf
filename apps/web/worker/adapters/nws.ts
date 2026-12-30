@@ -364,14 +364,19 @@ function parseAlerts(
 }
 
 // A point query resolves both county and forecast-zone products. Each
-// reference is ~50 m inside the adjacent NWS land zone, checked with /points.
+// reference sits in the adjacent NWS land zone, checked with /points.
 // Keep the actual forecast point for marine alerts and all wind reads.
 type ShorePoint = { zone: NwsShoreZone; county: string; lat: number; lon: number };
 const shorePoints: ReadonlyMap<SpotId, ShorePoint> = new Map<SpotId, ShorePoint>([
   ["obsf-north", { zone: "CAZ006", county: "CAC075", lat: 37.7817, lon: -122.5130 }],
   ["stinson", { zone: "CAZ505", county: "CAC041", lat: 37.8997, lon: -122.6435 }],
   ["rodeo-beach", { zone: "CAZ505", county: "CAC041", lat: 37.8309, lon: -122.5372 }],
-  ["pescadero", { zone: "CAZ509", county: "CAC081", lat: 37.2657, lon: -122.4124 }]
+  ["pescadero", { zone: "CAZ509", county: "CAC081", lat: 37.2657, lon: -122.4124 }],
+  ["fort-point", { zone: "CAZ006", county: "CAC075", lat: 37.8105, lon: -122.4777 }],
+  ["rockaway", { zone: "CAZ509", county: "CAC081", lat: 37.6111, lon: -122.4956 }],
+  ["sharp-park", { zone: "CAZ509", county: "CAC081", lat: 37.6331, lon: -122.4939 }],
+  ["princeton-jetty", { zone: "CAZ509", county: "CAC081", lat: 37.5007, lon: -122.4712 }],
+  ["mavericks", { zone: "CAZ509", county: "CAC081", lat: 37.4967, lon: -122.4981 }]
 ]);
 export const shoreZones: ReadonlyMap<SpotId, NwsShoreZone> =
   new Map([...shorePoints].map(([id, point]) => [id, point.zone]));

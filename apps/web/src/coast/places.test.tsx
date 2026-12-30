@@ -581,6 +581,17 @@ it("reveals favorites across the coast without resetting the filter on a narrow 
   }
 });
 
+it("groups Fort Point with the city and keeps Ocean Beach comparisons distinct", () => {
+  const { container } = render(
+    <History spot={site("fort-point").spot} catalog={list.map((s) => s.spot)} month={0} choose={noop} select={noop} />,
+  );
+  expect(screen.getByRole("heading", { name: "San Francisco · January" })).toBeTruthy();
+  const region = within(container.querySelector<HTMLElement>(".seasonrows")!);
+  expect(region.getAllByRole("button")).toHaveLength(4);
+  expect(region.getByRole("button", { name: /Fort Point/ }).hasAttribute("disabled")).toBe(true);
+  expect(region.getAllByRole("button", { name: /OB / })).toHaveLength(3);
+});
+
 it("keeps one comparison per CDIP point with a separate choice for each shared break", () => {
   const select = vi.fn();
   const { container } = render(
@@ -640,6 +651,8 @@ it.each([
   [117, "cowells", "SC149", true],
   [1900, "cowells", "SC149", true],
   [117, "jacks", "SC117", false],
+  [117, "rockaway", "SM391", false],
+  [117, "princeton-jetty", "SM290", false],
 ] as const)(
   "distinguishes an unscaled cove match at %i cm from the forecast for %s",
   async (cm, spotId, pointId, adjusted) => {
@@ -668,9 +681,9 @@ it.each([
         select={noop}
       />,
     );
-    const guide = await screen.findByText(/unscaled height outside the cove/);
+    const guide = await screen.findByText(/unscaled height at the model point/);
     expect(guide.closest("details")).toBeNull();
-    expect(guide.textContent).toContain("1–2 ft at " + spot.name);
+    expect(guide.textContent).toContain("1–2 ft " + (adjusted ? "at " : "on the approach to ") + spot.name);
     expect(screen.getByText(new RegExp(pointId + " · Unscaled"))).toBeTruthy();
     expect(guide.textContent?.includes("local adjustment")).toBe(adjusted);
     if (spotId === "cowells") expect(Boolean(screen.queryByText(/Fewer than/))).toBe(cm === 1900);

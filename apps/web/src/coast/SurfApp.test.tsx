@@ -379,7 +379,7 @@ describe("One clock across surfaces", () => {
         expanded setAt={vi.fn()} evidence={vi.fn()} history={vi.fn()} />
     );
     const { container, rerender } = render(forecast(10));
-    expect(screen.getByText(/modeled outside the cove/)).toBeTruthy();
+    expect(screen.getByText(/modeled on the approach to the break/)).toBeTruthy();
     expect(container.querySelector(".power b")?.textContent).toBe(reading);
     const path = (opacity: string) => container.querySelector(`.power path[opacity="${opacity}"]`)?.getAttribute("d");
     expect(path("0.1")).toMatch(/ 92V.+V92Z$/);
@@ -387,7 +387,7 @@ describe("One clock across surfaces", () => {
     else expect(path(".46")).toMatch(/ 92V.+V92Z$/);
     rerender(forecast(11));
     expect(screen.getByText("CDIP SC149")).toBeTruthy();
-    expect(screen.getByText(/modeled outside the cove/)).toBeTruthy();
+    expect(screen.getByText(/modeled on the approach to the break/)).toBeTruthy();
     expect(screen.getByText(/Darker fill/)).toBeTruthy();
     expect(screen.getByText(/Wave power unavailable/)).toBeTruthy();
     expect(container.querySelector(".power b")?.textContent).toBe("—");

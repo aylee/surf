@@ -138,7 +138,7 @@ const spotsResponse = SpotsResponseSchema.parse({
     }
   })),
   sourceNote:
-    "NorCal spot registry with verified NWS MTR coastal-wave grids and transparent cold-start breaking-height scales."
+    "NorCal spot registry. NWS coastal wave guidance is available where verified. Height scales are uncalibrated."
 });
 
 app.use("/api/*", (c, next) =>

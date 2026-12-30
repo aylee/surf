@@ -1208,7 +1208,7 @@ async function loadForecastSourceRows(
   const spot = getSpotProfile(spotId);
   const expectedWaveSourceIds = [
     ...(spot.sourceMap.cdipMop.modelPoint ? [CDIP_MOP_SOURCE_ID] : []),
-    NWS_GRID_WAVE_SOURCE_ID
+    ...(spot.sourceMap.nwsWaveGrid.coverageStatus === "verified" ? [NWS_GRID_WAVE_SOURCE_ID] : [])
   ];
   const statements = [
     preparedQuery(
@@ -1928,11 +1928,13 @@ export async function buildForecastResponse(
     });
     const usesCdipMop = windows.some((window) => window.waveProvenance?.sourceId === CDIP_MOP_SOURCE_ID);
     const hasMappedCdipMopPoint = spot.sourceMap.cdipMop.modelPoint !== null;
-    const sourceNote = usesCdipMop
-      ? "Wave conditions prefer public CDIP MOP modeled significant wave height at the mapped 10/15 m point, with NOAA/NWS MTR coastal-grid waves retained as fallback and NOAA/NDBC buoys as current context. CDIP Hs is not observed breaking-wave face height; any mapped approach proxy retains its explicit per-spot scale and relationship. An experimental breaking proxy is retained for future evaluation but does not affect the displayed height or score. HTTP Last-Modified is a source-file update, not a model cycle."
-      : !hasMappedCdipMopPoint
-        ? `${spot.name} has no verified CDIP MOP point mapping and remains uncalibrated on official NOAA/NWS MTR coastal-grid data as the fallback. Its visible spot scale is a cold-start estimate, not breaking-wave truth; NOAA/NDBC buoys provide current context.`
-        : "CDIP MOP is mapped but no usable row was available for this window, so wave conditions use the official NOAA/NWS MTR coastal-grid fallback with NOAA/NDBC buoy context. The NWS spot scale is a visible cold-start breaking-height estimate. Missing wave data returns an unknown call.";
+    const sourceNote = spot.sourceMap.nwsWaveGrid.coverageStatus === "absent"
+      ? `Only CDIP MOP supplies modeled significant wave height here. Breaking faces are unmeasured. Missing samples stay unknown. NOAA/NDBC buoys provide current context. HTTP Last-Modified dates the file update, which can differ from the model cycle. ${spot.notes}`
+      : usesCdipMop
+        ? "Wave conditions prefer public CDIP MOP modeled significant wave height at the mapped 10/15 m point, with NOAA/NWS MTR coastal-grid waves retained as fallback and NOAA/NDBC buoys as current context. CDIP Hs is not observed breaking-wave face height; any mapped approach proxy retains its explicit per-spot scale and relationship. An experimental breaking proxy is retained for future evaluation but does not affect the displayed height or score. HTTP Last-Modified is a source-file update, not a model cycle."
+        : !hasMappedCdipMopPoint
+          ? `${spot.name} has no verified CDIP MOP point mapping and remains uncalibrated on official NOAA/NWS MTR coastal-grid data as the fallback. Its visible spot scale is a cold-start estimate, not breaking-wave truth; NOAA/NDBC buoys provide current context.`
+          : "CDIP MOP is mapped but no usable row was available for this window, so wave conditions use the official NOAA/NWS MTR coastal-grid fallback with NOAA/NDBC buoy context. The NWS spot scale is a visible cold-start breaking-height estimate. Missing wave data returns an unknown call.";
     const { stationId, localSubordinateStation } = spot.sourceMap.coopsTide;
     const eventsFor = (id: string): TideEvent[] => tideEventRows.flatMap((row) => {
       if (row.station_id !== id) return [];

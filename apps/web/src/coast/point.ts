@@ -9,11 +9,14 @@ export function windBearing({ spot, window: w }: Pick<Break, "spot" | "window">)
   return { from, calm, label: calm ? "Calm" : cardinalDirection(from) };
 }
 
-export function catalogPoint(spot: ApiSpot) {
+export function catalogProfile(spot: ApiSpot) {
   if (!isNorcalSpotId(spot.id)) return;
   const catalog = getSpotProfile(spot.id);
-  if (catalog.lat === spot.lat && catalog.lon === spot.lon)
-    return catalog.sourceMap.cdipMop.modelPoint;
+  if (catalog.lat === spot.lat && catalog.lon === spot.lon) return catalog;
+}
+
+export function catalogPoint(spot: ApiSpot) {
+  return catalogProfile(spot)?.sourceMap.cdipMop.modelPoint;
 }
 
 export function samplePoint(spot: ApiSpot, evidence?: WaveProvenance | null) {

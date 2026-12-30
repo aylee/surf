@@ -11,10 +11,15 @@ export const morningIds = [
   "SF015",
   "SF029",
   "SF043",
+  "SF070",
   "SM141",
   "SM265",
+  "SM290",
+  "SM305",
   "SM337",
   "SM371",
+  "SM391",
+  "SM406",
 ];
 export const morningDays = 9132;
 const cmPerFoot = 30.48;
@@ -74,7 +79,7 @@ export function morningAnchor(
 }
 export type MorningAnchor = NonNullable<ReturnType<typeof morningAnchor>>;
 
-const sha256 = "ae86446cd070ae0309d3fe7dce7157039c12948d3829a0df2a0b0ec1674325b6";
+const sha256 = "4c6affad65a979ec95e69d53cc9d98ae0d382899211d7ec61b608d3f3db81b8c";
 export const morningPath = "/surf/mornings-" + sha256.slice(0, 8) + ".bin";
 export function readMornings(bytes: ArrayBuffer, digest: ArrayBuffer) {
   const tag = Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
