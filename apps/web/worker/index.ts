@@ -4,7 +4,15 @@ import {
   isNorcalSpotId,
   NORCAL_SPOTS
 } from "@surf/forecast-core";
-import { CoastDateSchema, ForecastIntervalSchema, OceanLayerSchema, SpotIdSchema, SpotsResponseSchema } from "@surf/contracts";
+import {
+  COAST_TIMEZONE,
+  CoastDateSchema,
+  ForecastIntervalSchema,
+  OceanLayerSchema,
+  SPOT_FORECAST_DAYS,
+  SpotIdSchema,
+  SpotsResponseSchema
+} from "@surf/contracts";
 import {
   NARRATIVE_PROTOCOL_FINGERPRINT,
   NARRATIVE_RESULT_MAX_BYTES,
@@ -26,7 +34,7 @@ import {
   unavailableSurfAnalysisResponse
 } from "./analysis";
 import { bearerTokenMatches } from "./auth";
-import { readCoast } from "./coast-read";
+import { coastDay, readCoast } from "./coast-read";
 import { receiveEvents } from "./browser-events";
 import { annotateCoast, measure, observeMcp, queueJob } from "./telemetry";
 import { readBuoys } from "./buoys";
@@ -65,8 +73,9 @@ import {
   selectSurfAnalysisBundlesForSignal,
   SURF_ANALYSIS_FUTURE_CADENCE_HOURS
 } from "./narrative";
-import { localDateForTime } from "./time";
+import { localDateForTime, localDatePlusDays } from "./time";
 import { serveSurfMcp, SURF_MCP_PATH } from "./mcp";
+import { minuteBudget } from "./request-limit";
 
 export type Env = Omit<
   CloudflareBindings,
@@ -110,11 +119,95 @@ export type Env = Omit<
   NARRATIVE_FALLBACK_DELAY_SECONDS?: string;
   NARRATIVE_FALLBACK_DAILY_CAP?: string;
   NARRATIVE_FALLBACK_ROLLING_31_DAY_CAP?: string;
+  MCP_FEEDBACK_ENABLED?: string;
 };
 
 const app = new Hono<{ Bindings: Env }>();
 type AppContext = Context<{ Bindings: Env }>;
 const INGEST_RETRY_DELAYS_SECONDS = [15, 30, 60, 300] as const;
+const cowellsRateLimit = minuteBudget(30, 300);
+const readinessRateLimit = minuteBudget(60, 600);
+
+function hasUnexpectedQuery(c: AppContext, allowed: readonly string[]): boolean {
+  const search = new URL(c.req.url).search;
+  if (!search) return false;
+  if (allowed.length === 0) return true;
+  const raw = search.slice(1);
+  if (!raw || raw.startsWith("&") || raw.endsWith("&") || raw.includes("&&")) {
+    return true;
+  }
+  for (const segment of raw.split("&")) {
+    const eq = segment.indexOf("=");
+    const rawKey = eq === -1 ? segment : segment.slice(0, eq);
+    if (!rawKey || rawKey.includes("%") || !allowed.includes(rawKey)) return true;
+  }
+  return false;
+}
+
+const PUBLIC_READ_EXACT_PATHS = new Set([
+  "/api/health",
+  "/api/spots",
+  "/api/coast",
+  "/api/buoys",
+  "/api/forecast-readiness"
+]);
+const PUBLIC_READ_PREFIX_PATHS = [
+  "/api/forecast/",
+  "/api/ocean/",
+  "/api/swell-outlook/",
+  "/api/cowells/"
+] as const;
+
+function isPublicReadApiPath(rawPathname: string): boolean {
+  let pathname: string;
+  try {
+    pathname = decodeURIComponent(rawPathname);
+  } catch {
+    return false;
+  }
+  return (
+    PUBLIC_READ_EXACT_PATHS.has(pathname) ||
+    PUBLIC_READ_PREFIX_PATHS.some((prefix) => pathname.startsWith(prefix))
+  );
+}
+
+function swellOutlookCacheControl(now: Date): string {
+  const today = localDateForTime(now.toISOString(), COAST_TIMEZONE);
+  const tomorrow = localDatePlusDays(today, 1);
+  const remainingSeconds = Math.floor(
+    (Date.parse(coastDay(tomorrow).startAt) - now.getTime()) / 1000
+  );
+  if (remainingSeconds >= 600) {
+    return "public, max-age=60, s-maxage=300, stale-while-revalidate=300";
+  }
+  if (remainingSeconds <= 0) return "no-store";
+  const maxAge = Math.min(60, remainingSeconds);
+  const sMaxAge = Math.min(300, remainingSeconds);
+  const swr = Math.min(300, Math.max(0, remainingSeconds - sMaxAge));
+  return swr > 0
+    ? `public, max-age=${maxAge}, s-maxage=${sMaxAge}, stale-while-revalidate=${swr}`
+    : `public, max-age=${maxAge}, s-maxage=${sMaxAge}`;
+}
+
+function decorateApiResponse(response: Response, env: Env): Response {
+  const headers = new Headers(response.headers);
+  const versionId = env.CF_VERSION_METADATA?.id;
+  if (versionId) headers.set("X-Surf-Worker-Version", versionId);
+  if (!headers.has("X-Content-Type-Options")) {
+    headers.set("X-Content-Type-Options", "nosniff");
+  }
+  if (!headers.has("Referrer-Policy")) {
+    headers.set("Referrer-Policy", "no-referrer");
+  }
+  if (!headers.has("X-Frame-Options")) {
+    headers.set("X-Frame-Options", "DENY");
+  }
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers
+  });
+}
 
 function declaresSurfAnalysisSignal(value: unknown): boolean {
   return Boolean(
@@ -146,9 +239,25 @@ app.use("/api/*", (c, next) =>
     await next();
     const versionId = c.env.CF_VERSION_METADATA?.id;
     if (versionId) c.res.headers.set("X-Surf-Worker-Version", versionId);
+    if (!c.res.headers.has("X-Content-Type-Options")) {
+      c.res.headers.set("X-Content-Type-Options", "nosniff");
+    }
+    if (!c.res.headers.has("Referrer-Policy")) {
+      c.res.headers.set("Referrer-Policy", "no-referrer");
+    }
+    if (!c.res.headers.has("X-Frame-Options")) {
+      c.res.headers.set("X-Frame-Options", "DENY");
+    }
     // Only a registered template, never the path or its query parameters.
-    fields["surf.route"] = routePath(c, -1) ?? "other";
+    const route = routePath(c, -1) ?? "other";
+    fields["surf.route"] = route;
     fields["surf.status"] = c.res.status;
+    fields["http.request.method"] = c.req.method;
+    fields["http.route"] = route;
+    fields["http.response.status_code"] = c.res.status;
+    if (c.res.status >= 500) {
+      fields["error.type"] = fields["surf.error"] ?? "http_5xx";
+    }
     if (c.req.method === "GET" && c.res.headers.get("Cache-Control") === "no-store" && crypto.randomUUID) {
       const id = crypto.randomUUID();
       c.res.headers.set("X-Surf-Request", id);
@@ -156,7 +265,23 @@ app.use("/api/*", (c, next) =>
     }
   })
 );
-app.use("/api/*", cors());
+const publicReadCors = cors({ allowMethods: ["GET", "OPTIONS"] });
+app.use("/api/*", (c, next) => {
+  const pathname = new URL(c.req.url).pathname;
+  if (!isPublicReadApiPath(pathname)) {
+    return next();
+  }
+  return publicReadCors(c, next);
+});
+app.use("/api/*", async (c, next) => {
+  if (c.req.method === "HEAD") {
+    const pathname = new URL(c.req.url).pathname;
+    if (pathname !== "/api/health" && pathname !== "/api/spots") {
+      return c.body(null, 405, { Allow: "GET" });
+    }
+  }
+  await next();
+});
 app.use("/api/*", async (c, next) => {
   await next();
   if (/^\/api\/forecast\/[^/]+\/brief$/.test(new URL(c.req.url).pathname)) {
@@ -167,8 +292,11 @@ app.use("/api/*", async (c, next) => {
   c.res.headers.set("Cache-Control", "no-store");
 });
 
-app.get("/api/health", (c) =>
-  c.json({
+app.get("/api/health", (c) => {
+  if (hasUnexpectedQuery(c, ["surf-release", "surf_rollout_probe", "phase", "attempt"])) {
+    return c.json({ error: "unexpected_query_parameter" }, 400);
+  }
+  return c.json({
     status: "ok",
     service: "surf",
     environment: c.env.ENVIRONMENT,
@@ -178,39 +306,65 @@ app.get("/api/health", (c) =>
     clientBuildDigest: c.env.SURF_CLIENT_BUILD_DIGEST ?? null,
     narrativeProtocolFingerprint: NARRATIVE_PROTOCOL_FINGERPRINT,
     generatedAt: new Date().toISOString()
-  })
-);
+  });
+});
 
-app.get("/api/spots", (c) =>
-  c.json(spotsResponse, 200, {
+app.get("/api/spots", (c) => {
+  if (hasUnexpectedQuery(c, [])) {
+    return c.json({ error: "unexpected_query_parameter" }, 400);
+  }
+  return c.json(spotsResponse, 200, {
     "Cache-Control": "public, max-age=3600, stale-while-revalidate=86400"
-  })
-);
+  });
+});
 
-app.get("/api/cowells/:view", (c) => {
+app.get("/api/cowells/:view", async (c) => {
+  const limit = cowellsRateLimit(c.req.raw, new Date());
+  if (!limit.allowed) {
+    return c.body(null, 429, {
+      ...limit.headers,
+      "Retry-After": limit.headers["RateLimit-Reset"]
+    });
+  }
   const url = new URL(c.req.url);
-  return cowellsPhoto(url.pathname + url.search);
+  return await cowellsPhoto(url.pathname + url.search);
 });
 
 app.get("/api/ocean/:layer", async (c) => {
+  if (hasUnexpectedQuery(c, [])) {
+    return c.json({ error: "unexpected_query_parameter" }, 400);
+  }
   const layer = OceanLayerSchema.safeParse(c.req.param("layer"));
   if (!layer.success) return c.json({ error: "invalid_ocean_layer" }, 400);
   const grid = await readOceanGrid(c.env.DB, layer.data, new Date());
   if (!grid) return c.json({ error: "ocean_unavailable", retryable: true }, 503, { "Retry-After": "300" });
-  return c.json(grid);
+  return c.json(grid, 200, {
+    "Cache-Control": "public, max-age=60, s-maxage=300, stale-while-revalidate=300"
+  });
 });
 
 app.get("/api/swell-outlook/:spotId", async (c) => {
+  if (hasUnexpectedQuery(c, [])) {
+    return c.json({ error: "unexpected_query_parameter" }, 400);
+  }
   const spotId = c.req.param("spotId");
   if (!isNorcalSpotId(spotId)) return c.json({ error: "unknown_spot" }, 404);
-  const outlook = await readSwellOutlook(c.env.DB, spotId, new Date());
+  const now = new Date();
+  const outlook = await readSwellOutlook(c.env.DB, spotId, now);
   if (!outlook) return c.json({ error: "swell_outlook_unavailable", retryable: true }, 503, { "Retry-After": "300" });
-  return c.json(outlook);
+  return c.json(outlook, 200, {
+    "Cache-Control": swellOutlookCacheControl(now)
+  });
 });
 
 app.get("/api/buoys", async (c) => {
+  if (hasUnexpectedQuery(c, [])) {
+    return c.json({ error: "unexpected_query_parameter" }, 400);
+  }
   try {
-    return c.json(await readBuoys(c.env.DB, new Date()));
+    return c.json(await readBuoys(c.env.DB, new Date()), 200, {
+      "Cache-Control": "public, max-age=30, s-maxage=60, stale-while-revalidate=60"
+    });
   } catch (error) {
     console.error(JSON.stringify({ event: "buoy_lookup_failed", errorName: boundedPipelineErrorName(error) }));
     return c.json({ error: "buoys_unavailable", retryable: true }, 503, { "Retry-After": "30" });
@@ -224,19 +378,36 @@ function measuredCoast(options: Parameters<typeof readCoast>[0], via: "api" | "m
 }
 
 app.get("/api/coast", async (c) => {
+  if (hasUnexpectedQuery(c, ["date"])) {
+    return c.json({ error: "unexpected_query_parameter" }, 400);
+  }
   const dates = c.req.queries("date");
   const date = CoastDateSchema.safeParse(dates?.length === 1 ? dates[0] : undefined);
   if (!date.success) {
     return c.json({ error: "invalid_coast_date", message: "Supply one valid Pacific date as YYYY-MM-DD." }, 400);
+  }
+  const now = new Date();
+  const today = localDateForTime(now.toISOString(), COAST_TIMEZONE);
+  const through = localDatePlusDays(today, SPOT_FORECAST_DAYS - 1);
+  if (date.data < today || date.data > through) {
+    return c.json(
+      {
+        error: "date_outside_forecast_window",
+        message: `Supply a Pacific date from ${today} through ${through}.`
+      },
+      400
+    );
   }
   try {
     const { coast } = await measuredCoast({
       db: c.env.DB,
       spotIds: NORCAL_SPOTS.map(({ id }) => id),
       date: date.data,
-      now: new Date()
+      now
     }, "api");
-    return c.json(coast);
+    return c.json(coast, 200, {
+      "Cache-Control": "public, max-age=30, s-maxage=60, stale-while-revalidate=60"
+    });
   } catch (error) {
     console.error(JSON.stringify({
       event: "coast_lookup_failed",
@@ -251,6 +422,17 @@ app.get("/api/coast", async (c) => {
 });
 
 app.get("/api/forecast-readiness", async (c) => {
+  if (hasUnexpectedQuery(c, [])) {
+    return c.json({ error: "unexpected_query_parameter" }, 400);
+  }
+  const limit = readinessRateLimit(c.req.raw, new Date());
+  if (!limit.allowed) {
+    return c.json(
+      { error: "rate_limited", retryable: true },
+      429,
+      { ...limit.headers, "Retry-After": limit.headers["RateLimit-Reset"] }
+    );
+  }
   try {
     return c.json(await getForecastReadiness(c.env.DB, c.env.SURF_REGION));
   } catch (error) {
@@ -438,6 +620,9 @@ app.get(
     })
   ),
   async (c) => {
+    if (hasUnexpectedQuery(c, ["date"])) {
+      return c.json({ error: "unexpected_query_parameter" }, 400);
+    }
     const { spotId } = c.req.valid("param");
     const { date } = c.req.valid("query");
     const now = new Date();
@@ -662,6 +847,9 @@ app.get(
     })
   ),
   async (c) => {
+    if (hasUnexpectedQuery(c, ["interval"])) {
+      return c.json({ error: "unexpected_query_parameter" }, 400);
+    }
     const { spotId } = c.req.valid("param");
     const { interval } = c.req.valid("query");
     try {
@@ -738,6 +926,10 @@ function refreshOffshore(env: Env, now: Date) {
     fields["surf.wind"] = layers.wind;
     fields["surf.swell_updated"] = swell.updated;
     fields["surf.swell_failed"] = swell.failed;
+    fields["surf.outcome"] =
+      layers.waves === "failed" || layers.wind === "failed" || swell.failed > 0
+        ? "degraded"
+        : "ok";
     return { ...layers, swell };
   });
 }
@@ -829,12 +1021,27 @@ app.patch("/api/ingest/once", async (c) => {
 });
 
 app.post("/api/ingest/once", async (c) => {
-  const hostname = new URL(c.req.url).hostname;
-  const isLocalRequest = ["127.0.0.1", "localhost", "[::1]"].includes(hostname);
+  const url = new URL(c.req.url);
+  const hostname = url.hostname;
+  const isUnpinnedRevision =
+    !c.env.SURF_SOURCE_REVISION || /^0+$/.test(c.env.SURF_SOURCE_REVISION);
+  const isLocalRequest =
+    ["127.0.0.1", "localhost", "[::1]"].includes(hostname) &&
+    !c.env.INGEST_TOKEN &&
+    isUnpinnedRevision;
   if (!isLocalRequest) {
     const authorizationFailure = await requireIngestAuthorization(c);
     if (authorizationFailure) return authorizationFailure;
     return queueRemoteIngest(c);
+  }
+  const origin = c.req.header("Origin") ?? null;
+  const fetchSite = c.req.header("Sec-Fetch-Site") ?? null;
+  if (
+    c.req.header("X-Surf-Local-Ingest") !== "1" ||
+    (origin !== null && origin !== url.origin) ||
+    (fetchSite !== null && fetchSite !== "same-origin" && fetchSite !== "none")
+  ) {
+    return c.json({ error: "local_ingest_forbidden" }, 403);
   }
 
   const requestedAt = new Date().toISOString();
@@ -868,13 +1075,26 @@ app.post("/api/ingest/once", async (c) => {
 });
 
 export default {
-  fetch(request, env, ctx) {
+  async fetch(request, env, ctx) {
     // Both endpoints validate Origin separately from public read CORS.
     const path = new URL(request.url).pathname;
-    if (path === "/api/events") return receiveEvents(request);
+    if (path === "/api/events") return decorateApiResponse(await receiveEvents(request), env);
     if (path === SURF_MCP_PATH) {
-      return serveSurfMcp(request, (options) => measuredCoast({ ...options, db: env.DB }, "mcp"),
-        env.ASSETS, observeMcp, undefined, (spotId, now) => readSwellOutlook(env.DB, spotId, now));
+      const feedbackSink =
+        env.MCP_FEEDBACK_ENABLED?.trim().toLowerCase() === "false"
+          ? () => false
+          : undefined;
+      return decorateApiResponse(
+        await serveSurfMcp(
+          request,
+          (options) => measuredCoast({ ...options, db: env.DB }, "mcp"),
+          env.ASSETS,
+          observeMcp,
+          feedbackSink,
+          (spotId, now) => readSwellOutlook(env.DB, spotId, now)
+        ),
+        env
+      );
     }
     return app.fetch(request, env, ctx);
   },

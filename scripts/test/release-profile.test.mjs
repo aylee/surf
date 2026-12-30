@@ -119,3 +119,10 @@ test("rejects unknown fields so secrets cannot be smuggled into the profile", ()
     /must contain exactly/
   );
 });
+
+test("allows workersDevOrigin to be null when workers_dev is disabled on production", () => {
+  const { profile } = fixture();
+  const singleOrigin = assertProductionProfile({ ...profile, workersDevOrigin: null });
+  assert.equal(singleOrigin.workersDevOrigin, null);
+  assert.equal(singleOrigin.customOrigin, profile.customOrigin);
+});

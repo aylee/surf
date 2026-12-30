@@ -670,71 +670,82 @@ export async function materializeForecastReadModelForSpot(
   now: Date,
   options: ForecastSpotMaterializationOptions = {}
 ): Promise<ForecastReadModelPersistenceResult> {
-  try {
-    const materializedAt = options.materializedAt ?? new Date().toISOString();
-    const { threeHour, hourly } = await buildSynchronizedForecastResponses(env, spotId, now, {
-      failOnReadError: true
-    });
-    const sourceIssueFingerprint = await forecastSourceIssueFingerprint(threeHour);
-    const localDates = [
-      ...new Set(
-        threeHour.windows.map((window) =>
-          localDateForTime(window.forecastAt, threeHour.spot.timezone)
-        )
-      )
-    ];
-    const factBundles = await Promise.all(
-      localDates.map((localDate) => buildForecastFactBundle(hourly, { localDate }))
-    );
-    const materialization = await measure("publication", {
-      "surf.spot": spotId, "surf.issue": hourly.generatedAt, "surf.inputs": sourceIssueFingerprint,
-      "surf.fallback_hours": hourly.windows.filter((w) => w.waveState?.semantics === "nws_fallback").length,
-      "surf.missing_height": hourly.windows.filter((w) => w.waveHeightFt === null).length,
-      "surf.missing_wind": hourly.windows.filter((w) => w.windSpeedKt === null).length,
-    }, async (fields) => {
-      const result = await persistForecastMaterialization({
-        db: env.DB, threeHour, hourly, factBundles, sourceIssueFingerprint,
-        materializedAt, ingestId: options.ingestId
+  return measure("publication", { "surf.spot": spotId }, async (fields) => {
+    try {
+      const materializedAt = options.materializedAt ?? new Date().toISOString();
+      const { threeHour, hourly } = await buildSynchronizedForecastResponses(env, spotId, now, {
+        failOnReadError: true
       });
-      fields["surf.outcome"] = result.forecastOutcomes[0]?.reasonCode;
-      fields["surf.generation"] = result.forecastOutcomes[0]?.generationId ?? undefined;
-      return result;
-    });
-    const duplicateRows = materialization.forecastOutcomes.filter(
-      ({ outcome, reasonCode }) =>
-        outcome === "skip" && reasonCode === "forecast_generation_already_active"
-    ).length;
-    const publicationComplete =
-      materialization.errors.length === 0 &&
-      forecastGenerationBecameActive(materialization.forecastOutcomes) &&
-      materialization.forecastRowsWritten === FORECAST_INTERVALS.length - duplicateRows &&
-      (materialization.factBundleRowsWritten > 0 || duplicateRows > 0);
-    if (!options.captureHistory || !publicationComplete) return materialization;
-    const history = await persistForecastSnapshots(env.DB, threeHour, {
-      capturedAt: materializedAt,
-      issuedAt: now.toISOString(),
-      sourceIssueFingerprint
-    });
-    return {
-      ...materialization,
-      snapshotRowsWritten: history.rowsWritten,
-      historyErrors: history.errors.map((error) => `${spotId}: ${error}`)
-    };
-  } catch (error) {
-    return {
-      rowsWritten: 0,
-      forecastRowsWritten: 0,
-      factBundleRowsWritten: 0,
-      errors: [`${spotId}: forecast read model assembly failed: ${errorMessage(error)}`],
-      forecastOutcomes: forecastOutcomes({
-        spotId,
-        ingestId: options.ingestId,
-        generatedAt: Number.isNaN(now.getTime()) ? "invalid" : now.toISOString(),
-        materializedAt: options.materializedAt ?? null,
-        outcome: "failure",
-        retryable: true,
-        reasonCode: "forecast_assembly_failed"
-      })
-    };
-  }
+      const sourceIssueFingerprint = await forecastSourceIssueFingerprint(threeHour);
+      const localDates = [
+        ...new Set(
+          threeHour.windows.map((window) =>
+            localDateForTime(window.forecastAt, threeHour.spot.timezone)
+          )
+        )
+      ];
+      const factBundles = await Promise.all(
+        localDates.map((localDate) => buildForecastFactBundle(hourly, { localDate }))
+      );
+      Object.assign(fields, {
+        "surf.issue": hourly.generatedAt,
+        "surf.inputs": sourceIssueFingerprint,
+        "surf.fallback_hours": hourly.windows.filter((w) => w.waveState?.semantics === "nws_fallback").length,
+        "surf.missing_height": hourly.windows.filter((w) => w.waveHeightFt === null).length,
+        "surf.missing_wind": hourly.windows.filter((w) => w.windSpeedKt === null).length
+      });
+      const materialization = await persistForecastMaterialization({
+        db: env.DB,
+        threeHour,
+        hourly,
+        factBundles,
+        sourceIssueFingerprint,
+        materializedAt,
+        ingestId: options.ingestId
+      });
+      fields["surf.outcome"] = materialization.forecastOutcomes[0]?.reasonCode;
+      fields["surf.generation"] = materialization.forecastOutcomes[0]?.generationId ?? undefined;
+      if (materialization.errors.length > 0) {
+        fields["error.type"] = materialization.forecastOutcomes[0]?.reasonCode ?? "forecast_persistence_failed";
+      }
+      const duplicateRows = materialization.forecastOutcomes.filter(
+        ({ outcome, reasonCode }) =>
+          outcome === "skip" && reasonCode === "forecast_generation_already_active"
+      ).length;
+      const publicationComplete =
+        materialization.errors.length === 0 &&
+        forecastGenerationBecameActive(materialization.forecastOutcomes) &&
+        materialization.forecastRowsWritten === FORECAST_INTERVALS.length - duplicateRows &&
+        (materialization.factBundleRowsWritten > 0 || duplicateRows > 0);
+      if (!options.captureHistory || !publicationComplete) return materialization;
+      const history = await persistForecastSnapshots(env.DB, threeHour, {
+        capturedAt: materializedAt,
+        issuedAt: now.toISOString(),
+        sourceIssueFingerprint
+      });
+      return {
+        ...materialization,
+        snapshotRowsWritten: history.rowsWritten,
+        historyErrors: history.errors.map((error) => `${spotId}: ${error}`)
+      };
+    } catch (error) {
+      fields["surf.outcome"] = "forecast_assembly_failed";
+      fields["error.type"] = "forecast_assembly_failed";
+      return {
+        rowsWritten: 0,
+        forecastRowsWritten: 0,
+        factBundleRowsWritten: 0,
+        errors: [`${spotId}: forecast read model assembly failed: ${errorMessage(error)}`],
+        forecastOutcomes: forecastOutcomes({
+          spotId,
+          ingestId: options.ingestId,
+          generatedAt: Number.isNaN(now.getTime()) ? "invalid" : now.toISOString(),
+          materializedAt: options.materializedAt ?? null,
+          outcome: "failure",
+          retryable: true,
+          reasonCode: "forecast_assembly_failed"
+        })
+      };
+    }
+  });
 }

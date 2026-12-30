@@ -848,6 +848,7 @@ function createSurfServer(
 const methods = z.enum(["initialize", "notifications/initialized", "tools/call", "tools/list", "ping", "server/discover", "unknown"]);
 const tools = z.enum([...forecastTools, "send_feedback", "unknown"]);
 export type McpObservation = {
+  httpMethod?: string;
   method: z.infer<typeof methods>;
   tool?: z.infer<typeof tools>;
   outcome: ToolOutcome | "forbidden" | "rate_limited" | "bad_request" | "transport_error" | "invalid_tool_call" | "unsupported_method";
@@ -872,14 +873,32 @@ export async function serveSurfMcp(
   let quota: Record<string, string> = {};
   const publish = (status: number, outcome: McpObservation["outcome"], resultBytes?: number) => {
     try {
-      observe?.({ method, tool, outcome, resultBytes, status, durationMs: Date.now() - now.getTime() });
+      observe?.({
+        httpMethod: request.method,
+        method,
+        tool,
+        outcome,
+        resultBytes,
+        status,
+        durationMs: Date.now() - now.getTime()
+      });
     } catch { /* Telemetry cannot block a public forecast. */ }
   };
   function wireError(status: number, code: number, message: string, headers: Record<string, string> = {}) {
     publish(status, status === 403 ? "forbidden" : status === 429 ? "rate_limited" : "bad_request");
     return Response.json(
       { jsonrpc: "2.0", id: null, error: { code, message } },
-      { status, headers: { "Cache-Control": "no-store", ...quota, ...headers } },
+      {
+        status,
+        headers: {
+          "Cache-Control": "no-store",
+          "X-Content-Type-Options": "nosniff",
+          "Referrer-Policy": "no-referrer",
+          "X-Frame-Options": "DENY",
+          ...quota,
+          ...headers
+        }
+      },
     );
   }
   const url = new URL(request.url);
@@ -967,5 +986,8 @@ export async function serveSurfMcp(
   const headers = new Headers(response.headers);
   for (const [key, value] of Object.entries(quota)) headers.set(key, value);
   headers.set("Cache-Control", "no-store");
+  headers.set("X-Content-Type-Options", "nosniff");
+  headers.set("Referrer-Policy", "no-referrer");
+  headers.set("X-Frame-Options", "DENY");
   return new Response(response.body, { status: response.status, headers });
 }

@@ -53,7 +53,9 @@ if (mode === "--remote") {
 } else {
   const response = await fetch(`${baseUrl}/api/ingest/once`, {
     method: "POST",
-    headers: token ? { Authorization: `Bearer ${token}` } : undefined
+    headers: token
+      ? { Authorization: `Bearer ${token}` }
+      : { "X-Surf-Local-Ingest": "1" }
   });
   if (!response.ok) {
     throw new Error(`ingest request failed: ${response.status} ${await response.text()}`);

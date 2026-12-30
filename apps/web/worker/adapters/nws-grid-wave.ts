@@ -3,6 +3,7 @@ import type { NorcalSpotProfile } from "@surf/forecast-core";
 import type { AdapterOutcome, AdapterStatus, SourceCaveat, SourceFetch } from "./types";
 import { combineStatus, errorMessage } from "./types";
 import { PUBLIC_FEED_USER_AGENT } from "./http";
+import { boundedText } from "../request-body";
 import { DISPLAY_HORIZON_HOURS, stableThreeHourForecastTimes, threeHourValidityFor } from "../time";
 
 export const NWS_GRID_WAVE_SOURCE_ID = "nws:mtr-grid-wave";
@@ -284,9 +285,11 @@ async function fetchSpotGridWave(
     headers: {
       Accept: "application/geo+json",
       "User-Agent": PUBLIC_FEED_USER_AGENT
-    }
+    },
+    redirect: "manual"
   });
   if (!response.ok) {
+    void response.body?.cancel().catch(() => {});
     return {
       rows: [],
       modelCycleAt: null,
@@ -296,7 +299,7 @@ async function fetchSpotGridWave(
     };
   }
 
-  const payload = (await response.json()) as NwsGridWaveResponse;
+  const payload = JSON.parse(await boundedText(response, 2 * 1024 * 1024)) as NwsGridWaveResponse;
   const properties = payload.properties;
   const modelCycleAt = isoString(properties?.updateTime);
   if (!properties || !modelCycleAt) {

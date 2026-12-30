@@ -90,16 +90,19 @@ export async function readCoast(options: {
   now: Date;
   range?: { startAt: string; endAt: string };
   includeEvidence?: boolean;
+  useProjection?: boolean;
   observe?: (health: CoastHealth) => void;
 }): Promise<{ coast: CoastResponse; evidenceBySpot: Map<string, CoastEvidence> }> {
-  const { db, spotIds, date, now, includeEvidence } = options;
+  const { db, spotIds, date, now, includeEvidence, useProjection } = options;
   const { startAt, endAt, hours: dayHours } = coastDay(date);
   const range = options.range ?? { startAt, endAt };
   const hours = dayHours.filter((at) => at >= range.startAt && at < range.endAt);
   const hourSet = new Set(hours);
   const evidenceBySpot = new Map<string, CoastEvidence>();
 
-  const readModels = readCoastRows(db, spotIds, date, range, !options.range, !!includeEvidence);
+  const readModels = readCoastRows(
+    db, spotIds, date, range, !options.range, !!includeEvidence, { useProjection }
+  );
   const [{ results }, currentAlerts] = await Promise.all([
     readModels,
     readCoastAlerts(db, spotIds, range, now).catch((error) => {
@@ -148,7 +151,15 @@ export async function readCoast(options: {
           row.window_type !== "array") {
         return withLatestAlerts(emptySpot(spotId, hours, "invalid"));
       }
-      const rawWindows = z.array(z.record(z.string(), z.unknown())).max(25).parse(parseJson(row.samples));
+      const allRawWindows = z.array(z.record(z.string(), z.unknown())).max(25).parse(parseJson(row.samples));
+      const startMs = Date.parse(range.startAt);
+      const endMs = Date.parse(range.endAt);
+      const rawWindows = row.projected === 1 && options.range
+        ? allRawWindows.filter((raw) => {
+            const at = typeof raw.forecastAt === "string" ? Date.parse(raw.forecastAt) : NaN;
+            return Number.isFinite(at) && at >= startMs && at < endMs;
+          })
+        : allRawWindows;
       const sourcesByTime = new Map<string, z.infer<typeof SourceFreshnessSchema>[] | null>();
       const windows = rawWindows.map((raw) => {
         const sourceWindow = SourceWindowSchema.parse(raw);
@@ -198,6 +209,13 @@ export async function readCoast(options: {
       if (seen.size !== windows.length || windows.some((window) => !hourSet.has(window.forecastAt))) {
         return withLatestAlerts(emptySpot(spotId, hours, "invalid"));
       }
+      const filterEvents = <T extends { eventAt: string }>(events: T[]): T[] =>
+        row.projected === 1 && options.range
+          ? events.filter(({ eventAt }) => {
+              const at = Date.parse(eventAt);
+              return Number.isFinite(at) && at >= startMs && at < endMs;
+            })
+          : events;
       const spot = CoastSpotSchema.parse({
         spotId,
         generationId: row.generation_id,
@@ -208,11 +226,9 @@ export async function readCoast(options: {
         hazards: parseJson(row.hazards, []),
         alertCheck: parseJson(row.alert_check),
         sunPhases: parseJson(row.sun_phases),
-        tideEvents: parseJson(row.tide_events, []),
-        localTideEvents: parseJson(row.local_tide_events, [])
+        tideEvents: filterEvents(parseJson(row.tide_events, []) as Array<{ eventAt: string }>),
+        localTideEvents: filterEvents(parseJson(row.local_tide_events, []) as Array<{ eventAt: string }>)
       });
-      const startMs = Date.parse(range.startAt);
-      const endMs = Date.parse(range.endAt);
       spot.hazards = spot.hazards.filter(({ startsAt, endsAt }) =>
         (startsAt === null || Date.parse(startsAt) < endMs) &&
         (endsAt === null || Date.parse(endsAt) > startMs)

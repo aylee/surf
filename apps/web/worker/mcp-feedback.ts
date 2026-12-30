@@ -26,6 +26,7 @@ export const recordFeedback: FeedbackSink = (report) =>
     if (!span.isTraced) return false;
     span.setAttributes({
       ...surfaceFields("feedback"),
+      "surf.feedback.untrusted": true,
       // Preserve reproduction links, filters and descriptions. Mask only
       // obvious inline credentials a caller might paste with a failed request.
       "surf.feedback.what_happened": report.what_happened

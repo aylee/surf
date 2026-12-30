@@ -180,19 +180,35 @@ export function SurfApp() {
       show(null);
       recenter((n) => n + 1);
     };
+    let lastWake = Date.now();
+    let pendingReconnect = false;
     const awake = () => {
-      if (!document.hidden) reload();
+      const nowMs = Date.now();
+      if (document.hidden) return;
+      if (!pendingReconnect && nowMs - lastWake < 60_000) return;
+      pendingReconnect = false;
+      lastWake = nowMs;
+      reload();
+    };
+    const reconnect = () => {
+      if (document.hidden) {
+        pendingReconnect = true;
+        return;
+      }
+      pendingReconnect = false;
+      lastWake = Date.now();
+      reload();
     };
     const countdown = setInterval(() => setNow(new Date()), 60000);
-    const fetchTimer = setInterval(awake, 300000);
+    const fetchTimer = setInterval(awake, 600000);
     document.addEventListener("visibilitychange", awake);
     window.addEventListener("popstate", pop);
-    window.addEventListener("online", awake);
+    window.addEventListener("online", reconnect);
     return () => {
       clearInterval(countdown);
       clearInterval(fetchTimer);
       window.removeEventListener("popstate", pop);
-      window.removeEventListener("online", awake);
+      window.removeEventListener("online", reconnect);
       document.removeEventListener("visibilitychange", awake);
     };
   }, []);

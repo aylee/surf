@@ -2,6 +2,7 @@ import type { SpotId } from "@surf/contracts";
 import type { NorcalSpotProfile } from "@surf/forecast-core";
 import type { AdapterOutcome, AdapterStatus, SourceCaveat, SourceFetch } from "./types";
 import { combineStatus, errorMessage } from "./types";
+import { boundedText } from "../request-body";
 import { DISPLAY_HORIZON_HOURS } from "../time";
 
 export type TideTrend = "rising" | "falling" | "steady" | "unknown";
@@ -124,10 +125,15 @@ function coopsErrorMessage(payload: CoopsResponse): string | null {
   return null;
 }
 
+const COOPS_MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
+
 async function readPredictions(fetcher: SourceFetch, url: string): Promise<CoopsPrediction[]> {
   const response = await fetcher(url, { headers: { Accept: "application/json" } });
-  if (!response.ok) throw new Error("HTTP " + response.status);
-  const payload = (await response.json()) as CoopsResponse;
+  if (!response.ok) {
+    void response.body?.cancel().catch(() => {});
+    throw new Error("HTTP " + response.status);
+  }
+  const payload = JSON.parse(await boundedText(response, COOPS_MAX_RESPONSE_BYTES)) as CoopsResponse;
   const apiError = coopsErrorMessage(payload);
   if (apiError) throw new Error(apiError);
   if (!Array.isArray(payload.predictions)) throw new Error("Missing predictions array");

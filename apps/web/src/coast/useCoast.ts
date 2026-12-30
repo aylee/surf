@@ -21,7 +21,7 @@ function storePage(pages: Record<string, Page>, page: Page) {
 }
 
 async function listSpots(signal: AbortSignal) {
-  const response = await fetchSurf("catalog", "/api/spots", { signal, cache: "no-store" });
+  const response = await fetchSurf("catalog", "/api/spots", { signal });
   if (!response.ok) throw new Error("Catalog unavailable");
   const { spots } = SpotsResponseSchema.parse(await response.json());
   if (!spots.length) throw new Error("Empty catalog");
@@ -89,46 +89,62 @@ function makeReader(refresh: number, check: ReturnType<typeof trackIssues>) {
   };
 }
 
+const CATALOG_TTL_MS = 3_600_000;
+
 export function useCoast(date: string, refresh: number) {
   const check = useMemo(trackIssues, []);
-  const read = useMemo(() => makeReader(refresh, check), [refresh, check]);
+  const [supersededRetry, setSupersededRetry] = useState(0);
+  const readKey = refresh * 1000 + supersededRetry;
+  const read = useMemo(() => makeReader(readKey, check), [readKey, check]);
   const [catalog, setCatalog] = useState<ApiSpot[]>([]);
+  const catalogLoadedAt = useRef(0);
   const [pages, setPages] = useState<Record<string, Page>>({});
   const latest = useRef(-1);
   const [failed, setFailed] = useState<string>();
   const revision = Math.max(0, ...Object.values(pages).map((p) => p.revision));
   const page = pages[date];
-  const key = date + "/" + refresh + "/" + revision;
-  const ready = page?.refresh === refresh && page.revision === revision;
+  const key = date + "/" + readKey + "/" + revision;
+  const ready = page?.refresh === readKey && page.revision === revision;
   useEffect(() => {
     if (ready) return;
     const request = new AbortController();
     const timer = setTimeout(() => request.abort("timeout"), 25000);
+    let retryTimer: ReturnType<typeof setTimeout> | undefined;
     const { signal } = request;
     let active = true;
     async function load() {
+      const reuseCatalog =
+        catalog.length > 0 && Date.now() - catalogLoadedAt.current < CATALOG_TTL_MS;
       const [spots, received] = await Promise.all([
-        latest.current === refresh ? catalog : listSpots(signal),
+        reuseCatalog ? catalog : listSpots(signal),
         read(date, signal),
       ]);
       if (!active) return;
       signal.throwIfAborted();
-      latest.current = refresh;
+      latest.current = readKey;
+      if (!reuseCatalog) catalogLoadedAt.current = Date.now();
       setCatalog(spots);
       setPages((before) => storePage(before, received));
       setFailed(undefined);
     }
     void load()
-      .catch(() => {
-        if (active) setFailed(key);
+      .catch((error) => {
+        if (!active) return;
+        setFailed(key);
+        if (error instanceof Error && error.message === "Superseded forecast") {
+          retryTimer = setTimeout(() => {
+            if (active) setSupersededRetry((count) => count + 1);
+          }, 65_000);
+        }
       })
       .finally(() => clearTimeout(timer));
     return () => {
       active = false;
       clearTimeout(timer);
+      if (retryTimer !== undefined) clearTimeout(retryTimer);
       request.abort();
     };
-  }, [date, key, ready, catalog, refresh, read]);
+  }, [date, key, ready, catalog, refresh, readKey, read]);
   const current = useRef(pages);
   useEffect(() => {
     current.current = pages;
@@ -139,7 +155,7 @@ export function useCoast(date: string, refresh: number) {
       if (
         !force &&
         !found?.failed &&
-        found?.refresh === refresh &&
+        found?.refresh === readKey &&
         found.revision === revision &&
         Date.now() < recheckAt(found.data)
       )
@@ -162,10 +178,10 @@ export function useCoast(date: string, refresh: number) {
       // A successful retry in Find windows is also the page a user opens,
       // including after a failed refresh on the selected date.
       setPages((before) => storePage(before, received));
-      setFailed((failed) => (failed === d + "/" + refresh + "/" + revision ? undefined : failed));
+      setFailed((failed) => (failed === d + "/" + readKey + "/" + revision ? undefined : failed));
       return received.data;
     },
-    [read, refresh, revision],
+    [read, readKey, revision],
   );
   const unsuccessful = !ready && failed === key;
   return {
