@@ -16,6 +16,8 @@
     "verify": "pnpm verify:local-d1 && pnpm check && pnpm test && pnpm check:cloudflare",
     "verify:local-d1": "node scripts/verify-local-d1.mjs",
     "setup:local": "pnpm --filter @surf/web setup:local",
+    "demo:seed": "node apps/web/scripts/seed-demo.mjs",
+    "demo": "pnpm demo:seed && pnpm --filter @surf/web exec node scripts/local-worker.mjs --persist-to .wrangler/demo-state",
     "dev": "pnpm --filter @surf/web dev",
     "dev:ui": "pnpm --filter @surf/web dev:ui",
     "dev:worker": "pnpm --filter @surf/web dev:worker",

@@ -13,6 +13,18 @@ export const localWorkerArgs = [
   "dev", "--local", "--port", "8787"
 ];
 
+export function buildLocalWorkerArgs(argv = process.argv.slice(2)) {
+  const persistIndex = argv.indexOf("--persist-to");
+  if (persistIndex >= 0) {
+    const target = argv[persistIndex + 1]?.trim();
+    if (!target || target.startsWith("-")) {
+      throw new Error("--persist-to requires a directory path");
+    }
+    return [...localWorkerArgs, "--persist-to", target];
+  }
+  return [...localWorkerArgs];
+}
+
 // workerd can miss CDIP’s issuing CA on macOS. Pass Miniflare the
 // same roots as Node fetch for this local process only.
 export async function withLocalRoots(run, env = process.env, platform = process.platform) {
@@ -30,7 +42,7 @@ export async function withLocalRoots(run, env = process.env, platform = process.
 
 if (import.meta.main) {
   process.exitCode = await withLocalRoots(async (env) => {
-    const child = spawn(process.execPath, localWorkerArgs, { env, stdio: "inherit" });
+    const child = spawn(process.execPath, buildLocalWorkerArgs(), { env, stdio: "inherit" });
     for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) {
       process.on(signal, () => child.kill(signal));
     }
