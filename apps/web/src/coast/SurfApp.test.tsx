@@ -646,10 +646,10 @@ describe("One clock across surfaces", () => {
     expect(
       screen.getByRole("columnheader", { name: "Tide at San Francisco · ft MLLW" }),
     ).toBeTruthy();
-    expect(screen.getByText("Model replay")).toBeTruthy();
+    expect(screen.getByText("Replay")).toBeTruthy();
     expect(screen.queryByText(/Past hours show|Three-hour steps|Hourly tide at/)).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Now" }));
-    expect(screen.queryByText("Model replay")).toBeNull();
+    expect(screen.queryByText("Replay")).toBeNull();
     const past = screen.getByRole("button", { name: "9am" });
     expect(past.getAttribute("aria-description")).toBe("Model estimate");
     expect(within(past).getByText("Modeled")).toBeTruthy();

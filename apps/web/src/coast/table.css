@@ -209,6 +209,7 @@ thead th .reference {
     gap: 4px;
   }
   th:first-child {
+    width: 26%;
     padding-left: var(--gutter);
   }
   .surftd {

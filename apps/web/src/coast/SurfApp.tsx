@@ -547,7 +547,7 @@ export function SurfApp() {
       {forecast && <span className="outlook-label">Surf at</span>}
       <time dateTime={new Date(at).toISOString()}>{clock(at, slots.length > 24)}</time>
       <span className="whenDate">
-        {at < floored(now) ? "Model replay" : date === today ? "Today" : dayLabel(at)}
+        {at < floored(now) ? "Replay" : date === today ? "Today" : dayLabel(at)}
         {slots.length <= 24 && <span> · PT</span>}
       </span>
       {returnNow}
