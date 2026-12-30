@@ -47,6 +47,7 @@ function Basis({ row }: { row?: CoastWindow }) {
 }
 type Props = {
   hourNoticeCount?: number;
+  outlookRetry: boolean;
   current: Break;
   slots: number[];
   choice: Selection;
@@ -54,7 +55,16 @@ type Props = {
   select: (change: Partial<Selection>) => void;
   alerts: (b: Break, t: number) => void;
 };
-export function Table({ hourNoticeCount, current, slots, choice, now, select, alerts }: Props) {
+export function Table({
+  hourNoticeCount,
+  outlookRetry,
+  current,
+  slots,
+  choice,
+  now,
+  select,
+  alerts,
+}: Props) {
   const { at, stride } = choice;
   const currentHour = floored(now);
   const { day, window: active, spot } = current;
@@ -95,7 +105,7 @@ export function Table({ hourNoticeCount, current, slots, choice, now, select, al
     reveal();
     window.addEventListener("resize", reveal);
     return () => window.removeEventListener("resize", reveal);
-  }, [at, stride, spot.id, day?.generationId]);
+  }, [at, stride, spot.id, day?.generationId, outlookRetry]);
   const repeated = slots.length === 25;
   return (
     <>
@@ -162,7 +172,17 @@ export function Table({ hourNoticeCount, current, slots, choice, now, select, al
               .map((t) => {
                 const linked = inSession(choice.session, t);
                 const w = samples.get(t);
-                const elapsed = w && t < currentHour;
+                const modeled =
+                  t < currentHour &&
+                  w &&
+                  (w.waveHeightFt != null ||
+                    w.windSpeedKt != null ||
+                    w.windGustKt != null ||
+                    w.tideFt != null ||
+                    w.peakPeriodSec != null ||
+                    w.weatherSummary != null ||
+                    w.regionalSwell?.primary != null ||
+                    w.regionalSwell?.secondary != null);
                 const wind = windBearing({ spot, window: w });
                 const sun = day?.sunPhases;
                 const dark =
@@ -185,12 +205,12 @@ export function Table({ hourNoticeCount, current, slots, choice, now, select, al
                           act();
                         }}
                         aria-pressed={t === at}
-                        aria-description={elapsed ? "Model estimate" : undefined}
+                        aria-description={modeled ? "Model estimate" : undefined}
                       >
                         {sun && !repeat && (dark ? <Moon size={14} /> : <Sun size={14} />)}
                         <span>
                           {clock(t, repeat)}
-                          {elapsed && (
+                          {modeled && (
                             <small className="second" aria-hidden="true">
                               Modeled
                             </small>

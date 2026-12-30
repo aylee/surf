@@ -477,6 +477,7 @@ export function SurfApp() {
   const changedIssue =
     choice.issue && day?.generatedAt && Date.parse(choice.issue) !== Date.parse(day.generatedAt);
   const loadingDay = !data && pending;
+  const outlookRetry = day?.status === "available" && (detail === null || (previous && !error));
   const status = (
     <>
       {error && retry}
@@ -657,7 +658,7 @@ export function SurfApp() {
                       detail={detail ?? lastOutlook}
                       select={(date, at) => go({ date, at })}
                     />
-                    {(detail === null || (previous && !error)) && day?.status === "available" && (
+                    {outlookRetry && (
                       <button className="outlookRetry" onClick={reload}>
                         {previous ? "Couldn’t recheck outlook" : "Other days unavailable"} · Retry
                       </button>
@@ -749,7 +750,7 @@ export function SurfApp() {
                 </div>
                 {data && tab === "table" && (
                   <Table
-                    {...{ current, slots, choice, now }}
+                    {...{ current, slots, choice, now, outlookRetry }}
                     select={go}
                     alerts={alerts}
                     hourNoticeCount={
