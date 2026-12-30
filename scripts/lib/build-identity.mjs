@@ -76,8 +76,24 @@ export function digestFiles(root, files) {
   return hash.digest("hex");
 }
 
-export function clientBuildDigest(root = repoRoot) {
-  return digestFiles(root, clientProductionFiles(root));
+export function clientBuildDigest(root = repoRoot, environment = {}) {
+  const baseDigest = digestFiles(root, clientProductionFiles(root));
+  const domain = environment?.SURF_MAPKIT_DOMAIN?.trim() || "";
+  const token = environment?.SURF_MAPKIT_TOKEN?.trim() || "";
+  if (!domain && !token) return baseDigest;
+  if (!domain || !token) {
+    throw new Error(
+      "SURF_MAPKIT_DOMAIN and SURF_MAPKIT_TOKEN must both be set or both be unset"
+    );
+  }
+  return createHash("sha256")
+    .update("surf-client-build-mapkit-v1\0")
+    .update(baseDigest)
+    .update("\0")
+    .update(domain)
+    .update("\0")
+    .update(token)
+    .digest("hex");
 }
 
 export function workerBundleDigest(path) {
@@ -194,7 +210,7 @@ export function resolveWebBuildIdentity({
   root = repoRoot,
   environment = process.env
 } = {}) {
-  const calculatedClientDigest = clientBuildDigest(root);
+  const calculatedClientDigest = clientBuildDigest(root, environment);
   const configuredClientDigest = environment.SURF_CLIENT_BUILD_DIGEST?.trim();
   if (
     configuredClientDigest &&

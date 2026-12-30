@@ -124,7 +124,7 @@ export function SharePanel({
   const { session } = choice;
   const date = searchDate(choice.date, day?.sunPhases?.lastLight, now);
   const local = location.hostname === "localhost" || location.hostname === "127.0.0.1";
-  const origin = local ? "https://surf.alexlee.ai" : location.origin;
+  const origin = location.origin;
   const link =
     origin +
     "/" +
@@ -165,7 +165,7 @@ export function SharePanel({
       <p>
         {session
           ? "The link rechecks this window and its filters against the latest forecast."
-          : "The link opens the latest " + (local ? "public " : "") + "forecast for this hour."}
+          : "The link opens the latest forecast for this hour."}
         {choice.outlook && " It also opens the offshore swell outlook for " + dayLabel(Date.parse(choice.outlook + "T12:00Z")) + "."}
         {card && " The illustrated card captures " + clock(choice.at, true) + " only."}
       </p>

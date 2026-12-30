@@ -30,11 +30,6 @@ Relief is exaggerated. Moving wave crests illustrate direction and spacing.
 Wave history at model points uses CDIP MOP hindcasts for 2000–2024.
 https://cdip.ucsd.edu/documents/index/product_docs/mops/mop_intro.html
 
-Legacy coast photography on Unsplash
-Akshay Nanavati https://unsplash.com/photos/00BRRTlJKkE
-Ashley Joseph https://unsplash.com/photos/QeCxzz6xuCI
-Max Mustermann https://unsplash.com/photos/BsixosyAIc0
-
 DM Sans and Barlow Condensed use the SIL Open Font License.
 See sans.txt and barlow.txt in this directory.
 

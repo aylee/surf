@@ -1,4 +1,4 @@
-import type { ForecastInterval } from "./forecast-adapter";
+import type { ForecastInterval } from "@surf/contracts";
 
 const HOUR_MS = 60 * 60 * 1000;
 
@@ -74,15 +74,4 @@ export function forecastSlotTimestamps(
   return interval === "1h"
     ? hourlyInstants
     : hourlyInstants.filter((timestamp) => localHourForTimestamp(timestamp, timezone) % 3 === 0);
-}
-
-export function expectedForecastSlotCount(
-  dateKey: string,
-  interval: ForecastInterval,
-  timezone: string,
-  notBefore?: number
-): number {
-  return forecastSlotTimestamps(dateKey, interval, timezone)
-    .filter((timestamp) => notBefore === undefined || timestamp >= notBefore)
-    .length;
 }

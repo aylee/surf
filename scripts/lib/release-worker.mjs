@@ -911,11 +911,13 @@ export function buildWorkerCandidate({
   context,
   outputDirectory,
   sourceRevision,
-  clientBuildDigest
+  clientBuildDigest,
+  clientBuildEnvironment = {}
 }) {
   mkdirSync(outputDirectory, { recursive: true, mode: 0o700 });
   context.runPnpm(["--filter", "@surf/web", "build"], {
     env: {
+      ...clientBuildEnvironment,
       SURF_RELEASE_SHA: sourceRevision,
       SURF_CLIENT_BUILD_DIGEST: clientBuildDigest
     }

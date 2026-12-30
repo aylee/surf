@@ -139,6 +139,26 @@ assert(
   "docs/assets/dashboard.png must contain PNG bytes."
 );
 
+const mapkitConfig = JSON.parse(
+  readFileSync(resolve(root, "apps/web/src/coast/mapkit-config.json"), "utf8")
+);
+assert(
+  mapkitConfig.domain === "" && mapkitConfig.token === "",
+  "apps/web/src/coast/mapkit-config.json must stay empty in Git; supply SURF_MAPKIT_DOMAIN and SURF_MAPKIT_TOKEN at build time."
+);
+
+for (const file of trackedFiles.filter(
+  (candidate) =>
+    candidate.startsWith("apps/web/src/") || candidate.startsWith("apps/web/worker/")
+)) {
+  if (!existsSync(resolve(root, file))) continue;
+  const contents = readFileSync(resolve(root, file), "utf8");
+  assert(
+    !/surf\.alexlee\.ai/i.test(contents),
+    `${file} hardcodes an owner deployment hostname; derive origins dynamically or configure at build time.`
+  );
+}
+
 for (const file of worktreeFiles.filter(
   (candidate) =>
     /^\.github\/workflows\/[^/]+\.ya?ml$/.test(candidate) &&

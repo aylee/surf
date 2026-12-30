@@ -87,6 +87,7 @@ import {
   createProductionChildEnvironment,
   createReleaseLocalEnvironment,
   inspectWorkerSecrets,
+  optionalClientBuildEnvironment,
   requireProductionIngestToken,
   stageWorkerSecretsSnapshot,
   validateProductionOperatorEnvironment
@@ -1052,7 +1053,8 @@ async function internalMain(options) {
   if (sha256File(runnerArtifactPath) !== runnerManifest.artifactSha256) {
     throw new Error("Runner artifact differs from its build manifest");
   }
-  const clientDigest = clientBuildDigest(releaseRoot);
+  const clientBuildEnvironment = optionalClientBuildEnvironment(operatorEnvironment);
+  const clientDigest = clientBuildDigest(releaseRoot, clientBuildEnvironment);
   let probeContext;
   let finalProbeContext;
   let workerBuild;
@@ -1102,7 +1104,8 @@ async function internalMain(options) {
       context: probeContext,
       outputDirectory: resolve(releaseRoot, "dist/release-worker-probe"),
       sourceRevision: targetGitSha,
-      clientBuildDigest: clientDigest
+      clientBuildDigest: clientDigest,
+      clientBuildEnvironment
     });
     const finalProbe = stageWranglerConfigSnapshot({
       sourcePath: profile.wranglerSourcePath,
@@ -1125,7 +1128,8 @@ async function internalMain(options) {
       context: finalProbeContext,
       outputDirectory: resolve(releaseRoot, "dist/release-worker-final"),
       sourceRevision: targetGitSha,
-      clientBuildDigest: clientDigest
+      clientBuildDigest: clientDigest,
+      clientBuildEnvironment
     });
     if (secondBuild.workerRuntimeDigest !== workerBuild.workerRuntimeDigest) {
       throw new Error("Worker runtime digest changed after release identity was pinned");
@@ -1140,7 +1144,8 @@ async function internalMain(options) {
       wranglerSourcePath: profile.wranglerSourcePath,
       workerSecretsPath: profile.workerSecretsSourcePath,
       secretFingerprintKey,
-      narrativeProtocolFingerprint: runnerManifest.protocolFingerprint
+      narrativeProtocolFingerprint: runnerManifest.protocolFingerprint,
+      clientBuildEnvironment
     });
     const runnerRequiresReplacement = runnerReplacementRequired({
       targetFingerprints: fingerprints,
