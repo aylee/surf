@@ -70,26 +70,43 @@ table small,
   font-weight: 500;
 }
 .second,
-.swell small,
-.surftd > small {
+.swell small {
   display: block;
   text-transform: capitalize;
   margin-top: 2px;
 }
 .surftd {
   white-space: nowrap;
+  position: relative;
+  padding-inline-start: 9px;
 }
-.surftd > small {
-  font-weight: 600;
-  width: fit-content;
-  padding: 1px 5px;
-  border-radius: 3px;
-  background: var(--bg);
+.trend {
+  margin-left: 4px;
+  font-size: var(--forecast-value);
+}
+.surftd::before {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 0;
+  transform: translateY(-50%);
+  height: 20px;
+  width: 4px;
+  border-radius: 4px;
+  background: var(--c);
+}
+.surftd.clean::before {
+  height: 30px;
+}
+.surftd.fair::before {
+  height: 25px;
+}
+.surftd > small:not(.sr) {
+  display: block;
+  margin-top: 2px;
   color: var(--tone);
-}
-tr.on .surftd > small {
-  background: var(--tone);
-  color: white;
+  font-weight: 600;
+  text-transform: capitalize;
 }
 .swell {
   white-space: nowrap;
@@ -197,8 +214,8 @@ thead th .reference {
   }
   .rowdetail {
     border-top: 0;
-    padding: 4px 0 8px;
-    gap: 3px;
+    padding: 12px 0;
+    gap: 4px;
   }
   th,
   td {
@@ -230,11 +247,6 @@ thead th .reference {
   }
 }
 @media (max-width: 699px) and (max-height: 620px) {
-  .rowdetail {
-    padding: 2px 0 5px;
-    line-height: 1.1;
-    gap: 2px;
-  }
   tbody th,
   tbody td {
     height: 47px;

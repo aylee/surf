@@ -5,7 +5,7 @@ import { Charts } from "./Charts";
 import { PowerNote } from "./Power";
 import { Buoys } from "./Buoys";
 import { Arrow } from "./Controls";
-import { clock, number, source, stamp, surfaceOf, tides, type Break, type Selection } from "./model";
+import { clock, number, source, stamp, tides, type Break, type Selection } from "./model";
 import { modelAt, noteFor } from "./field";
 import { exact, floored, replayNote, waveSpan, windRelation } from "./timetable";
 import { catalogProfile, samplePoint } from "./point";
@@ -41,23 +41,17 @@ export function Forecast({ current, detail, slots, at, now, setAt, evidence, his
     <>
       <div className="signals">
         <Charts {...{ current, slots, at, expanded, session }} replay={at < floored(now)} onSelect={setAt} />
-        {(!day || day.windows.length < slots.length ||
-          day.windows.some((w) => surfaceOf(w) === "unknown")) && (
-          <div className="legendrow">
-            <span><i className="unknown" /> Unknown</span>
-          </div>
-        )}
         {expanded && <PowerNote current={current} at={at} />}
         {at < floored(now) && <p className="caption">{replayNote}</p>}
         <div className="turnhead">
           <h2>
             {station.name.split(",")[0]} {local ? "highs & lows" : "tides"}
           </h2>
-          <span>NOAA · ft MLLW</span>
+          <span>{turns.length ? "NOAA · ft MLLW" : "Unavailable"}</span>
         </div>
-        <div className="events">
-          {turns.length ? (
-            turns.map((e) => (
+        {turns.length > 0 && (
+          <div className="events">
+            {turns.map((e) => (
               <button
                 key={e.eventAt}
                 data-next={e === nextTurn}
@@ -88,11 +82,9 @@ export function Forecast({ current, detail, slots, at, now, setAt, evidence, his
                 </span>
                 <b>{exact(e.eventAt)}</b>
               </button>
-            ))
-          ) : (
-            <span>No {local ? "local " : ""}turns available for this day.</span>
-          )}
-        </div>
+            ))}
+          </div>
+        )}
         <button className="provenance" onClick={evidence}>
           <Info size={16} />
           <span>

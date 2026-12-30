@@ -230,6 +230,13 @@ export function Evidence({
           Matching issue unavailable. <button onClick={reload}>Refresh forecast</button>
         </p>
       ) : null}
+      <h3>Hourly surface</h3>
+      <div className="surface-hours">12–8am · 8am–4pm · 4pm–12am PT</div>
+      <div className="surface-key">
+        {["clean", "fair", "choppy", "unknown"].map((name) => (
+          <span key={name}><i className={name} />{name}</span>
+        ))}
+      </div>
       {waves && (
         <>
           <h3>Wave model · {waves.semantics.replaceAll("_", " ")}</h3>

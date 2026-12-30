@@ -20,7 +20,6 @@ import { defaultFilters, recheckAt } from "./windows";
 import { PowerPreview } from "./Power";
 import { WindowSummary } from "./WindowSummary";
 import { Forecast } from "./Forecast";
-import { SurfacePeriods } from "./SurfacePeriods";
 import { Outlook } from "./Outlook";
 import { SwellOutlook } from "./SwellOutlook";
 import { artFor } from "./field";
@@ -44,6 +43,7 @@ import {
   hoursOf,
   notices,
   stamp,
+  surfaceOf,
   type Selection,
   type Break,
 } from "./model";
@@ -566,7 +566,7 @@ export function SurfApp() {
           <div className={"shell page-" + tab}>
             {forecast ? (
               <>
-                <div className="mast">
+                <div className={"mast " + surfaceOf(current.window)}>
                   <button
                     type="button"
                     className="print"
@@ -606,8 +606,8 @@ export function SurfApp() {
                   </button>
                   <div className="mastactions">
                     <span className="eyebrow">{area(spot)}</span>
-                    <button className="openGuide" onClick={guide}>
-                      <BookOpen size={16} /> Field guide
+                    <button className="openGuide" title="Field guide" aria-label="Field guide" onClick={guide}>
+                      <BookOpen size={16} /> <span>Field guide</span>
                     </button>
                     {spot.id === "cowells" && (
                       <button className="beachcam" onClick={() => show("camera")}>
@@ -621,7 +621,7 @@ export function SurfApp() {
                 <div className="forecastlayout">
                   <div className="overview">
                     <Outlook
-                      {...{ days, date, at, current }}
+                      {...{ days, date, at, current, now }}
                       detail={detail ?? lastOutlook}
                       select={selectDay}
                     />
@@ -645,7 +645,6 @@ export function SurfApp() {
                         select={(outlook) => go({ outlook })}
                       />
                     )}
-                    {day?.status === "available" && <SurfacePeriods {...{ day, slots, at, setAt }} />}
                     <div className="forecast-tools">
                       <div className="display-modes" role="group" aria-label="Forecast display">
                         <button

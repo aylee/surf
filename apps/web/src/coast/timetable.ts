@@ -1,6 +1,7 @@
-import type { CoastWindow } from "@surf/contracts";
+import { ageSourceFreshness, type CoastWindow, type ScoredForecastWindow } from "@surf/contracts";
 import { relativeWind } from "@surf/forecast-core";
-import { clock, hoursOf, moveDay, tentative, type Break, zone } from "./model";
+import { z } from "zod";
+import { clock, hoursOf, moveDay, surfaceOf, tentative, type Break, zone } from "./model";
 
 const dateLabel = new Intl.DateTimeFormat("en-US", {
   weekday: "short",
@@ -38,7 +39,7 @@ export function waveSpan(
   return timeSpan(start, end);
 }
 
-export function timeSpan(start: number, end: number) {
+function timeSpan(start: number, end: number) {
   // Disambiguate the repeated hour and intervals crossing the DST boundary.
   const offsetChanges = zoneOf(start) !== zoneOf(end);
   const format = (ms: number) => {
@@ -59,29 +60,63 @@ export const replayNote =
 export const floored = (now: Date) => Math.floor(now.getTime() / hourMs) * hourMs;
 
 // Never carry a held forecast beyond its validity interval or fill an empty slot.
-type Reading = Pick<CoastWindow, "forecastAt" | "waveHeightFt" | "windSpeedKt" | "tideFt">;
-const hourly = (rows?: Reading[]) =>
+type Reading = Pick<
+  ScoredForecastWindow,
+  "forecastAt" | "waveHeightFt" | "windSpeedKt" | "tideFt" | "surfaceCondition" | "sourceFreshness"
+>;
+export type OutlookDetail = { windows: Reading[] };
+const hourly = <T extends { forecastAt: string }>(rows?: T[]) =>
   new Map(rows?.map((w) => [Date.parse(w.forecastAt), w]));
+
+const instant = z.iso.datetime({ offset: true });
+function forecastSurface(row: Reading | undefined, now: Date) {
+  const wind = row?.sourceFreshness?.find((s) => s.capability === "wind");
+  if (row?.windSpeedKt == null || !wind || !instant.safeParse(wind.updatedAt).success) return "unknown";
+  return ageSourceFreshness(wind, now).status === "fresh" ? (row.surfaceCondition ?? "unknown") : "unknown";
+}
+
+// Read adjacent hours as one range, including runs that span two marks.
+function describeSurface(hours: { time: number; surface: string }[]) {
+  let start = 0;
+  const ranges: string[] = [];
+  hours.forEach(({ time, surface }, i) => {
+    if (hours[i + 1]?.surface === surface) return;
+    ranges.push(timeSpan(hours[start]!.time, time + hourMs) + " " + surface);
+    start = i + 1;
+  });
+  return ranges.length === 1 ? "All day " + hours[0]!.surface : ranges.join(", ");
+}
 
 export function outlook(
   days: string[],
   date: string,
   at: number,
   current: Break,
-  detail?: { windows: Reading[] } | null,
+  now: Date,
+  detail?: OutlookDetail | null,
 ) {
   const issue = hourly(detail?.windows);
-  const active = current.day ? hourly(current.day.windows) : issue;
+  const active = hourly(current.day?.windows);
   const forecast = days.map((d) => {
     const selected = date === d;
     const times = hoursOf(d);
     const target = selected ? at : moveDay(at, d);
-    const samples = times.map((t) => (selected ? active : issue).get(t));
+    const samples = times.map((t) => (selected && current.day ? active : issue).get(t));
+    // A previous issue can carry the height outlook during a day switch.
+    // Show color only for a matched issue, using the actual Pacific hours.
+    const surfaces = times.map((time) => {
+      if (current.day?.status !== "available") return { time, surface: "unknown" };
+      const surface = selected ? surfaceOf(active.get(time)) : forecastSurface(issue.get(time), now);
+      return { time, surface };
+    });
     const values = samples.map((w) => w?.waveHeightFt ?? null);
     return {
       date: d,
       selected,
       times,
+      // Midnight, 8am and 4pm Pacific. Only the first band changes length on DST days.
+      bands: [surfaces.slice(0, -16), surfaces.slice(-16, -8), surfaces.slice(-8)],
+      conditions: describeSurface(surfaces),
       values,
       hasData: samples.some(
         (w) => w?.waveHeightFt != null || w?.windSpeedKt != null || w?.tideFt != null,
