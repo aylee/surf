@@ -810,6 +810,12 @@ async function configuredSpotIdsForHandoff({
                 body: "<unread target catalog HTTP defect>"
               };
             }
+            // A successful catalog is data, even when it exceeds the diagnostic budget.
+            return {
+              ...headers,
+              payload: await jsonOrNull(response),
+              body: "<target spot catalog>"
+            };
           }
           const evidence = await responseEvidence(response, [
             versionAffinityKey
