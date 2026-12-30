@@ -32,27 +32,16 @@ function fixture(name, { productionOverlay = false } = {}) {
     vars: {
       ENVIRONMENT: "production",
       SURF_REGION: "norcal",
-      SURF_USER_AGENT: "surf-test/1.0 (+https://example.test)",
-      FORECAST_BRIEF_ENABLED: "false",
-      NARRATIVE_ENABLED: "false",
-      NARRATIVE_FALLBACK_MODEL: "gemini-3.6-flash",
-      NARRATIVE_FALLBACK_DELAY_SECONDS: "600",
-      NARRATIVE_FALLBACK_DAILY_CAP: "4",
-      NARRATIVE_FALLBACK_ROLLING_31_DAY_CAP: "100"
+      SURF_USER_AGENT: "surf-test/1.0 (+https://example.test)"
     },
-    durable_objects: { bindings: [{ name: "FORECAST_BRIEF_AGENT", class_name: "ForecastBriefAgent" }] },
-    exports: { ForecastBriefAgent: { type: "durable-object", storage: "sqlite" } },
     d1_databases: [{ binding: "DB", database_name: name, database_id: "0".repeat(32), migrations_dir: "../../packages/db/migrations" }],
     r2_buckets: [{ binding: "RAW_ARTIFACTS", bucket_name: `${name}-raw-artifacts` }],
     queues: {
       producers: [
-        { binding: "INGEST_QUEUE", queue: `${name}-ingest` },
-        { binding: "NARRATIVE_QUEUE", queue: `${name}-narrative` },
-        { binding: "NARRATIVE_FALLBACK_QUEUE", queue: `${name}-narrative-fallback` }
+        { binding: "INGEST_QUEUE", queue: `${name}-ingest` }
       ],
       consumers: [
-        { queue: `${name}-ingest`, dead_letter_queue: `${name}-ingest-dlq`, max_batch_size: 1, max_batch_timeout: 30, max_concurrency: 1, max_retries: 3 },
-        { queue: `${name}-narrative-fallback`, max_batch_size: 1, max_batch_timeout: 30, max_concurrency: 1, max_retries: 0 }
+        { queue: `${name}-ingest`, dead_letter_queue: `${name}-ingest-dlq`, max_batch_size: 1, max_batch_timeout: 30, max_concurrency: 1, max_retries: 3 }
       ]
     },
     triggers: { crons: ["17 * * * *"] },
@@ -77,7 +66,6 @@ function fixture(name, { productionOverlay = false } = {}) {
   config.assets.directory = join(canonicalReleaseRoot, "apps/web/dist/client");
   config.d1_databases[0].migrations_dir = join(canonicalReleaseRoot, "packages/db/migrations");
   if (productionOverlay) {
-    config.vars.NARRATIVE_ENABLED = "true";
     config.observability.logs.destinations = [`${name}-logs`];
     config.observability.traces.destinations = [`${name}-traces`];
   }
@@ -132,7 +120,9 @@ test("Queue probes accept a production overlay snapshot named wrangler.jsonc", (
   const inspection = context.inspectQueues();
 
   assert.equal(instance.configPath.endsWith("/wrangler.jsonc"), true);
-  assert.equal(context.readConfig().vars.NARRATIVE_ENABLED, "true");
+  assert.deepEqual(context.readConfig().observability.logs.destinations, [
+    "production-overlay-surf-logs"
+  ]);
   assert.deepEqual(inspection.missing, []);
   assert.equal(inspection.matches, true);
   assert.equal(calls.length, inspection.expected.length);
@@ -391,18 +381,6 @@ test("Queue identity inspection binds configured names to one Cloudflare account
             {
               queue_name: "queue-identity-surf-ingest-dlq",
               queue_id: "2".repeat(32)
-            },
-            {
-              queue_name: "queue-identity-surf-narrative",
-              queue_id: "3".repeat(32)
-            },
-            {
-              queue_name: "queue-identity-surf-narrative-dlq",
-              queue_id: "4".repeat(32)
-            },
-            {
-              queue_name: "queue-identity-surf-narrative-fallback",
-              queue_id: "5".repeat(32)
             }
           ],
           result_info: { page: 1, total_pages: 1 }
@@ -417,10 +395,7 @@ test("Queue identity inspection binds configured names to one Cloudflare account
   assert.equal(receipt.accountId, accountId);
   assert.deepEqual(receipt.queues, {
     "queue-identity-surf-ingest": "1".repeat(32),
-    "queue-identity-surf-ingest-dlq": "2".repeat(32),
-    "queue-identity-surf-narrative": "3".repeat(32),
-    "queue-identity-surf-narrative-dlq": "4".repeat(32),
-    "queue-identity-surf-narrative-fallback": "5".repeat(32)
+    "queue-identity-surf-ingest-dlq": "2".repeat(32)
   });
   assert.equal(requests.length, 1);
   assert.match(requests[0].url, new RegExp(`/accounts/${accountId}/queues`));
@@ -430,10 +405,7 @@ test("Queue identity inspection binds configured names to one Cloudflare account
 function queueApiFixture(name, consumerOverrides = {}) {
   const queueNames = [
     `${name}-ingest`,
-    `${name}-ingest-dlq`,
-    `${name}-narrative`,
-    `${name}-narrative-dlq`,
-    `${name}-narrative-fallback`
+    `${name}-ingest-dlq`
   ];
   const queues = queueNames.map((queueName, index) => ({
     queue_name: queueName,
@@ -456,22 +428,6 @@ function queueApiFixture(name, consumerOverrides = {}) {
           max_wait_time_ms: 30_000,
           max_concurrency: 1,
           retry_delay: 0
-        }
-      }
-    ],
-    ["5".repeat(32)]: [
-      {
-        consumer_id: "b".repeat(32),
-        created_on: "2026-08-10T23:43:22.880980Z",
-        type: "worker",
-        script_name: name,
-        queue_id: "5".repeat(32),
-        queue_name: `${name}-narrative-fallback`,
-        settings: {
-          batch_size: 1,
-          max_retries: 0,
-          max_wait_time_ms: 30_000,
-          max_concurrency: 1
         }
       }
     ],
@@ -657,7 +613,7 @@ test("Queue consumer inspection attests every account Queue and configured setti
   assert.equal(result.matches, true);
   assert.deepEqual(result.mismatches, []);
   assert.deepEqual(result.staleConsumers, []);
-  assert.equal(requests.length, 6);
+  assert.equal(requests.length, 3);
   assert.ok(requests.slice(1).every(({ options }) => options.method === "GET"));
   assert.equal(
     new Set(requests.map(({ options }) => options.signal)).size,
@@ -677,17 +633,6 @@ test("Queue consumer inspection attests every account Queue and configured setti
         settings: {
           batchSize: 1,
           maxRetries: 3,
-          maxWaitTimeMs: 30_000,
-          maxConcurrency: 1,
-          retryDelay: 0
-        }
-      },
-      {
-        queue: `${name}-narrative-fallback`,
-        deadLetterQueue: null,
-        settings: {
-          batchSize: 1,
-          maxRetries: 0,
           maxWaitTimeMs: 30_000,
           maxConcurrency: 1,
           retryDelay: 0
@@ -728,7 +673,6 @@ test("Queue consumer inspection reports setting and exact environment drift", as
   const instance = fixture(name);
   const api = queueApiFixture(name);
   api.consumers["1".repeat(32)][0].settings.max_wait_time_ms = 29_000;
-  api.consumers["5".repeat(32)][0].environment_name = "staging";
   const context = createCloudflareCommandContext({
     ...instance,
     environment: {
@@ -740,10 +684,22 @@ test("Queue consumer inspection reports setting and exact environment drift", as
   });
   const result = await context.inspectQueueConsumers();
   assert.equal(result.matches, false);
-  assert.deepEqual(result.mismatches, [
-    `${name}-ingest`,
-    `${name}-narrative-fallback`
-  ]);
+  assert.deepEqual(result.mismatches, [`${name}-ingest`]);
+
+  const wrongEnvApi = queueApiFixture(name);
+  wrongEnvApi.consumers["1".repeat(32)][0].environment_name = "staging";
+  const wrongEnvContext = createCloudflareCommandContext({
+    ...instance,
+    environment: {
+      CLOUDFLARE_ACCOUNT_ID: "d".repeat(32),
+      CLOUDFLARE_API_TOKEN: "t".repeat(32)
+    },
+    fetcher: queueApiFetcher(wrongEnvApi),
+    logger: { info() {} }
+  });
+  const wrongEnvResult = await wrongEnvContext.inspectQueueConsumers();
+  assert.equal(wrongEnvResult.matches, false);
+  assert.deepEqual(wrongEnvResult.mismatches, [`${name}-ingest`]);
 });
 
 test("Queue consumer inspection detects and exactly removes stale target consumers", async () => {

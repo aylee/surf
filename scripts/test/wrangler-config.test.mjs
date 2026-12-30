@@ -20,11 +20,8 @@ function renameInstance(config, name) {
   config.name = name;
   config.d1_databases[0].database_name = name;
   config.queues.producers[0].queue = `${name}-ingest`;
-  config.queues.producers[1].queue = `${name}-narrative`;
-  config.queues.producers[2].queue = `${name}-narrative-fallback`;
   config.queues.consumers[0].queue = `${name}-ingest`;
   config.queues.consumers[0].dead_letter_queue = `${name}-ingest-dlq`;
-  config.queues.consumers[1].queue = `${name}-narrative-fallback`;
 }
 
 test("Wrangler instance config follows the subcommand arguments", () => {
@@ -158,57 +155,62 @@ test("instance validation rejects namespace, region, and contact drift", () => {
   ]);
 });
 
-test("instance validation keeps the legacy Agent dormant and protects its secret boundary", () => {
+test("instance validation forbids retired Durable Object bindings and Analysis vars", () => {
   const config = structuredClone(canonical);
-  config.durable_objects.bindings[0].class_name = "WrongAgent";
-  config.exports.ForecastBriefAgent.storage = "kv";
-  config.vars.FORECAST_BRIEF_ENABLED = "true";
+  config.durable_objects = {
+    bindings: [{ name: "FORECAST_BRIEF_AGENT", class_name: "ForecastBriefAgent" }]
+  };
+  config.exports = {
+    ForecastBriefAgent: { type: "durable-object", storage: "sqlite" }
+  };
+  config.vars.FORECAST_BRIEF_ENABLED = "false";
+  config.vars.NARRATIVE_ENABLED = "true";
   config.vars.GEMINI_API_KEY = "must-not-be-tracked";
 
   assert.deepEqual(wranglerStructureFailures(config, configPath), [
-    "FORECAST_BRIEF_AGENT must bind exactly once to ForecastBriefAgent.",
-    "ForecastBriefAgent must be declared as a live SQLite durable-object export.",
-    "FORECAST_BRIEF_ENABLED must remain false; ForecastBriefAgent is dormant rollback compatibility, not the active Analysis path.",
-    "GEMINI_API_KEY must be a Wrangler secret, never a tracked Worker var."
+    "Durable Object bindings are retired and must not be configured.",
+    "The tracked Wrangler config must not declare Durable Object exports.",
+    "FORECAST_BRIEF_ENABLED belongs to the retired Analysis feature and must be removed.",
+    "GEMINI_API_KEY belongs to the retired Analysis feature and must be removed.",
+    "NARRATIVE_ENABLED belongs to the retired Analysis feature and must be removed."
   ]);
 });
 
-test("instance validation permits only the exact local Durable Object binding", () => {
-  for (const unexpected of [
-    { script_name: "different-worker" },
-    { environment: "production" },
-    { future_capability: true }
-  ]) {
-    const config = structuredClone(canonical);
-    Object.assign(config.durable_objects.bindings[0], unexpected);
-    assert.deepEqual(wranglerStructureFailures(config, configPath), [
-      "FORECAST_BRIEF_AGENT must be a local binding with exactly name and class_name; script_name and environment are not allowed."
-    ]);
-  }
+test("operator overlays may carry the one-time ForecastBriefAgent deletion tombstone", () => {
+  const tombstone = structuredClone(canonical);
+  tombstone.$schema = resolve(root, "apps/web", canonical.$schema);
+  tombstone.main = resolve(root, "apps/web", canonical.main);
+  tombstone.d1_databases[0].migrations_dir = resolve(
+    root,
+    "apps/web",
+    canonical.d1_databases[0].migrations_dir
+  );
+  tombstone.exports = {
+    ForecastBriefAgent: { type: "durable-object", state: "deleted" }
+  };
 
-  const config = structuredClone(canonical);
-  config.durable_objects.bindings.push({
-    name: "UNEXPECTED_AGENT",
-    class_name: "ForecastBriefAgent"
-  });
-  assert.deepEqual(wranglerStructureFailures(config, configPath), [
-    "FORECAST_BRIEF_AGENT must bind exactly once to ForecastBriefAgent."
+  assert.deepEqual(
+    wranglerStructureFailures(
+      tombstone,
+      resolve(root, "apps/web/wrangler.instance.jsonc")
+    ),
+    []
+  );
+  assert.deepEqual(wranglerStructureFailures(tombstone, configPath), [
+    "The tracked Wrangler config must not declare Durable Object exports."
   ]);
 });
 
-test("instance validation protects the outbound narrative pull boundary", () => {
+test("instance validation restricts queues to the single serialized ingest queue", () => {
   const config = structuredClone(canonical);
-  config.queues.producers[1].queue = "wrong-narrative";
+  config.queues.producers.push({ binding: "NARRATIVE_QUEUE", queue: "surf-narrative" });
   config.queues.consumers.push({ queue: "surf-narrative" });
-  config.vars.NARRATIVE_ENABLED = "true";
   config.vars.NARRATIVE_RESULT_TOKEN = "must-not-be-tracked";
 
   assert.deepEqual(wranglerStructureFailures(config, configPath), [
-    "NARRATIVE_QUEUE must produce to surf-narrative.",
+    "INGEST_QUEUE must be the sole queue producer targeting surf-ingest.",
     "Queue consumer must read surf-ingest and dead-letter to surf-ingest-dlq.",
-    "The narrative queue must use an out-of-band HTTP pull consumer, not a Worker consumer.",
-    "The tracked config must keep NARRATIVE_ENABLED=false; activation belongs in the ignored instance overlay.",
-    "NARRATIVE_RESULT_TOKEN must be a Wrangler secret, never a tracked Worker var."
+    "NARRATIVE_RESULT_TOKEN belongs to the retired Analysis feature and must be removed."
   ]);
 });
 
@@ -270,12 +272,10 @@ test("observability validation requires the top-level enablement switch", () => 
 
 test("only the exact tracked config path applies template-only production guards", () => {
   const config = structuredClone(canonical);
-  config.vars.NARRATIVE_ENABLED = "true";
   config.observability.logs.destinations = ["surf-logfire-logs"];
   config.observability.traces.destinations = ["surf-logfire-traces"];
 
   assert.deepEqual(wranglerStructureFailures(config, configPath), [
-    "The tracked config must keep NARRATIVE_ENABLED=false; activation belongs in the ignored instance overlay.",
     "The tracked Wrangler config must remain destination-neutral; account-scoped telemetry destination names belong only in the ignored instance overlay."
   ]);
 
@@ -302,29 +302,6 @@ test("instance validation preserves serialized ingest generations", () => {
 
   assert.deepEqual(wranglerStructureFailures(config, configPath), [
     "Ingest queue consumption must be serialized one message at a time."
-  ]);
-});
-
-test("instance validation preserves the at-most-once paid fallback topology", () => {
-  const config = structuredClone(canonical);
-  config.queues.producers[2].queue = "wrong-fallback";
-  config.queues.consumers[1].max_retries = 2;
-  config.queues.consumers[1].dead_letter_queue = "surf-narrative-fallback-dlq";
-
-  assert.deepEqual(wranglerStructureFailures(config, configPath), [
-    "NARRATIVE_FALLBACK_QUEUE must produce to surf-narrative-fallback.",
-    "Narrative fallback consumption must be serialized with max_retries=0 and no DLQ; D1 owns paid-call idempotency."
-  ]);
-});
-
-test("tracked fallback defaults remain reviewable and bounded", () => {
-  const config = structuredClone(canonical);
-  config.vars.NARRATIVE_FALLBACK_MODEL = "gemini-expensive";
-  config.vars.NARRATIVE_FALLBACK_DAILY_CAP = "20";
-
-  assert.deepEqual(wranglerStructureFailures(config, configPath), [
-    "NARRATIVE_FALLBACK_MODEL must remain gemini-3.6-flash in the tracked canonical config.",
-    "NARRATIVE_FALLBACK_DAILY_CAP must remain 4 in the tracked canonical config."
   ]);
 });
 
@@ -364,20 +341,14 @@ test("instance validation requires the exact Worker version metadata binding", (
   }
 });
 
-test("an ignored instance config cannot reactivate the dormant brief Agent", () => {
+test("retired Analysis vars are rejected even in an ignored instance overlay", () => {
   const config = structuredClone(canonical);
-  config.vars.FORECAST_BRIEF_ENABLED = "true";
+  config.vars.NARRATIVE_ENABLED = "true";
+  config.vars.FORECAST_BRIEF_ENABLED = "false";
   const instanceConfigPath = resolve(root, "apps/web/wrangler.instance.jsonc");
 
   assert.deepEqual(wranglerStructureFailures(config, instanceConfigPath), [
-    "FORECAST_BRIEF_ENABLED must remain false; ForecastBriefAgent is dormant rollback compatibility, not the active Analysis path."
+    "FORECAST_BRIEF_ENABLED belongs to the retired Analysis feature and must be removed.",
+    "NARRATIVE_ENABLED belongs to the retired Analysis feature and must be removed."
   ]);
-});
-
-test("an ignored instance config may enable narrative production after operator setup", () => {
-  const config = structuredClone(canonical);
-  config.vars.NARRATIVE_ENABLED = "true";
-  const instanceConfigPath = resolve(root, "apps/web/wrangler.instance.jsonc");
-
-  assert.deepEqual(wranglerStructureFailures(config, instanceConfigPath), []);
 });

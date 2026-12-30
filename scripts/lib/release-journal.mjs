@@ -12,7 +12,7 @@ import {
   fingerprintCanonicalReleaseValue
 } from "./release-impact.mjs";
 
-export const RELEASE_JOURNAL_SCHEMA_VERSION = 2;
+export const RELEASE_JOURNAL_SCHEMA_VERSION = 3;
 export const RELEASE_POINTER_SCHEMA_VERSION = 1;
 
 export const RELEASE_JOURNAL_STATES = Object.freeze({
@@ -21,7 +21,6 @@ export const RELEASE_JOURNAL_STATES = Object.freeze({
   PREPARED: "prepared",
   WORKER_UPLOADED: "worker-uploaded",
   DATA_PREPARED: "data-prepared",
-  RUNNER_READY: "runner-ready",
   PREDECESSOR_RECHECKED: "predecessor-rechecked",
   WORKER_ACTIVE: "worker-active",
   TRIGGERS_SYNCED: "triggers-synced",
@@ -45,7 +44,6 @@ export const RELEASE_FAILURE_CODES = Object.freeze({
   PREPARE_FAILED: "prepare_failed",
   UPLOAD_FAILED: "upload_failed",
   DATA_PREPARE_FAILED: "data_prepare_failed",
-  RUNNER_FAILED: "runner_failed",
   PREDECESSOR_CHANGED: "predecessor_changed",
   DEPENDENCY_DRIFT: "dependency_drift",
   ACTIVATION_AMBIGUOUS: "activation_ambiguous",
@@ -58,11 +56,8 @@ export const RELEASE_RECEIPT_KEYS = Object.freeze([
   "profileSha256",
   "operatorEnvironmentFingerprint",
   "wranglerConfigSha256",
-  "workerSecretsFingerprint",
   "workerVersionId",
   "deploymentId",
-  "runnerActivationId",
-  "runnerDrainSha256",
   "d1Bookmark",
   "d1ExportSha256",
   "generationId"
@@ -138,62 +133,11 @@ const INACTIVE_REMOTE_UPLOAD_ATTESTATION_KEYS = Object.freeze([
   "workerName",
   "workerRuntimeDigest"
 ]);
-const RUNNER_FAILURE_ATTESTATION_V1_KEYS = Object.freeze([
-  "d1BackupReceiptSha256",
-  "d1ExportBytes",
-  "d1ExportSha256",
-  "failedConfigSha256",
-  "failedJournalSha256",
-  "predecessorDeploymentCreatedOn",
-  "priorRunnerActivationId",
-  "priorRunnerRecordSha256",
-  "priorRunnerReleaseSha",
-  "queueEvidence",
-  "queueTopologyFingerprint",
-  "remoteUploadEvidence",
-  "schemaVersion",
-  "workerUploadReceiptSha256"
-]);
-const RUNNER_FAILURE_ATTESTATION_V2_KEYS = Object.freeze([
-  ...RUNNER_FAILURE_ATTESTATION_V1_KEYS,
-  "committedRunnerActivationId",
-  "committedRunnerArtifactSha256",
-  "committedRunnerProtocolFingerprint",
-  "committedRunnerRecordSha256",
-  "liveWorkerSourceRevision",
-  "runnerTransitionSha256"
-]);
-const RUNNER_FAILURE_ATTESTATION_V3_KEYS = Object.freeze([
-  ...RUNNER_FAILURE_ATTESTATION_V1_KEYS,
-  "externalRunnerActivationId",
-  "externalRunnerSourceRevision",
-  "externalRunnerArtifactSha256",
-  "externalRunnerProtocolFingerprint",
-  "externalRunnerRecordSha256",
-  "liveWorkerSourceRevision",
-  "runnerTransitionSha256"
-]);
-
-function runnerFailureAttestationKeys(schemaVersion) {
-  return schemaVersion === 3
-    ? RUNNER_FAILURE_ATTESTATION_V3_KEYS
-    : schemaVersion === 2
-      ? RUNNER_FAILURE_ATTESTATION_V2_KEYS
-      : RUNNER_FAILURE_ATTESTATION_V1_KEYS;
-}
-
-function runnerFailureAttestationSchema(value) {
-  return Object.hasOwn(value ?? {}, "externalRunnerActivationId")
-    ? 3
-    : Object.hasOwn(value ?? {}, "committedRunnerActivationId") ? 2 : 1;
-}
-
 const PREDECESSOR_KEYS = Object.freeze([
   "releaseId",
   "journalSha256",
   "workerVersionId",
-  "deploymentId",
-  "runnerActivationId"
+  "deploymentId"
 ]);
 
 const POINTER_KEYS = Object.freeze([
@@ -223,7 +167,6 @@ export const RELEASE_LANE_STATE_PATHS = Object.freeze({
     RELEASE_JOURNAL_STATES.PREPARED,
     RELEASE_JOURNAL_STATES.WORKER_UPLOADED,
     RELEASE_JOURNAL_STATES.DATA_PREPARED,
-    RELEASE_JOURNAL_STATES.RUNNER_READY,
     RELEASE_JOURNAL_STATES.PREDECESSOR_RECHECKED,
     RELEASE_JOURNAL_STATES.WORKER_ACTIVE,
     RELEASE_JOURNAL_STATES.TRIGGERS_SYNCED,
@@ -316,11 +259,6 @@ function validatePredecessor(value) {
     "Predecessor Worker version ID"
   );
   nullablePattern(value.deploymentId, UUID_PATTERN, "Predecessor deployment ID");
-  nullablePattern(
-    value.runnerActivationId,
-    SAFE_ID_PATTERN,
-    "Predecessor runner activation ID"
-  );
   const hasAny = Object.values(value).some((entry) => entry !== null);
   const hasIdentity = value.releaseId !== null && value.journalSha256 !== null;
   const hasExternalDeployment =
@@ -490,95 +428,6 @@ function validateInactiveUploadAttestation(value) {
   });
 }
 
-function validateRunnerFailureAttestation(value) {
-  const keys = runnerFailureAttestationKeys(value?.schemaVersion);
-  exactKeys(
-    value,
-    keys,
-    "Runner-failure replacement attestation"
-  );
-  if (![1, 2, 3].includes(value.schemaVersion)) {
-    throw new Error(
-      "Runner-failure replacement attestation schema is unsupported"
-    );
-  }
-  for (const [field, label] of [
-    [value.failedJournalSha256, "failed journal"],
-    [value.failedConfigSha256, "failed config"],
-    [value.workerUploadReceiptSha256, "Worker upload receipt"],
-    [value.d1BackupReceiptSha256, "D1 backup receipt"],
-    [value.d1ExportSha256, "D1 export"],
-    [value.priorRunnerRecordSha256, "prior runner record"],
-    [value.queueTopologyFingerprint, "Queue topology"],
-    ...(value.schemaVersion === 2
-      ? [
-          [value.committedRunnerArtifactSha256, "committed runner artifact"],
-          [
-            value.committedRunnerProtocolFingerprint,
-            "committed runner protocol"
-          ],
-          [value.committedRunnerRecordSha256, "committed runner record"],
-          [value.runnerTransitionSha256, "runner transition"]
-        ]
-      : []),
-    ...(value.schemaVersion === 3
-      ? [
-          [value.externalRunnerArtifactSha256, "external runner artifact"],
-          [value.externalRunnerProtocolFingerprint, "external runner protocol"],
-          [value.externalRunnerRecordSha256, "external runner record"],
-          [value.runnerTransitionSha256, "external runner transition"]
-        ]
-      : [])
-  ]) {
-    if (!SHA256_PATTERN.test(field ?? "")) {
-      throw new Error(
-        `Runner-failure replacement attestation has an invalid ${label} SHA-256`
-      );
-    }
-  }
-  if (
-    !SAFE_ID_PATTERN.test(value.priorRunnerActivationId ?? "") ||
-    !SHA_PATTERN.test(value.priorRunnerReleaseSha ?? "") ||
-    !Number.isSafeInteger(value.d1ExportBytes) ||
-    value.d1ExportBytes < 1
-  ) {
-    throw new Error("Runner-failure replacement attestation is invalid");
-  }
-  if (
-    value.schemaVersion === 2 &&
-    (!SAFE_ID_PATTERN.test(value.committedRunnerActivationId ?? "") ||
-      !SHA_PATTERN.test(value.liveWorkerSourceRevision ?? ""))
-  ) {
-    throw new Error(
-      "Runner-failure replacement committed runner identity is invalid"
-    );
-  }
-  if (
-    value.schemaVersion === 3 &&
-    (!SAFE_ID_PATTERN.test(value.externalRunnerActivationId ?? "") ||
-      value.externalRunnerActivationId === value.priorRunnerActivationId ||
-      !SHA_PATTERN.test(value.externalRunnerSourceRevision ?? "") ||
-      !SHA_PATTERN.test(value.liveWorkerSourceRevision ?? "") ||
-      value.liveWorkerSourceRevision !== value.priorRunnerReleaseSha)
-  ) {
-    throw new Error("Runner-failure external migration identity is invalid");
-  }
-  exactIsoTimestampNanoseconds(
-    value.predecessorDeploymentCreatedOn,
-    "Predecessor deployment creation time"
-  );
-  return Object.freeze({
-    ...value,
-    queueEvidence: validatedBeforeUploadQueueEvidence(
-      value.predecessorDeploymentCreatedOn,
-      value.queueEvidence
-    ),
-    remoteUploadEvidence: validateInactiveRemoteUploadAttestation(
-      value.remoteUploadEvidence
-    )
-  });
-}
-
 function validateSupersededBy(value) {
   if (value === null) return null;
   const hasBeforeUploadAttestation = Object.hasOwn(
@@ -589,17 +438,7 @@ function validateSupersededBy(value) {
     value,
     "inactiveUploadAttestation"
   );
-  const hasRunnerFailureAttestation = Object.hasOwn(
-    value,
-    "runnerFailureAttestation"
-  );
-  if (
-    [
-      hasBeforeUploadAttestation,
-      hasInactiveUploadAttestation,
-      hasRunnerFailureAttestation
-    ].filter(Boolean).length > 1
-  ) {
+  if (hasBeforeUploadAttestation && hasInactiveUploadAttestation) {
     throw new Error(
       "A replacement link cannot contain multiple recovery attestations"
     );
@@ -610,9 +449,7 @@ function validateSupersededBy(value) {
       ? [...SUPERSEDED_BY_KEYS, "beforeUploadAttestation"]
       : hasInactiveUploadAttestation
         ? [...SUPERSEDED_BY_KEYS, "inactiveUploadAttestation"]
-        : hasRunnerFailureAttestation
-          ? [...SUPERSEDED_BY_KEYS, "runnerFailureAttestation"]
-      : SUPERSEDED_BY_KEYS,
+        : SUPERSEDED_BY_KEYS,
     "Superseding release link"
   );
   if (!RELEASE_ID_PATTERN.test(value.releaseId ?? "")) {
@@ -637,13 +474,6 @@ function validateSupersededBy(value) {
             value.inactiveUploadAttestation
           )
         }
-      : {}),
-    ...(hasRunnerFailureAttestation
-      ? {
-          runnerFailureAttestation: validateRunnerFailureAttestation(
-            value.runnerFailureAttestation
-          )
-        }
       : {})
   });
 }
@@ -661,19 +491,8 @@ function validateReceipts(value) {
     SHA256_PATTERN,
     "Wrangler config receipt"
   );
-  nullablePattern(
-    value.workerSecretsFingerprint,
-    SHA256_PATTERN,
-    "Worker secrets receipt"
-  );
   nullablePattern(value.workerVersionId, UUID_PATTERN, "Worker version receipt");
   nullablePattern(value.deploymentId, UUID_PATTERN, "Deployment receipt");
-  nullablePattern(
-    value.runnerActivationId,
-    SAFE_ID_PATTERN,
-    "Runner activation receipt"
-  );
-  nullablePattern(value.runnerDrainSha256, SHA256_PATTERN, "Runner drain receipt");
   nullablePattern(value.d1Bookmark, SAFE_ID_PATTERN, "D1 bookmark receipt");
   nullablePattern(value.d1ExportSha256, SHA256_PATTERN, "D1 export receipt");
   nullablePattern(value.generationId, SAFE_ID_PATTERN, "Generation receipt");
@@ -689,8 +508,7 @@ function emptyReceipts() {
 const PREPARED_RECEIPT_KEYS = Object.freeze([
   "profileSha256",
   "operatorEnvironmentFingerprint",
-  "wranglerConfigSha256",
-  "workerSecretsFingerprint"
+  "wranglerConfigSha256"
 ]);
 
 function hasOnlyPreparedReceipts(receipts) {
@@ -698,18 +516,6 @@ function hasOnlyPreparedReceipts(receipts) {
     PREPARED_RECEIPT_KEYS.includes(key)
       ? receipts[key] !== null
       : receipts[key] === null
-  );
-}
-
-function hasExactRunnerFailureReceipts(receipts) {
-  const required = new Set([
-    ...PREPARED_RECEIPT_KEYS,
-    "workerVersionId",
-    "d1Bookmark",
-    "d1ExportSha256"
-  ]);
-  return RELEASE_RECEIPT_KEYS.every((key) =>
-    required.has(key) ? receipts[key] !== null : receipts[key] === null
   );
 }
 
@@ -746,8 +552,6 @@ function validateStateRequirements(journal) {
   if (
     journal.lane === RELEASE_LANES.ASSETS_ONLY &&
     [
-      journal.receipts.runnerActivationId,
-      journal.receipts.runnerDrainSha256,
       journal.receipts.d1Bookmark,
       journal.receipts.d1ExportSha256,
       journal.receipts.generationId
@@ -775,13 +579,6 @@ function validateStateRequirements(journal) {
     effectiveState,
     key: "wranglerConfigSha256",
     label: "Wrangler config",
-    milestone: RELEASE_JOURNAL_STATES.PREPARED
-  });
-  validateReceiptBoundary(journal, {
-    path,
-    effectiveState,
-    key: "workerSecretsFingerprint",
-    label: "Worker secrets",
     milestone: RELEASE_JOURNAL_STATES.PREPARED
   });
   validateReceiptBoundary(journal, {
@@ -832,24 +629,6 @@ function validateStateRequirements(journal) {
     validateReceiptBoundary(journal, {
       path,
       effectiveState,
-      key: "runnerActivationId",
-      label: "runner activation",
-      milestone: RELEASE_JOURNAL_STATES.RUNNER_READY,
-      // Analysis-disabled instances intentionally have no live runner even
-      // when a target commit contains runner changes.
-      optional: true
-    });
-    validateReceiptBoundary(journal, {
-      path,
-      effectiveState,
-      key: "runnerDrainSha256",
-      label: "runner drain",
-      milestone: RELEASE_JOURNAL_STATES.RUNNER_READY,
-      optional: true
-    });
-    validateReceiptBoundary(journal, {
-      path,
-      effectiveState,
       key: "generationId",
       label: "generation",
       milestone: RELEASE_JOURNAL_STATES.GENERATION_VERIFIED,
@@ -858,11 +637,6 @@ function validateStateRequirements(journal) {
     if (!generationRequired && journal.receipts.generationId !== null) {
       throw new Error(
         "A release without materialization or seed impact cannot record a generation receipt"
-      );
-    }
-    if (!impact.runner && journal.receipts.runnerDrainSha256 !== null) {
-      throw new Error(
-        "A release without runner impact cannot record a runner drain receipt"
       );
     }
   }
@@ -968,17 +742,6 @@ export function assertReleaseJournal(value) {
       "Only a prepared inactive-upload replacement may retain its attestation"
     );
   }
-  if (
-    supersededBy?.runnerFailureAttestation !== undefined &&
-    (value.state !== RELEASE_JOURNAL_STATES.REPLACED ||
-      value.lane !== RELEASE_LANES.CONSERVATIVE_FULL ||
-      value.resumeFrom !== RELEASE_JOURNAL_STATES.DATA_PREPARED ||
-      value.failureCode !== RELEASE_FAILURE_CODES.RUNNER_FAILED)
-  ) {
-    throw new Error(
-      "Only an exact data-prepared runner failure may retain its replacement attestation"
-    );
-  }
   nullablePattern(value.failureCode, FAILURE_CODE_PATTERN, "Release failure code");
   if (value.failureCode !== null && !ALLOWED_FAILURE_CODES.has(value.failureCode)) {
     throw new Error("Release journal contains an unknown failure code");
@@ -997,7 +760,6 @@ export function assertReleaseJournal(value) {
       value.failureCode === RELEASE_FAILURE_CODES.PREPARE_FAILED &&
       receiptFree &&
       exactLivePredecessor &&
-      predecessor.runnerActivationId !== null &&
       supersededBy?.beforeUploadAttestation?.schemaVersion === 1 &&
       supersededBy?.beforeUploadAttestation?.queueTopologyFingerprint ===
         targetFingerprints.queueTopology) ||
@@ -1005,7 +767,6 @@ export function assertReleaseJournal(value) {
       value.failureCode === RELEASE_FAILURE_CODES.UPLOAD_FAILED &&
       hasOnlyPreparedReceipts(receipts) &&
       exactLivePredecessor &&
-      predecessor.runnerActivationId !== null &&
       ((supersededBy?.beforeUploadAttestation?.schemaVersion === 2 &&
         supersededBy.beforeUploadAttestation.failedConfigSha256 ===
           receipts.wranglerConfigSha256 &&
@@ -1028,53 +789,9 @@ export function assertReleaseJournal(value) {
             targetFingerprints.workerAssets &&
           supersededBy.inactiveUploadAttestation.remoteUploadEvidence
             .inactiveWorkerVersionId !== predecessor.workerVersionId)));
-  const runnerFailureAttestation = supersededBy?.runnerFailureAttestation;
-  const validRunnerFailureReplacementBoundary =
-    value.resumeFrom === RELEASE_JOURNAL_STATES.DATA_PREPARED &&
-    value.failureCode === RELEASE_FAILURE_CODES.RUNNER_FAILED &&
-    value.lane === RELEASE_LANES.CONSERVATIVE_FULL &&
-    hasExactRunnerFailureReceipts(receipts) &&
-    exactLivePredecessor &&
-    predecessor.runnerActivationId !== null &&
-    [1, 2, 3].includes(runnerFailureAttestation?.schemaVersion) &&
-    runnerFailureAttestation.failedJournalSha256 ===
-      value.previousJournalSha256 &&
-    runnerFailureAttestation.failedConfigSha256 ===
-      receipts.wranglerConfigSha256 &&
-    runnerFailureAttestation.queueTopologyFingerprint ===
-      targetFingerprints.queueTopology &&
-    runnerFailureAttestation.remoteUploadEvidence.releaseTag ===
-      value.releaseId &&
-    runnerFailureAttestation.remoteUploadEvidence.sourceRevision ===
-      value.targetGitSha &&
-    runnerFailureAttestation.remoteUploadEvidence.workerRuntimeDigest ===
-      targetFingerprints.workerRuntime &&
-    runnerFailureAttestation.remoteUploadEvidence.clientBuildDigest ===
-      targetFingerprints.workerAssets &&
-    runnerFailureAttestation.remoteUploadEvidence.inactiveWorkerVersionId ===
-      receipts.workerVersionId &&
-    runnerFailureAttestation.remoteUploadEvidence.inactiveWorkerVersionId !==
-      predecessor.workerVersionId &&
-    runnerFailureAttestation.d1ExportSha256 === receipts.d1ExportSha256 &&
-    runnerFailureAttestation.priorRunnerActivationId ===
-      predecessor.runnerActivationId &&
-    (runnerFailureAttestation.schemaVersion === 1 ||
-      (runnerFailureAttestation.schemaVersion === 2 &&
-        runnerFailureAttestation.committedRunnerActivationId ===
-        value.releaseId &&
-        runnerFailureAttestation.committedRunnerProtocolFingerprint ===
-          targetFingerprints.narrativeContract &&
-        (predecessor.releaseId !== null ||
-          runnerFailureAttestation.liveWorkerSourceRevision ===
-            runnerFailureAttestation.priorRunnerReleaseSha)) ||
-      (runnerFailureAttestation.schemaVersion === 3 &&
-        predecessor.releaseId !== null &&
-        runnerFailureAttestation.externalRunnerActivationId !== value.releaseId &&
-        runnerFailureAttestation.externalRunnerProtocolFingerprint === targetFingerprints.narrativeContract));
   if (
     value.state === RELEASE_JOURNAL_STATES.REPLACED &&
-    !validReplacementBoundary &&
-    !validRunnerFailureReplacementBoundary
+    !validReplacementBoundary
   ) {
     throw new Error(
       "A replaced release must retain an allowed replacement boundary and exact live predecessor"
@@ -1397,7 +1114,6 @@ export function assertBeforeUploadReplacementEvidence(journal, evidence) {
       "failedQueueTopologyFingerprint",
       "liveDeploymentId",
       "liveDeploymentCreatedOn",
-      "liveRunnerActivationId",
       "liveWorkerVersionId",
       "queueEvidence",
       "remoteUploadEvidence",
@@ -1427,9 +1143,7 @@ export function assertBeforeUploadReplacementEvidence(journal, evidence) {
   }
   if (
     evidence.liveWorkerVersionId !== current.predecessor.workerVersionId ||
-    evidence.liveDeploymentId !== current.predecessor.deploymentId ||
-    evidence.liveRunnerActivationId !== current.predecessor.runnerActivationId ||
-    current.predecessor.runnerActivationId === null
+    evidence.liveDeploymentId !== current.predecessor.deploymentId
   ) {
     throw new Error(
       "Before-upload replacement live predecessor differs from the failed release"
@@ -1546,7 +1260,6 @@ export function assertInactiveUploadReplacementEvidence(journal, evidence) {
       "failedQueueTopologyFingerprint",
       "liveDeploymentCreatedOn",
       "liveDeploymentId",
-      "liveRunnerActivationId",
       "liveWorkerVersionId",
       "queueEvidence",
       "remoteUploadEvidence",
@@ -1567,9 +1280,7 @@ export function assertInactiveUploadReplacementEvidence(journal, evidence) {
   }
   if (
     evidence.liveWorkerVersionId !== current.predecessor.workerVersionId ||
-    evidence.liveDeploymentId !== current.predecessor.deploymentId ||
-    evidence.liveRunnerActivationId !== current.predecessor.runnerActivationId ||
-    current.predecessor.runnerActivationId === null
+    evidence.liveDeploymentId !== current.predecessor.deploymentId
   ) {
     throw new Error(
       "Inactive-upload replacement live predecessor differs from the failed release"
@@ -1683,141 +1394,6 @@ export function replaceInactiveUploadReleaseJournal(
   );
 }
 
-export function assertRunnerFailureReplacementEvidence(journal, evidence) {
-  const current = assertReleaseJournal(journal);
-  const schemaVersion = runnerFailureAttestationSchema(evidence);
-  const attestationKeys = runnerFailureAttestationKeys(schemaVersion);
-  exactKeys(
-    evidence,
-    [
-      ...attestationKeys.filter(
-        (key) => key !== "schemaVersion"
-      ),
-      "liveDeploymentId",
-      "liveWorkerVersionId"
-    ],
-    "Runner-failure replacement evidence"
-  );
-  if (
-    current.state !== RELEASE_JOURNAL_STATES.RETRYABLE_FAILURE ||
-    current.lane !== RELEASE_LANES.CONSERVATIVE_FULL ||
-    current.resumeFrom !== RELEASE_JOURNAL_STATES.DATA_PREPARED ||
-    current.failureCode !== RELEASE_FAILURE_CODES.RUNNER_FAILED ||
-    !hasExactRunnerFailureReceipts(current.receipts)
-  ) {
-    throw new Error(
-      "Runner-failure replacement requires an exact data-prepared runner failure"
-    );
-  }
-  if (
-    evidence.liveWorkerVersionId !== current.predecessor.workerVersionId ||
-    evidence.liveDeploymentId !== current.predecessor.deploymentId ||
-    current.predecessor.runnerActivationId === null
-  ) {
-    throw new Error(
-      "Runner-failure replacement live predecessor differs from the failed release"
-    );
-  }
-  const attestation = validateRunnerFailureAttestation({
-    schemaVersion,
-    ...Object.fromEntries(
-      attestationKeys.filter(
-        (key) => key !== "schemaVersion"
-      ).map((key) => [key, evidence[key]])
-    )
-  });
-  if (
-    attestation.failedJournalSha256 !== fingerprintReleaseJournal(current) ||
-    attestation.failedConfigSha256 !== current.receipts.wranglerConfigSha256 ||
-    attestation.queueTopologyFingerprint !==
-      current.targetFingerprints.queueTopology ||
-    attestation.remoteUploadEvidence.releaseTag !== current.releaseId ||
-    attestation.remoteUploadEvidence.sourceRevision !== current.targetGitSha ||
-    attestation.remoteUploadEvidence.workerRuntimeDigest !==
-      current.targetFingerprints.workerRuntime ||
-    attestation.remoteUploadEvidence.clientBuildDigest !==
-      current.targetFingerprints.workerAssets ||
-    attestation.remoteUploadEvidence.inactiveWorkerVersionId !==
-      current.receipts.workerVersionId ||
-    attestation.remoteUploadEvidence.inactiveWorkerVersionId ===
-      current.predecessor.workerVersionId ||
-    attestation.d1ExportSha256 !== current.receipts.d1ExportSha256 ||
-    attestation.priorRunnerActivationId !==
-      current.predecessor.runnerActivationId ||
-    (schemaVersion === 2 &&
-      (attestation.committedRunnerActivationId !== current.releaseId ||
-        attestation.committedRunnerProtocolFingerprint !==
-          current.targetFingerprints.narrativeContract ||
-        (current.predecessor.releaseId === null &&
-          attestation.liveWorkerSourceRevision !==
-            attestation.priorRunnerReleaseSha))) ||
-    (schemaVersion === 3 &&
-      (current.predecessor.releaseId === null ||
-        attestation.externalRunnerActivationId === current.releaseId ||
-        attestation.externalRunnerProtocolFingerprint !== current.targetFingerprints.narrativeContract))
-  ) {
-    throw new Error(
-      "Runner-failure replacement evidence differs from the failed release"
-    );
-  }
-  const predecessorCreated = exactIsoTimestampNanoseconds(
-    attestation.predecessorDeploymentCreatedOn,
-    "Predecessor deployment creation time"
-  );
-  if (
-    exactIsoTimestampNanoseconds(
-      attestation.remoteUploadEvidence.inactiveWorkerCreatedOn,
-      "Inactive Worker version creation time"
-    ) <= predecessorCreated
-  ) {
-    throw new Error(
-      "Runner-failure replacement inactive Worker does not postdate the live predecessor"
-    );
-  }
-  return Object.freeze({
-    ...evidence,
-    queueEvidence: attestation.queueEvidence,
-    remoteUploadEvidence: attestation.remoteUploadEvidence
-  });
-}
-
-export function replaceRunnerFailureReleaseJournal(
-  journal,
-  { releaseId, targetGitSha, evidence, at } = {}
-) {
-  const current = assertReleaseJournal(journal);
-  if (current.state !== RELEASE_JOURNAL_STATES.RETRYABLE_FAILURE) {
-    throw new Error(
-      "Only a retryable release may replace a data-prepared runner failure"
-    );
-  }
-  const validatedEvidence = assertRunnerFailureReplacementEvidence(
-    current,
-    evidence
-  );
-  const schemaVersion = runnerFailureAttestationSchema(validatedEvidence);
-  const attestationKeys = runnerFailureAttestationKeys(schemaVersion);
-  return revisedJournal(
-    current,
-    {
-      state: RELEASE_JOURNAL_STATES.REPLACED,
-      supersededBy: validateSupersededBy({
-        releaseId,
-        targetGitSha,
-        runnerFailureAttestation: {
-          schemaVersion,
-          ...Object.fromEntries(
-            attestationKeys.filter(
-              (key) => key !== "schemaVersion"
-            ).map((key) => [key, validatedEvidence[key]])
-          )
-        }
-      })
-    },
-    at
-  );
-}
-
 export function predecessorForReleaseReplacement(journal) {
   const replaced = assertReleaseJournal(journal);
   if (replaced.state !== RELEASE_JOURNAL_STATES.REPLACED) {
@@ -1835,65 +1411,8 @@ export function predecessorForReleaseReplacement(journal) {
     releaseId: replaced.releaseId,
     journalSha256: fingerprintReleaseJournal(replaced),
     workerVersionId: replaced.predecessor.workerVersionId,
-    deploymentId: replaced.predecessor.deploymentId,
-    runnerActivationId:
-      replaced.supersededBy?.runnerFailureAttestation?.schemaVersion === 3
-        ? replaced.supersededBy.runnerFailureAttestation.externalRunnerActivationId
-        : replaced.supersededBy?.runnerFailureAttestation?.schemaVersion === 2
-        ? replaced.supersededBy.runnerFailureAttestation
-            .committedRunnerActivationId
-        : replaced.predecessor.runnerActivationId
+    deploymentId: replaced.predecessor.deploymentId
   });
-}
-
-export function assertRunnerFailureReplacementTargetFingerprints(
-  failedJournal,
-  targetFingerprints
-) {
-  const failed = assertReleaseJournal(failedJournal);
-  if (!isRunnerFailureReplacementJournal(failed)) {
-    throw new Error(
-      "Runner-failure target comparison requires its exact failed or linked journal"
-    );
-  }
-  const target = assertReleaseFingerprintSet(
-    targetFingerprints,
-    "Runner-failure replacement target fingerprints"
-  );
-  const drift = RELEASE_FINGERPRINT_KEYS.filter(
-    (key) =>
-      !["runnerArtifact", "releaseTooling"].includes(key) &&
-      failed.targetFingerprints[key] !== target[key]
-  );
-  if (drift.length > 0) {
-    throw new Error(
-      `Runner-failure replacement changes forbidden fingerprints: ${drift.join(
-        ", "
-      )}`
-    );
-  }
-  if (
-    ["runnerArtifact", "releaseTooling"].every(
-      (key) => failed.targetFingerprints[key] === target[key]
-    )
-  ) {
-    throw new Error(
-      "Runner-failure replacement must change runnerArtifact or releaseTooling"
-    );
-  }
-  return target;
-}
-
-function isRunnerFailureReplacementJournal(journal) {
-  return (
-    journal.lane === RELEASE_LANES.CONSERVATIVE_FULL &&
-    journal.resumeFrom === RELEASE_JOURNAL_STATES.DATA_PREPARED &&
-    journal.failureCode === RELEASE_FAILURE_CODES.RUNNER_FAILED &&
-    [
-      RELEASE_JOURNAL_STATES.RETRYABLE_FAILURE,
-      RELEASE_JOURNAL_STATES.REPLACED
-    ].includes(journal.state)
-  );
 }
 
 export function assertReleaseReplacement(
@@ -1903,22 +1422,13 @@ export function assertReleaseReplacement(
   const failed = assertReleaseJournal(failedJournal);
   const replacement = assertReleaseJournal(replacementJournal);
   const expectedPredecessor = predecessorForReleaseReplacement(failed);
-  const runnerFailureReplacement =
-    failed.supersededBy?.runnerFailureAttestation !== undefined;
-  if (runnerFailureReplacement) {
-    assertRunnerFailureReplacementTargetFingerprints(
-      failed,
-      replacement.targetFingerprints
-    );
-  }
   if (
     failed.state !== RELEASE_JOURNAL_STATES.REPLACED ||
     failed.supersededBy?.releaseId !== replacement.releaseId ||
     failed.supersededBy?.targetGitSha !== replacement.targetGitSha ||
     ([
       RELEASE_JOURNAL_STATES.VERIFIED,
-      RELEASE_JOURNAL_STATES.PREPARED,
-      RELEASE_JOURNAL_STATES.DATA_PREPARED
+      RELEASE_JOURNAL_STATES.PREPARED
     ].includes(failed.resumeFrom) &&
       replacement.lane !== RELEASE_LANES.CONSERVATIVE_FULL) ||
     canonicalReleaseJson(replacement.predecessor) !==
@@ -1941,10 +1451,7 @@ export function assertReleaseSupersession(failedJournal, replacementJournal) {
     replacement.predecessor.releaseId !== failed.releaseId ||
     replacement.predecessor.journalSha256 !== fingerprintReleaseJournal(failed) ||
     replacement.predecessor.workerVersionId !== failed.receipts.workerVersionId ||
-    replacement.predecessor.deploymentId !== failed.receipts.deploymentId ||
-    replacement.predecessor.runnerActivationId !==
-      (failed.receipts.runnerActivationId ??
-        failed.predecessor.runnerActivationId)
+    replacement.predecessor.deploymentId !== failed.receipts.deploymentId
   ) {
     throw new Error("Fix-forward replacement does not exactly link its superseded release");
   }

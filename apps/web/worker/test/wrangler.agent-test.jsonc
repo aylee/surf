@@ -1,6 +1,6 @@
 {
   "$schema": "../../node_modules/wrangler/config-schema.json",
-  "name": "surf-forecast-brief-agent-test",
+  "name": "surf-worker-test",
   "main": "../index.ts",
   "compatibility_date": "2026-07-08",
   "compatibility_flags": ["nodejs_compat"],
@@ -12,30 +12,13 @@
   "vars": {
     "ENVIRONMENT": "test",
     "SURF_REGION": "norcal",
-    "SURF_USER_AGENT": "surf-agent-test/1.0",
-    // Dormant compatibility suite only. Supported instance configs must keep
-    // this false and Analysis v5 never signals this Agent.
-    "FORECAST_BRIEF_ENABLED": "true"
-  },
-  "durable_objects": {
-    "bindings": [
-      {
-        "name": "FORECAST_BRIEF_AGENT",
-        "class_name": "ForecastBriefAgent"
-      }
-    ]
-  },
-  "exports": {
-    "ForecastBriefAgent": {
-      "type": "durable-object",
-      "storage": "sqlite"
-    }
+    "SURF_USER_AGENT": "surf-worker-test/1.0"
   },
   "r2_buckets": [{ "binding": "RAW_ARTIFACTS", "bucket_name": "surf-raw-test" }],
   "d1_databases": [
     {
       "binding": "DB",
-      "database_name": "surf-agent-test",
+      "database_name": "surf-worker-test",
       "migrations_dir": "../../../../packages/db/migrations"
     }
   ]

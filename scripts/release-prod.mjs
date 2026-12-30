@@ -9,7 +9,6 @@ import {
   lstatSync,
   mkdirSync,
   mkdtempSync,
-  readFileSync,
   readdirSync,
   realpathSync,
   rmSync,
@@ -36,7 +35,6 @@ import {
   RELEASE_POINTER_KINDS,
   assertBeforeUploadReplacementEvidence,
   assertInactiveUploadReplacementEvidence,
-  assertRunnerFailureReplacementTargetFingerprints,
   assertReleaseJournal,
   assertReleaseReplacement,
   assertReleaseSupersession,
@@ -74,25 +72,19 @@ import {
 } from "./lib/cloudflare-command-context.mjs";
 import { clientBuildDigest } from "./lib/build-identity.mjs";
 import {
-  assertRoutineNarrativeContractTransition,
-  assertRoutineRunnerRuntimeTransition,
-  assertRoutineWorkerSecretTransition,
   computeReleaseFingerprints,
-  privateFileHmacFingerprint,
   queueTopologyFingerprint,
-  runnerReplacementRequired,
   sha256File
 } from "./lib/release-fingerprints.mjs";
 import {
   createProductionChildEnvironment,
   createReleaseLocalEnvironment,
-  inspectWorkerSecrets,
   optionalClientBuildEnvironment,
   requireProductionIngestToken,
-  stageWorkerSecretsSnapshot,
   validateProductionOperatorEnvironment
 } from "./lib/release-secrets.mjs";
 import {
+  assertNoRetiredLiveSecretBindings,
   buildWorkerCandidate,
   createWorkerReleaseOperations,
   expectedWorkerBindingDescriptor,
@@ -101,12 +93,6 @@ import {
 import { createReleaseStorage } from "./lib/release-storage.mjs";
 import { acquireReleaseLock } from "./lib/release-lock.mjs";
 import { readStrictDotenvFile } from "./lib/strict-env-file.mjs";
-import {
-  discoverRunnerActivationFromInstalledPlist,
-  verifyActiveRunnerCompatibility,
-  verifyRunnerEnvironmentBindings
-} from "./lib/release-runner-compatibility.mjs";
-import { activateTargetRunner } from "./lib/release-runner-activation.mjs";
 import { readVerifiedFileSnapshot } from "./lib/verified-file-snapshot.mjs";
 import {
   assertBeforeUploadReplacementArtifactsAbsent,
@@ -119,24 +105,6 @@ import {
   commitInactiveUploadReplacement,
   previewInactiveUploadReplacement
 } from "./lib/release-inactive-upload-replacement.mjs";
-import {
-  establishRunnerFailureReplacement
-} from "./lib/release-runner-failure-replacement.mjs";
-import {
-  createRunnerFailureRecoveryAttestor,
-  guardExternalRunnerMigrationRecord
-} from "./lib/release-runner-failure-attestation.mjs";
-import {
-  committedRunnerLineagePlan,
-  committedRunnerResumeLineagePlan,
-  linkedCommittedRunnerFailureSource,
-  linkedExternalRunnerMigrationEvidence,
-  runnerFailureRecoveryMode
-} from "./lib/release-runner-failure-lineage.mjs";
-import {
-  inspectRunnerTransitionInstallState,
-  verifyCommittedRunnerDrainEvidence
-} from "../apps/narrative-runner/scripts/manage-launch-agents.mjs";
 
 const INTERNAL_ENV = "SURF_RELEASE_EXECUTION_ROOT";
 const TARGET_ENV = "SURF_RELEASE_TARGET_SHA";
@@ -148,6 +116,11 @@ const FORWARDED_SIGNALS = Object.freeze(["SIGINT", "SIGTERM", "SIGHUP"]);
 const SIGNAL_EXIT_CODES = Object.freeze({ SIGINT: 130, SIGTERM: 143, SIGHUP: 129 });
 const PROCESS_GROUP_STOP_TIMEOUT_MS = 10_000;
 const MAX_RELEASE_PRIVATE_JSON_BYTES = 4 * 1024 * 1024;
+const PREPARED_RECEIPT_KEYS = new Set([
+  "profileSha256",
+  "operatorEnvironmentFingerprint",
+  "wranglerConfigSha256"
+]);
 
 function handoffTokenHash(token) {
   return createHash("sha256")
@@ -350,23 +323,16 @@ function isBeforeUploadReplacementBoundary(journal) {
     journal.resumeFrom === RELEASE_JOURNAL_STATES.VERIFIED &&
     journal.failureCode === RELEASE_FAILURE_CODES.PREPARE_FAILED &&
     Object.values(journal.receipts).every((value) => value === null);
-  const preparedReceiptKeys = new Set([
-    "profileSha256",
-    "operatorEnvironmentFingerprint",
-    "wranglerConfigSha256",
-    "workerSecretsFingerprint"
-  ]);
   const preparedUploadFailure =
     journal.resumeFrom === RELEASE_JOURNAL_STATES.PREPARED &&
     journal.failureCode === RELEASE_FAILURE_CODES.UPLOAD_FAILED &&
     Object.entries(journal.receipts).every(([key, value]) =>
-      preparedReceiptKeys.has(key) ? value !== null : value === null
+      PREPARED_RECEIPT_KEYS.has(key) ? value !== null : value === null
     );
   return (
     (verifiedPrepareFailure || preparedUploadFailure) &&
     journal.predecessor.workerVersionId !== null &&
     journal.predecessor.deploymentId !== null &&
-    journal.predecessor.runnerActivationId !== null &&
     (journal.state !== RELEASE_JOURNAL_STATES.REPLACED ||
       journal.supersededBy?.beforeUploadAttestation !== undefined)
   );
@@ -392,21 +358,14 @@ function journalTargetForBeforeUploadReplacementRetry(profile, releaseId) {
 }
 
 function isInactiveUploadReplacementBoundary(journal) {
-  const preparedReceiptKeys = new Set([
-    "profileSha256",
-    "operatorEnvironmentFingerprint",
-    "wranglerConfigSha256",
-    "workerSecretsFingerprint"
-  ]);
   const exactPreparedUploadFailure =
     journal.resumeFrom === RELEASE_JOURNAL_STATES.PREPARED &&
     journal.failureCode === RELEASE_FAILURE_CODES.UPLOAD_FAILED &&
     Object.entries(journal.receipts).every(([key, value]) =>
-      preparedReceiptKeys.has(key) ? value !== null : value === null
+      PREPARED_RECEIPT_KEYS.has(key) ? value !== null : value === null
     ) &&
     journal.predecessor.workerVersionId !== null &&
-    journal.predecessor.deploymentId !== null &&
-    journal.predecessor.runnerActivationId !== null;
+    journal.predecessor.deploymentId !== null;
   return (
     exactPreparedUploadFailure &&
     (journal.state !== RELEASE_JOURNAL_STATES.REPLACED ||
@@ -433,119 +392,68 @@ function journalTargetForInactiveUploadReplacementRetry(profile, releaseId) {
   return failed.supersededBy.targetGitSha;
 }
 
-function isRunnerFailureReplacementBoundary(journal) {
-  const requiredReceiptKeys = new Set([
-    "profileSha256",
-    "operatorEnvironmentFingerprint",
-    "wranglerConfigSha256",
-    "workerSecretsFingerprint",
-    "workerVersionId",
-    "d1Bookmark",
-    "d1ExportSha256"
-  ]);
-  const exactRunnerFailure =
-    journal.lane === RELEASE_LANES.CONSERVATIVE_FULL &&
-    journal.resumeFrom === RELEASE_JOURNAL_STATES.DATA_PREPARED &&
-    journal.failureCode === RELEASE_FAILURE_CODES.RUNNER_FAILED &&
-    Object.entries(journal.receipts).every(([key, value]) =>
-      requiredReceiptKeys.has(key) ? value !== null : value === null
-    ) &&
-    journal.predecessor.workerVersionId !== null &&
-    journal.predecessor.deploymentId !== null &&
-    journal.predecessor.runnerActivationId !== null;
-  return (
-    exactRunnerFailure &&
-    (journal.state !== RELEASE_JOURNAL_STATES.REPLACED ||
-      journal.supersededBy?.runnerFailureAttestation !== undefined)
-  );
-}
-
-function journalTargetForRunnerFailureReplacementRetry(profile, releaseId) {
-  const failed = recoveryJournal(profile, releaseId);
-  if (
-    failed.state === RELEASE_JOURNAL_STATES.RETRYABLE_FAILURE &&
-    isRunnerFailureReplacementBoundary(failed)
-  ) {
-    return null;
-  }
-  if (
-    failed.state !== RELEASE_JOURNAL_STATES.REPLACED ||
-    !isRunnerFailureReplacementBoundary(failed)
-  ) {
-    throw new Error(
-      "Runner-failure replacement requires an exact data-prepared runner failure or its linked journal"
-    );
-  }
-  return failed.supersededBy.targetGitSha;
-}
-
-function runnerCompatibilityRequired(impact) {
-  return (
-    impact.workerRuntime ||
-    impact.materialization ||
-    impact.seed ||
-    impact.queueTopology ||
-    impact.runner ||
-    impact.narrativeContract ||
-    impact.secrets
-  );
-}
-
 function generationRequired(impact) {
   return impact.materialization || impact.seed;
 }
 
-function mutationsForClassification(
-  classification,
-  { analysisEnabled = true, restoreLegacyRunner = false } = {}
-) {
+function mutationsForClassification(classification, wranglerConfig = null) {
+  const deletesRetiredBriefDo =
+    wranglerConfig?.exports?.ForecastBriefAgent?.type === "durable-object" &&
+    wranglerConfig?.exports?.ForecastBriefAgent?.state === "deleted";
   if (classification.lane === RELEASE_LANES.ASSETS_ONLY) {
     return [
-      "stage private release config and Worker-secret snapshots",
+      "stage private release config snapshot",
       "upload one inactive Worker version",
       "validate Worker runtime limits",
       "recheck predecessor and activate the exact target at 100%",
-      "verify exact API and static build identity on both production origins"
+      "verify exact API and static build identity on configured production origins"
     ];
   }
   const impact = classification.impact;
-  const mutations = ["stage private release config and Worker-secret snapshots"];
-  if (restoreLegacyRunner) {
-    mutations.unshift(
-      "restore and re-attest the exact installed legacy v3 runner"
-    );
-  }
+  const mutations = ["stage private release config snapshot"];
   if (impact.queueTopology) {
     mutations.push("reconcile configured Queue names");
   }
   mutations.push("upload one inactive Worker version and validate runtime limits");
+  if (deletesRetiredBriefDo) {
+    mutations.push(
+      "delete retired Durable Object class ForecastBriefAgent (irreversible)"
+    );
+  }
   if (impact.migrations || impact.seed) {
     mutations.push("capture a D1 Time Travel bookmark and full SQL export");
   }
   if (impact.migrations) mutations.push("apply pending additive migrations");
   if (impact.seed) mutations.push("apply the deterministic seed");
-  if (analysisEnabled && runnerCompatibilityRequired(impact)) {
-    mutations.push(
-      impact.runner
-        ? "verify and, if required, activate the target narrative runner"
-        : "verify the unchanged compatible narrative runner"
-    );
-  }
   mutations.push(
     "recheck predecessor and activate the exact Worker target at 100%"
   );
   if (impact.queueTopology || impact.triggerTopology) {
     mutations.push(
-      "reconcile stale and configured Queue consumers, then deploy and verify Queue/cron topology"
+      "reconcile stale and configured Queue consumers, then deploy and verify Queue/cron/subdomain topology"
     );
   }
   if (generationRequired(impact)) {
     mutations.push("publish one exact-lineage forecast generation");
   }
   mutations.push(
-    "verify exact API and static build identity on both production origins"
+    "verify exact API and static build identity on configured production origins"
   );
   return mutations;
+}
+
+function assertWorkersDevConfigConsistency(profile, config) {
+  if (profile.workersDevOrigin === null) {
+    if (config?.workers_dev !== false || config?.preview_urls !== false) {
+      throw new Error(
+        "Production profile sets workersDevOrigin to null, so the private Wrangler config must explicitly set workers_dev: false and preview_urls: false"
+      );
+    }
+  } else if (config?.workers_dev === false) {
+    throw new Error(
+      "Private Wrangler config disables workers_dev, so production-profile.json must set workersDevOrigin to null"
+    );
+  }
 }
 
 async function outerMain(options) {
@@ -576,19 +484,12 @@ async function outerMain(options) {
           options.replaceInactiveUpload
         )
       : null;
-    const linkedRunnerFailureReplacementSha = options.replaceRunnerFailure
-      ? journalTargetForRunnerFailureReplacementRetry(
-          profile,
-          options.replaceRunnerFailure
-        )
-      : null;
     fetchTarget(profile.repositoryPath);
     const linkedTargetSha =
       linkedFixForwardSha ??
       linkedPreMutationReplacementSha ??
       linkedBeforeUploadReplacementSha ??
-      linkedInactiveUploadReplacementSha ??
-      linkedRunnerFailureReplacementSha;
+      linkedInactiveUploadReplacementSha;
     if (linkedTargetSha !== null) {
       if (options.sha !== null && options.sha !== linkedTargetSha) {
         throw new Error(
@@ -611,162 +512,113 @@ async function outerMain(options) {
     install: true,
     environment: localEnvironment
   });
-  const runTargetRelease = async () => {
-    const handoff = createInternalHandoff({
-      releaseRoot: prepared.path,
-      targetGitSha: targetSha,
-      profile: profilePath(),
-      argv: process.argv.slice(2)
+  const handoff = createInternalHandoff({
+    releaseRoot: prepared.path,
+    targetGitSha: targetSha,
+    profile: profilePath(),
+    argv: process.argv.slice(2)
+  });
+  try {
+    const child = spawn(
+      process.execPath,
+      [resolve(prepared.path, "scripts/release-prod.mjs"), ...process.argv.slice(2)],
+      {
+        cwd: prepared.path,
+        stdio: ["pipe", "inherit", "inherit"],
+        detached: true,
+        env: {
+          ...localEnvironment,
+          [INTERNAL_ENV]: prepared.path,
+          [TARGET_ENV]: targetSha,
+          [PROFILE_ENV]: profilePath(),
+          [HANDOFF_PATH_ENV]: handoff.path,
+          [HANDOFF_TOKEN_ENV]: handoff.token
+        }
+      }
+    );
+    const childCompletion = new Promise((resolveChild, rejectChild) => {
+      child.once("error", rejectChild);
+      child.once("close", (code, signal) => resolveChild({ code, signal }));
     });
-    try {
-      const child = spawn(
-        process.execPath,
-        [resolve(prepared.path, "scripts/release-prod.mjs"), ...process.argv.slice(2)],
-        {
-          cwd: prepared.path,
-          stdio: ["pipe", "inherit", "inherit"],
-          detached: true,
-          env: {
-            ...localEnvironment,
-            [INTERNAL_ENV]: prepared.path,
-            [TARGET_ENV]: targetSha,
-            [PROFILE_ENV]: profilePath(),
-            [HANDOFF_PATH_ENV]: handoff.path,
-            [HANDOFF_TOKEN_ENV]: handoff.token
-          }
-        }
-      );
-      const childCompletion = new Promise((resolveChild, rejectChild) => {
-        child.once("error", rejectChild);
-        child.once("close", (code, signal) => resolveChild({ code, signal }));
-      });
-      if (!Number.isSafeInteger(child.pid) || child.pid < 1 || !child.stdin) {
-        await childCompletion;
-        throw new Error("Release supervisor could not establish the target process group");
-      }
-      let supervisorError = null;
-      child.stdin.on("error", (error) => {
-        if (error?.code !== "EPIPE") supervisorError ??= error;
-      });
-      process.stdin.pipe(child.stdin);
-
-      let forwardedSignal = null;
-      const handlers = new Map();
-      const sendGroupSignal = (signal) => {
-        try {
-          process.kill(-child.pid, signal);
-        } catch (error) {
-          if (error?.code !== "ESRCH") supervisorError ??= error;
-        }
-      };
-      for (const signal of FORWARDED_SIGNALS) {
-        const handler = () => {
-          forwardedSignal ??= signal;
-          sendGroupSignal(signal);
-        };
-        handlers.set(signal, handler);
-        process.on(signal, handler);
-      }
-      let result;
-      try {
-        result = await childCompletion;
-      } finally {
-        process.stdin.unpipe(child.stdin);
-        child.stdin.destroy();
-        for (const [signal, handler] of handlers) {
-          process.off(signal, handler);
-        }
-      }
-
-      const groupAlive = () => {
-        try {
-          process.kill(-child.pid, 0);
-          return true;
-        } catch (error) {
-          if (error?.code === "EPERM") return true;
-          if (error?.code === "ESRCH") return false;
-          throw error;
-        }
-      };
-      const waitForGroupExit = async (timeoutMs) => {
-        const deadline = Date.now() + timeoutMs;
-        while (groupAlive() && Date.now() < deadline) {
-          await new Promise((resolveDelay) => setTimeout(resolveDelay, 100));
-        }
-        return !groupAlive();
-      };
-      if (!(await waitForGroupExit(PROCESS_GROUP_STOP_TIMEOUT_MS))) {
-        sendGroupSignal("SIGTERM");
-        if (!(await waitForGroupExit(PROCESS_GROUP_STOP_TIMEOUT_MS))) {
-          try {
-            process.kill(-child.pid, "SIGKILL");
-          } catch (error) {
-            if (error?.code !== "ESRCH") throw error;
-          }
-          if (!(await waitForGroupExit(PROCESS_GROUP_STOP_TIMEOUT_MS))) {
-            throw new Error(
-              "Release process group remained alive after bounded termination"
-            );
-          }
-        }
-      }
-      if (forwardedSignal !== null) {
-        process.exitCode = SIGNAL_EXIT_CODES[forwardedSignal] ?? 1;
-      } else if (result.code !== 0) {
-        process.exitCode = result.code ?? SIGNAL_EXIT_CODES[result.signal] ?? 1;
-      }
-      if (supervisorError !== null) throw supervisorError;
-    } finally {
-      rmSync(handoff.directory, { recursive: true, force: true });
+    if (!Number.isSafeInteger(child.pid) || child.pid < 1 || !child.stdin) {
+      await childCompletion;
+      throw new Error("Release supervisor could not establish the target process group");
     }
-  };
-  if (options.plan) {
-    await runTargetRelease();
-    return;
-  }
-  await runTargetRelease();
-}
+    let supervisorError = null;
+    child.stdin.on("error", (error) => {
+      if (error?.code !== "EPIPE") supervisorError ??= error;
+    });
+    process.stdin.pipe(child.stdin);
 
-function exactRunnerManifest(path) {
-  const snapshot = readVerifiedFileSnapshot(path, {
-    label: "Runner build manifest",
-    maximumBytes: 1024 * 1024
-  });
-  const value = JSON.parse(snapshot.contents.toString("utf8"));
-  if (
-    value?.schemaVersion !== 1 ||
-    !/^[0-9a-f]{64}$/.test(value.artifact?.sha256 ?? "") ||
-    !Array.isArray(value.acceptedProtocols) ||
-    value.acceptedProtocols.length < 1 ||
-    value.acceptedProtocols.some(
-      (candidate) => !/^[0-9a-f]{64}$/.test(candidate?.fingerprint ?? "")
-    ) ||
-    new Set(value.acceptedProtocols.map((candidate) => candidate.fingerprint)).size !==
-      value.acceptedProtocols.length
-  ) {
-    throw new Error("Runner build manifest is invalid");
-  }
-  const descriptor = value.acceptedProtocols.find(
-    (candidate) => candidate?.family === "surf.narrative"
-  );
-  if (!/^[0-9a-f]{64}$/.test(descriptor?.fingerprint ?? "")) {
-    throw new Error("Runner build manifest lacks the Surf narrative protocol");
-  }
-  return Object.freeze({
-    artifactSha256: value.artifact.sha256,
-    protocolFingerprint: descriptor.fingerprint,
-    acceptedProtocolFingerprints: Object.freeze(
-      value.acceptedProtocols.map((candidate) => candidate.fingerprint)
-    )
-  });
-}
+    let forwardedSignal = null;
+    const handlers = new Map();
+    const sendGroupSignal = (signal) => {
+      try {
+        process.kill(-child.pid, signal);
+      } catch (error) {
+        if (error?.code !== "ESRCH") supervisorError ??= error;
+      }
+    };
+    for (const signal of FORWARDED_SIGNALS) {
+      const handler = () => {
+        forwardedSignal ??= signal;
+        sendGroupSignal(signal);
+      };
+      handlers.set(signal, handler);
+      process.on(signal, handler);
+    }
+    let result;
+    try {
+      result = await childCompletion;
+    } finally {
+      process.stdin.unpipe(child.stdin);
+      child.stdin.destroy();
+      for (const [signal, handler] of handlers) {
+        process.off(signal, handler);
+      }
+    }
 
-function activeRunnerId(journal) {
-  return (
-    journal?.receipts?.runnerActivationId ??
-    journal?.predecessor?.runnerActivationId ??
-    null
-  );
+    const groupAlive = () => {
+      try {
+        process.kill(-child.pid, 0);
+        return true;
+      } catch (error) {
+        if (error?.code === "EPERM") return true;
+        if (error?.code === "ESRCH") return false;
+        throw error;
+      }
+    };
+    const waitForGroupExit = async (timeoutMs) => {
+      const deadline = Date.now() + timeoutMs;
+      while (groupAlive() && Date.now() < deadline) {
+        await new Promise((resolveDelay) => setTimeout(resolveDelay, 100));
+      }
+      return !groupAlive();
+    };
+    if (!(await waitForGroupExit(PROCESS_GROUP_STOP_TIMEOUT_MS))) {
+      sendGroupSignal("SIGTERM");
+      if (!(await waitForGroupExit(PROCESS_GROUP_STOP_TIMEOUT_MS))) {
+        try {
+          process.kill(-child.pid, "SIGKILL");
+        } catch (error) {
+          if (error?.code !== "ESRCH") throw error;
+        }
+        if (!(await waitForGroupExit(PROCESS_GROUP_STOP_TIMEOUT_MS))) {
+          throw new Error(
+            "Release process group remained alive after bounded termination"
+          );
+        }
+      }
+    }
+    if (forwardedSignal !== null) {
+      process.exitCode = SIGNAL_EXIT_CODES[forwardedSignal] ?? 1;
+    } else if (result.code !== 0) {
+      process.exitCode = result.code ?? SIGNAL_EXIT_CODES[result.signal] ?? 1;
+    }
+    if (supervisorError !== null) throw supervisorError;
+  } finally {
+    rmSync(handoff.directory, { recursive: true, force: true });
+  }
 }
 
 function predecessorFromJournal(journal, journalSha256) {
@@ -774,8 +626,7 @@ function predecessorFromJournal(journal, journalSha256) {
     releaseId: journal.releaseId,
     journalSha256,
     workerVersionId: journal.receipts.workerVersionId,
-    deploymentId: journal.receipts.deploymentId,
-    runnerActivationId: activeRunnerId(journal)
+    deploymentId: journal.receipts.deploymentId
   };
 }
 
@@ -861,18 +712,6 @@ async function internalMain(options) {
       "Production operator environment"
     )
   );
-  const runnerEnvironment = readStrictDotenvFile(
-    profile.runnerEnvironmentPath,
-    "Production runner environment source"
-  );
-  const secretFingerprintKey = runnerEnvironment.NARRATIVE_RUNNER_STATUS_HMAC_KEY;
-  if (typeof secretFingerprintKey !== "string" || secretFingerprintKey.length < 32) {
-    throw new Error("Production runner environment lacks a strong status HMAC key");
-  }
-  const inspectedSecrets = inspectWorkerSecrets({
-    sourcePath: profile.workerSecretsSourcePath,
-    hmacKey: secretFingerprintKey
-  });
   const localEnvironment = createReleaseLocalEnvironment(process.env);
   const environment = createProductionChildEnvironment({
     systemEnvironment: process.env,
@@ -898,8 +737,7 @@ async function internalMain(options) {
     options.fixForward ??
     options.replacePreMutation ??
     options.replaceBeforeUpload ??
-    options.replaceInactiveUpload ??
-    options.replaceRunnerFailure;
+    options.replaceInactiveUpload;
   for (const journalBatch of store.scanJournalBatches()) {
     for (const journal of journalBatch) {
       if (journal.state === RELEASE_JOURNAL_STATES.SUPERSEDED) {
@@ -923,18 +761,12 @@ async function internalMain(options) {
           journal.supersededBy.inactiveUploadAttestation !== undefined;
         const beforeUpload =
           journal.supersededBy.beforeUploadAttestation !== undefined;
-        const runnerFailure =
-          journal.supersededBy.runnerFailureAttestation !== undefined;
-        const selectedReplacementId = runnerFailure
-          ? options.replaceRunnerFailure
-          : inactiveUpload
+        const selectedReplacementId = inactiveUpload
           ? options.replaceInactiveUpload
           : beforeUpload
             ? options.replaceBeforeUpload
             : options.replacePreMutation;
-        const recoveryOption = runnerFailure
-          ? "--replace-runner-failure"
-          : inactiveUpload
+        const recoveryOption = inactiveUpload
           ? "--replace-inactive-upload"
           : beforeUpload
             ? "--replace-before-upload"
@@ -1034,53 +866,24 @@ async function internalMain(options) {
   });
   if (verifyOutput.error) throw verifyOutput.error;
   if (verifyOutput.status !== 0) throw new Error("pnpm verify failed for the target release");
-  run("pnpm", ["--filter", "@surf/narrative-runner", "build"], {
-    cwd: releaseRoot,
-    stdio: "pipe",
-    env: { ...localEnvironment, CI: "true" }
-  });
   validateImmutableRelease(releaseRoot, targetGitSha);
 
-  const runnerArtifactPath = resolve(
-    releaseRoot,
-    "apps/narrative-runner/dist/narrative-runner.mjs"
-  );
-  const runnerManifestPath = resolve(
-    releaseRoot,
-    "apps/narrative-runner/dist/narrative-runner.manifest.json"
-  );
-  const runnerManifest = exactRunnerManifest(runnerManifestPath);
-  if (sha256File(runnerArtifactPath) !== runnerManifest.artifactSha256) {
-    throw new Error("Runner artifact differs from its build manifest");
-  }
   const clientBuildEnvironment = optionalClientBuildEnvironment(operatorEnvironment);
   const clientDigest = clientBuildDigest(releaseRoot, clientBuildEnvironment);
   let probeContext;
   let finalProbeContext;
   let workerBuild;
   const configSourceSha256 = sha256File(profile.wranglerSourcePath);
-  const workerSecretsSourceSha256 = sha256File(profile.workerSecretsSourcePath);
-  const runnerEnvironmentSha256 = sha256File(profile.runnerEnvironmentPath);
-  const operatorEnvironmentSha256 = sha256File(profile.operatorEnvironmentPath);
-  const operatorEnvironmentFingerprint = privateFileHmacFingerprint({
-    path: profile.operatorEnvironmentPath,
-    hmacKey: secretFingerprintKey,
-    domain: "surf-release-operator-environment-v1"
-  });
-  let guardAdoptedRunnerEvidence = () => {};
+  const operatorEnvironmentFingerprint = sha256File(profile.operatorEnvironmentPath);
   const guardSources = () => {
     validateImmutableRelease(releaseRoot, targetGitSha);
-    inspectedSecrets.assertUnchanged();
     if (
       readProductionProfile(profilePath()).sha256 !== profileSha256 ||
       sha256File(profile.wranglerSourcePath) !== configSourceSha256 ||
-      sha256File(profile.workerSecretsSourcePath) !== workerSecretsSourceSha256 ||
-      sha256File(profile.runnerEnvironmentPath) !== runnerEnvironmentSha256 ||
-      sha256File(profile.operatorEnvironmentPath) !== operatorEnvironmentSha256
+      sha256File(profile.operatorEnvironmentPath) !== operatorEnvironmentFingerprint
     ) {
       throw new Error("Production profile input changed during release");
     }
-    guardAdoptedRunnerEvidence();
   };
   try {
     const provisional = stageWranglerConfigSnapshot({
@@ -1124,6 +927,8 @@ async function internalMain(options) {
       environment,
       guard: guardSources
     });
+    const stagedConfig = finalProbeContext.readConfig();
+    assertWorkersDevConfigConsistency(profile, stagedConfig);
     const secondBuild = buildWorkerCandidate({
       context: finalProbeContext,
       outputDirectory: resolve(releaseRoot, "dist/release-worker-final"),
@@ -1139,66 +944,9 @@ async function internalMain(options) {
     const fingerprints = computeReleaseFingerprints({
       releaseRoot,
       workerBundlePath: workerBuild.bundlePath,
-      runnerBundlePath: runnerArtifactPath,
-      runnerEnvironmentPath: profile.runnerEnvironmentPath,
       wranglerSourcePath: profile.wranglerSourcePath,
-      workerSecretsPath: profile.workerSecretsSourcePath,
-      secretFingerprintKey,
-      narrativeProtocolFingerprint: runnerManifest.protocolFingerprint,
       clientBuildEnvironment
     });
-    const runnerRequiresReplacement = runnerReplacementRequired({
-      targetFingerprints: fingerprints,
-      activeFingerprints: activeJournal?.targetFingerprints ?? null
-    });
-    assertRoutineNarrativeContractTransition({
-      activeFingerprint:
-        activeJournal?.targetFingerprints.narrativeContract ?? null,
-      targetFingerprint: fingerprints.narrativeContract,
-      runnerAcceptedFingerprints: runnerManifest.acceptedProtocolFingerprints
-    });
-    assertRoutineWorkerSecretTransition({
-      activeFingerprint:
-        activeJournal?.targetFingerprints.workerSecrets ?? null,
-      targetFingerprint: fingerprints.workerSecrets
-    });
-    const activeRunnerRuntimeFingerprint =
-      activeJournal?.targetFingerprints.runnerRuntime ?? null;
-    if (
-      activeRunnerRuntimeFingerprint !== null &&
-      activeRunnerRuntimeFingerprint !== fingerprints.runnerRuntime
-    ) {
-      const installedRunner = await discoverRunnerActivationFromInstalledPlist({
-        serviceRoot: profile.serviceRoot,
-        allowLegacyV3: true
-      });
-      if (installedRunner.recordSchemaVersion !== 4) {
-        throw new Error(
-          "Managed runner runtime changes require an active v4 runner baseline"
-        );
-      }
-      const recordSnapshot = readVerifiedFileSnapshot(installedRunner.recordPath, {
-        label: "Active runner activation record",
-        maximumBytes: 1024 * 1024,
-        requireMode0600: true,
-        requireCanonical: true
-      });
-      const activeRunnerRecord = JSON.parse(
-        recordSnapshot.contents.toString("utf8")
-      );
-      const activeRunnerEnvironmentPath =
-        activeRunnerRecord?.runtime?.environmentPath;
-      if (typeof activeRunnerEnvironmentPath !== "string") {
-        throw new Error("Active v4 runner record lacks its environment path");
-      }
-      assertRoutineRunnerRuntimeTransition({
-        activeFingerprint: activeRunnerRuntimeFingerprint,
-        targetFingerprint: fingerprints.runnerRuntime,
-        activeEnvironmentPath: activeRunnerEnvironmentPath,
-        targetEnvironmentPath: profile.runnerEnvironmentPath,
-        hmacKey: secretFingerprintKey
-      });
-    }
 
     const readOnlyActive = finalProbeContext.runWrangler(
       ["deployments", "status", "--json"],
@@ -1321,11 +1069,6 @@ async function internalMain(options) {
       const queueEvidence = await failedContext.attestPreexistingQueues(
         liveDeploymentCreatedOn
       );
-      const installedRunner =
-        await discoverRunnerActivationFromInstalledPlist({
-          serviceRoot: profile.serviceRoot,
-          allowLegacyV3: true
-        });
       const remoteUploadEvidence =
         failed.resumeFrom === RELEASE_JOURNAL_STATES.PREPARED
           ? await attestNoTaggedWorkerUpload({
@@ -1341,7 +1084,6 @@ async function internalMain(options) {
         liveWorkerVersionId,
         liveDeploymentId,
         liveDeploymentCreatedOn,
-        liveRunnerActivationId: installedRunner.activationId,
         failedConfigSha256,
         failedQueueTopologyFingerprint,
         ...artifactEvidence,
@@ -1460,16 +1202,6 @@ async function internalMain(options) {
           "Inactive-upload replacement live predecessor differs from the failed release"
         );
       }
-      const beforeRunner =
-        await discoverRunnerActivationFromInstalledPlist({
-          serviceRoot: profile.serviceRoot,
-          allowLegacyV3: true
-        });
-      if (beforeRunner.activationId !== failed.predecessor.runnerActivationId) {
-        throw new Error(
-          "Inactive-upload replacement runner differs from the failed release"
-        );
-      }
       const expectedQueueNames = configuredReleaseQueueNames(failedConfig);
       const queueEvidence = await failedContext.attestPreexistingQueues(
         before.createdOn
@@ -1493,16 +1225,10 @@ async function internalMain(options) {
         guard: guardFailedAttempt
       });
       const after = readLiveDeployment();
-      const afterRunner =
-        await discoverRunnerActivationFromInstalledPlist({
-          serviceRoot: profile.serviceRoot,
-          allowLegacyV3: true
-        });
       if (
         after.workerVersionId !== before.workerVersionId ||
         after.deploymentId !== before.deploymentId ||
-        after.createdOn !== before.createdOn ||
-        afterRunner.activationId !== beforeRunner.activationId
+        after.createdOn !== before.createdOn
       ) {
         throw new Error(
           "Production predecessor changed during inactive-upload attestation"
@@ -1513,7 +1239,6 @@ async function internalMain(options) {
         liveWorkerVersionId: after.workerVersionId,
         liveDeploymentId: after.deploymentId,
         liveDeploymentCreatedOn: after.createdOn,
-        liveRunnerActivationId: afterRunner.activationId,
         failedConfigSha256,
         failedQueueTopologyFingerprint,
         ...artifactEvidence,
@@ -1524,282 +1249,27 @@ async function internalMain(options) {
         }
       });
     };
-    const attestRunnerFailureReplacement =
-      createRunnerFailureRecoveryAttestor({
-        profile,
-        environment,
-        store,
-        workerSecrets: inspectedSecrets
-      });
-    const committedRunnerLineage = async (selectedJournal) => {
-      const selected = assertReleaseJournal(selectedJournal);
-      const readJournal = (releaseId) => store.readJournal(releaseId);
-      const installed =
-        await discoverRunnerActivationFromInstalledPlist({
-          serviceRoot: profile.serviceRoot,
-          allowLegacyV3: false
-        });
-      if (options.replaceRunnerFailure) {
-        const previous =
-          selected.predecessor.releaseId === null
-            ? null
-            : readJournal(selected.predecessor.releaseId);
-        if (
-          previous?.supersededBy?.runnerFailureAttestation?.schemaVersion === 2
-        ) {
-          linkedCommittedRunnerFailureSource(selected, { readJournal });
-          throw new Error(
-            "A committed-runner replacement cannot replace another committed-runner recovery"
-          );
-        }
-        if (installed.activationId !== selected.releaseId) {
-          throw new Error(
-            "Installed v4 runner is not the failed release recovery target"
-          );
-        }
-        const attestation = selected.supersededBy?.runnerFailureAttestation;
-        let expectedArtifactSha256;
-        let expectedProtocolFingerprint;
-        if (attestation?.schemaVersion === 2) {
-          expectedArtifactSha256 =
-            attestation.committedRunnerArtifactSha256;
-          expectedProtocolFingerprint =
-            attestation.committedRunnerProtocolFingerprint;
-        } else {
-          const sourceReleaseRoot = resolve(
-            profile.releasesDirectory,
-            selected.targetGitSha
-          );
-          validateImmutableRelease(sourceReleaseRoot, selected.targetGitSha);
-          const manifest = exactRunnerManifest(
-            resolve(
-              sourceReleaseRoot,
-              "apps/narrative-runner/dist/narrative-runner.manifest.json"
-            )
-          );
-          if (
-            sha256File(
-              resolve(
-                sourceReleaseRoot,
-                "apps/narrative-runner/dist/narrative-runner.mjs"
-              )
-            ) !== manifest.artifactSha256
-          ) {
-            throw new Error(
-              "Committed runner artifact differs from its failed release manifest"
-            );
-          }
-          expectedArtifactSha256 = manifest.artifactSha256;
-          expectedProtocolFingerprint = manifest.protocolFingerprint;
-        }
-        const priorActivationId = selected.predecessor.runnerActivationId;
-        if (priorActivationId === null) {
-          throw new Error(
-            "Committed runner lineage lacks its prior activation"
-          );
-        }
-        const attemptDrainReceiptPath = resolve(
-          profile.stateDirectory,
-          "attempts",
-          selected.releaseId,
-          "runner-drain.json"
-        );
-        const drainEvidence = await verifyCommittedRunnerDrainEvidence({
-          targetRecordPath: installed.recordPath,
-          priorRecordPath: resolve(
-            profile.serviceRoot,
-            "launch-agents",
-            priorActivationId,
-            "activation-record.json"
-          ),
-          attemptDrainReceiptPath: existsSync(attemptDrainReceiptPath)
-            ? attemptDrainReceiptPath
-            : null
-        });
-        const lineage = committedRunnerLineagePlan(selected, {
-          readJournal,
-          drainEvidence
-        });
-        const config = finalProbeContext.readConfig();
-        const producer = (config.queues?.producers ?? []).find(
-          (candidate) => candidate.binding === "NARRATIVE_QUEUE"
-        );
-        if (!producer?.queue) {
-          throw new Error("Release config lacks NARRATIVE_QUEUE");
-        }
-        const queueIdentities =
-          await finalProbeContext.inspectQueueIdentities();
-        const queueId = queueIdentities.queues?.[producer.queue];
-        if (!queueId) {
-          throw new Error("Release Queue identity lacks NARRATIVE_QUEUE");
-        }
-        inspectedSecrets.assertUnchanged();
-        const compatible = await verifyActiveRunnerCompatibility({
-          activationId: installed.activationId,
-          serviceRoot: profile.serviceRoot,
-          expectedProtocolFingerprint,
-          expectedCloudflareAccountId: queueIdentities.accountId,
-          expectedQueueId: queueId,
-          expectedQueueName: producer.queue,
-          expectedDeadLetterQueueName: `${config.name}-narrative-dlq`,
-          expectedCallbackOrigin: profile.customOrigin,
-          workerGeminiToken: inspectedSecrets.geminiToken,
-          workerResultToken: inspectedSecrets.resultToken
-        });
-        if (
-          compatible.activationId !== installed.activationId ||
-          compatible.sourceRevision !== drainEvidence.targetReleaseSha ||
-          compatible.runnerArtifactSha256 !== expectedArtifactSha256 ||
-          !compatible.acceptedProtocolFingerprints.includes(
-            expectedProtocolFingerprint
-          )
-        ) {
-          throw new Error(
-            "Installed committed runner is not the exact healthy recovery target"
-          );
-        }
-        inspectedSecrets.assertUnchanged();
-        guardSources();
-        return lineage;
-      }
 
-      const source = linkedCommittedRunnerFailureSource(selected, {
-        readJournal
-      });
-      const attestation = source.supersededBy.runnerFailureAttestation;
-      const sourceRecordPath = resolve(
-        profile.serviceRoot,
-        "launch-agents",
-        attestation.committedRunnerActivationId,
-        "activation-record.json"
-      );
-      const targetRecordPath = resolve(
-        profile.serviceRoot,
-        "launch-agents",
-        selected.releaseId,
-        "activation-record.json"
-      );
-      let installState = null;
-      let targetDrainEvidence = null;
-      if (existsSync(targetRecordPath)) {
-        installState = await inspectRunnerTransitionInstallState({
-          targetRecordPath,
-          priorRecordPath: sourceRecordPath,
-          environment
-        });
-        if (installState.targetCommitted) {
-          const attemptDrainReceiptPath = resolve(
-            profile.stateDirectory,
-            "attempts",
-            selected.releaseId,
-            "runner-drain.json"
-          );
-          targetDrainEvidence = await verifyCommittedRunnerDrainEvidence({
-            targetRecordPath,
-            priorRecordPath: sourceRecordPath,
-            attemptDrainReceiptPath: existsSync(attemptDrainReceiptPath)
-              ? attemptDrainReceiptPath
-              : null
-          });
-        }
-      }
-      const installedRecordSnapshot = readVerifiedFileSnapshot(
-        installed.recordPath,
-        {
-          label: "Installed runner activation record",
-          maximumBytes: 1024 * 1024,
-          requireMode0600: true,
-          requireCanonical: true
-        }
-      );
-      const lineage = committedRunnerResumeLineagePlan(selected, {
-        readJournal,
-        installedRunnerActivationId: installed.activationId,
-        installedRunnerRecordSha256: createHash("sha256")
-          .update(installedRecordSnapshot.contents)
-          .digest("hex"),
-        installState,
-        targetDrainEvidence
-      });
-      guardSources();
-      return lineage;
-    };
     const liveVersionDetail = finalProbeContext.runWrangler(
       ["versions", "view", livePredecessorVersionId, "--json"],
       { capture: true, echo: false }
     );
-    let legacyLineageEvidence = null;
-    let committedLineageEvidence = null;
-    let liveSourceRevision = resolveOptionalWorkerSourceRevision(
+    assertNoRetiredLiveSecretBindings(
       liveVersionDetail,
       livePredecessorVersionId
     );
-    if (liveSourceRevision === null) {
-      if (activeReceipt !== null) {
-        throw new Error(
-          "Trusted active receipt exists but the live Worker lacks managed source identity"
-        );
-      }
-      const linkedRunnerFailureSource =
-        resumeJournal?.predecessor.releaseId
-          ? store.readJournal(resumeJournal.predecessor.releaseId)
-          : null;
-      let replacementRecoveryMode = null;
-      if (options.replaceRunnerFailure) {
-        const failed = store.readJournal(options.replaceRunnerFailure);
-        const installed =
-          await discoverRunnerActivationFromInstalledPlist({
-            serviceRoot: profile.serviceRoot,
-            allowLegacyV3: true
-          });
-        replacementRecoveryMode = runnerFailureRecoveryMode(
-          failed,
-          installed
-        );
-        if (replacementRecoveryMode === "legacy") {
-          legacyLineageEvidence = installed;
-        }
-      }
-      const committedRecoverySelected = Boolean(
-        replacementRecoveryMode === "committed" ||
-          linkedRunnerFailureSource?.supersededBy
-            ?.runnerFailureAttestation?.schemaVersion === 2
+    const liveSourceRevision = resolveOptionalWorkerSourceRevision(
+      liveVersionDetail,
+      livePredecessorVersionId
+    );
+    if (liveSourceRevision === null && activeReceipt !== null) {
+      throw new Error(
+        "Trusted active receipt exists but the live Worker lacks managed source identity"
       );
-      if (committedRecoverySelected) {
-        committedLineageEvidence = await committedRunnerLineage(
-          options.replaceRunnerFailure
-            ? store.readJournal(options.replaceRunnerFailure)
-            : resumeJournal
-        );
-        liveSourceRevision = committedLineageEvidence.liveSourceRevision;
-      } else {
-        legacyLineageEvidence ??=
-          await discoverRunnerActivationFromInstalledPlist({
-            serviceRoot: profile.serviceRoot,
-            allowLegacyV3: true
-          });
-        if (
-          legacyLineageEvidence.recordSchemaVersion !== 3 ||
-          legacyLineageEvidence.transitionOnly !== true ||
-          !SHA_PATTERN.test(
-            legacyLineageEvidence.legacyCoupledSourceRevision ?? ""
-          )
-        ) {
-          throw new Error(
-            "Unmanaged Worker adoption requires exact legacy v3 coupled-lineage evidence"
-          );
-        }
-        liveSourceRevision = legacyLineageEvidence.legacyCoupledSourceRevision;
-      }
-      if (
-        resolveGitRevision(profile.repositoryPath, liveSourceRevision) !==
-        liveSourceRevision
-      ) {
-        throw new Error("Legacy Worker source revision is not an exact local commit");
-      }
     }
     const exactResumeTargetIsLive = Boolean(
       resumeJournal &&
+        liveSourceRevision !== null &&
         exactResumeJournalAcceptsLiveTarget(resumeJournal, {
           targetGitSha,
           liveSourceRevision,
@@ -1813,31 +1283,20 @@ async function internalMain(options) {
     ) {
       throw new Error("Trusted active receipt differs from the live Worker source revision");
     }
-    if (
-      activeJournal && finalProbeContext.readConfig().vars?.NARRATIVE_ENABLED === "true" &&
-      !options.resume && !options.replaceRunnerFailure
-    ) {
-      const installedRunner = await discoverRunnerActivationFromInstalledPlist({
-        serviceRoot: profile.serviceRoot,
-        allowLegacyV3: true
-      });
-      if (installedRunner.activationId !== activeRunnerId(activeJournal)) {
-        throw new Error(
-          "Installed runner differs from the active release receipt; explicitly attest its migration before releasing"
-        );
-      }
-    }
     const baseSha = activeReceipt?.targetGitSha ?? liveSourceRevision;
-    assertAppendOnlyMigrationHistory(
-      profile.repositoryPath,
-      baseSha,
-      targetGitSha
-    );
-    const paths = listChangedReleasePaths(
-      profile.repositoryPath,
-      baseSha,
-      targetGitSha
-    );
+    let paths = [];
+    if (baseSha !== null) {
+      assertAppendOnlyMigrationHistory(
+        profile.repositoryPath,
+        baseSha,
+        targetGitSha
+      );
+      paths = listChangedReleasePaths(
+        profile.repositoryPath,
+        baseSha,
+        targetGitSha
+      );
+    }
     let classification = classifyReleaseImpact({
       changedPaths: paths,
       targetFingerprints: fingerprints,
@@ -1852,11 +1311,7 @@ async function internalMain(options) {
         RELEASE_CLASSIFICATION_REASON_CODES.FIX_FORWARD_REQUIRED
       );
     }
-    if (
-      options.replaceBeforeUpload ||
-      options.replaceInactiveUpload ||
-      options.replaceRunnerFailure
-    ) {
+    if (options.replaceBeforeUpload || options.replaceInactiveUpload) {
       classification = forceConservativeReleaseClassification(classification);
     }
     let managedJournal = resumeJournal;
@@ -1864,7 +1319,6 @@ async function internalMain(options) {
     let preMutationReplacementSource = null;
     let beforeUploadReplacementSource = null;
     let inactiveUploadReplacementSource = null;
-    let runnerFailureReplacementSource = null;
     let predecessor;
     if (options.resume) {
       classification = managedJournal.classification;
@@ -2030,67 +1484,14 @@ async function internalMain(options) {
         failed.state === RELEASE_JOURNAL_STATES.REPLACED
           ? predecessorForReleaseReplacement(failed)
           : failed.predecessor;
-    } else if (options.replaceRunnerFailure) {
-      const failed = store.readJournal(options.replaceRunnerFailure);
-      if (
-        !failed ||
-        ![
-          RELEASE_JOURNAL_STATES.RETRYABLE_FAILURE,
-          RELEASE_JOURNAL_STATES.REPLACED
-        ].includes(failed.state) ||
-        !isRunnerFailureReplacementBoundary(failed)
-      ) {
-        throw new Error(
-          "Runner-failure replacement must name an exact data-prepared runner failure or its linked journal"
-        );
-      }
-      if (
-        activePointer?.releaseId === failed.releaseId ||
-        lastCompletePointer?.releaseId === failed.releaseId
-      ) {
-        throw new Error(
-          "Runner-failure replacement cannot target an active or last-complete release"
-        );
-      }
-      if (failed.targetGitSha === targetGitSha) {
-        throw new Error(
-          "Runner-failure replacement requires a new target SHA; the failed SHA cannot repair its release tool"
-        );
-      }
-      if (
-        failed.state === RELEASE_JOURNAL_STATES.REPLACED &&
-        failed.supersededBy.targetGitSha !== targetGitSha
-      ) {
-        throw new Error(
-          "Linked runner-failure replacement target differs from its immutable journal"
-        );
-      }
-      runnerFailureReplacementSource = failed;
-      assertRunnerFailureReplacementTargetFingerprints(failed, fingerprints);
-      predecessor =
-        failed.state === RELEASE_JOURNAL_STATES.REPLACED
-          ? predecessorForReleaseReplacement(failed)
-          : failed.predecessor;
     } else if (activeJournal) {
       predecessor = predecessorFromJournal(activeJournal, activePointer.journalSha256);
     } else {
-      let discoveredRunner = legacyLineageEvidence;
-      try {
-        discoveredRunner ??=
-          await discoverRunnerActivationFromInstalledPlist({
-            serviceRoot: profile.serviceRoot,
-            allowLegacyV3: true
-          });
-      } catch {
-        // A first managed release can proceed only after ensureRunner obtains
-        // explicit transition evidence; keep the journal predecessor secret-free.
-      }
       predecessor = {
         releaseId: null,
         journalSha256: null,
         workerVersionId: livePredecessorVersionId,
-        deploymentId: livePredecessorDeploymentId,
-        runnerActivationId: discoveredRunner?.activationId ?? null
+        deploymentId: livePredecessorDeploymentId
       };
     }
 
@@ -2143,32 +1544,7 @@ async function internalMain(options) {
       preMutationReplacementSource?.supersededBy?.releaseId ??
       beforeUploadReplacementSource?.supersededBy?.releaseId ??
       inactiveUploadReplacementSource?.supersededBy?.releaseId ??
-      runnerFailureReplacementSource?.supersededBy?.releaseId ??
       releaseIdFor(targetGitSha);
-    const analysisEnabled =
-      finalProbeContext.readConfig().vars?.NARRATIVE_ENABLED === "true";
-    let externalMigrationRecovery =
-      runnerFailureReplacementSource?.supersededBy?.runnerFailureAttestation?.schemaVersion === 3;
-    const previewAdoption = externalMigrationRecovery
-      ? runnerFailureReplacementSource.supersededBy.runnerFailureAttestation
-      : managedJournal
-        ? linkedExternalRunnerMigrationEvidence(managedJournal, { readJournal: (id) => store.readJournal(id) })
-        : null;
-    if (previewAdoption !== null) {
-      guardExternalRunnerMigrationRecord({ serviceRoot: profile.serviceRoot, evidence: previewAdoption });
-    }
-    if (runnerFailureReplacementSource?.state === RELEASE_JOURNAL_STATES.RETRYABLE_FAILURE) {
-      const installed = await discoverRunnerActivationFromInstalledPlist({
-        serviceRoot: profile.serviceRoot, allowLegacyV3: true
-      });
-      if (installed.recordSchemaVersion === 4 &&
-          installed.transitionOnly === false &&
-          installed.activationId !== runnerFailureReplacementSource.releaseId &&
-          installed.activationId !== runnerFailureReplacementSource.predecessor.runnerActivationId) {
-        await attestRunnerFailureReplacement(runnerFailureReplacementSource, { requireExternalMigration: true });
-        externalMigrationRecovery = true;
-      }
-    }
     const preview = boundedReleasePreview({
       releaseId,
       targetGitSha,
@@ -2177,14 +1553,7 @@ async function internalMain(options) {
       reasonCodes: classification.reasonCodes,
       mismatchKeys: classification.mismatchKeys,
       predecessorWorkerVersionId: livePredecessorVersionId,
-      mutations: mutationsForClassification(classification, {
-        analysisEnabled,
-        restoreLegacyRunner:
-          !externalMigrationRecovery &&
-          committedLineageEvidence === null &&
-          runnerFailureReplacementSource?.state ===
-          RELEASE_JOURNAL_STATES.RETRYABLE_FAILURE
-      })
+      mutations: mutationsForClassification(classification, stagedConfig)
     });
     if (options.plan) {
       process.stdout.write(
@@ -2294,34 +1663,6 @@ async function internalMain(options) {
       );
     }
 
-    if (runnerFailureReplacementSource) {
-      const established = await establishRunnerFailureReplacement(
-        runnerFailureReplacementSource,
-        {
-          releaseId,
-          targetGitSha,
-          at: new Date().toISOString(),
-          attest: attestRunnerFailureReplacement,
-          persistReplaced: (journal) => store.writeJournal(journal),
-          createSuccessor: ({ predecessor: replacementPredecessor }) =>
-            createReleaseJournal({
-              releaseId,
-              targetGitSha,
-              classification,
-              targetFingerprints: fingerprints,
-              predecessor: replacementPredecessor,
-              createdAt: new Date().toISOString()
-            }),
-          persistSuccessor: (journal) => store.writeJournal(journal)
-        }
-      );
-      runnerFailureReplacementSource = established.replaced;
-      managedJournal = established.successor;
-      predecessor = predecessorForReleaseReplacement(
-        runnerFailureReplacementSource
-      );
-    }
-
     const attemptsDirectory = ensurePrivateSubdirectory(
       profile.stateDirectory,
       "attempts",
@@ -2371,24 +1712,10 @@ async function internalMain(options) {
 
     let finalContext;
     let workerOperations;
-    let secretSnapshot;
-    let currentRunnerActivationId =
-      managedJournal.receipts.runnerActivationId ??
-      predecessor.runnerActivationId ??
-      activeRunnerId(activeJournal);
     let targetWorkerVersionId = managedJournal.receipts.workerVersionId;
     const uploadReceiptPath = resolve(attemptDirectory, "worker-upload.json");
     const backupReceiptPath = resolve(attemptDirectory, "d1-backup.json");
     let rollbackDirectory = null;
-    const adoptedRunner = linkedExternalRunnerMigrationEvidence(managedJournal, {
-      readJournal: (id) => store.readJournal(id)
-    });
-    if (adoptedRunner !== null) {
-      guardAdoptedRunnerEvidence = () => guardExternalRunnerMigrationRecord({
-        serviceRoot: profile.serviceRoot, evidence: adoptedRunner
-      });
-      guardAdoptedRunnerEvidence();
-    }
 
     const prepareRuntime = () => {
       if (finalContext) return;
@@ -2402,25 +1729,16 @@ async function internalMain(options) {
           clientBuildDigest: clientDigest
         }
       });
-      secretSnapshot = stageWorkerSecretsSnapshot({
-        sourcePath: profile.workerSecretsSourcePath,
-        outputPath: resolve(attemptDirectory, "worker-secrets.json"),
-        hmacKey: secretFingerprintKey
-      });
       finalContext = createCloudflareCommandContext({
         releaseRoot,
         configPath: config.path,
         configSha256: config.sha256,
         environment,
-        guard: () => {
-          guardSources();
-          secretSnapshot.assertUnchanged();
-        }
+        guard: guardSources
       });
       workerOperations = createWorkerReleaseOperations({
         context: finalContext,
         predecessorWorkerVersionId: predecessor.workerVersionId,
-        workerSecretsFile: secretSnapshot.path,
         customOrigin: profile.customOrigin,
         workersDevOrigin: profile.workersDevOrigin,
         clientDirectory: workerBuild.clientDirectory,
@@ -2429,7 +1747,6 @@ async function internalMain(options) {
         clientOutputIdentity: workerBuild.clientOutputIdentity,
         workerBundlePath: workerBuild.bundlePath,
         workerRuntimeDigest: workerBuild.workerRuntimeDigest,
-        narrativeProtocolFingerprint: runnerManifest.protocolFingerprint,
         releaseTag: releaseId
       });
     };
@@ -2442,8 +1759,7 @@ async function internalMain(options) {
           preparedReceipts.profileSha256 !== profileSha256 ||
           preparedReceipts.operatorEnvironmentFingerprint !==
             operatorEnvironmentFingerprint ||
-          preparedReceipts.wranglerConfigSha256 !== finalContext.configSha256 ||
-          preparedReceipts.workerSecretsFingerprint !== secretSnapshot.fingerprint
+          preparedReceipts.wranglerConfigSha256 !== finalContext.configSha256
         ) {
           throw new Error(
             "Resume production inputs differ from the journaled prepared release"
@@ -2459,40 +1775,6 @@ async function internalMain(options) {
       throw error;
     }
 
-    let queueIdentityReceipt = null;
-    const runnerBindingOptions = async () => {
-      prepareRuntime();
-      const config = finalContext.readConfig();
-      const producer = (config.queues?.producers ?? []).find(
-        (candidate) => candidate.binding === "NARRATIVE_QUEUE"
-      );
-      if (!producer?.queue) throw new Error("Release config lacks NARRATIVE_QUEUE");
-      queueIdentityReceipt ??= await finalContext.inspectQueueIdentities();
-      const queueId = queueIdentityReceipt.queues[producer.queue];
-      if (!queueId) {
-        throw new Error("Release Queue identity receipt lacks NARRATIVE_QUEUE");
-      }
-      return {
-        expectedCloudflareAccountId: queueIdentityReceipt.accountId,
-        expectedQueueId: queueId,
-        expectedQueueName: producer.queue,
-        expectedDeadLetterQueueName: `${config.name}-narrative-dlq`,
-        expectedCallbackOrigin: profile.customOrigin,
-        workerGeminiToken: secretSnapshot.geminiToken,
-        workerResultToken: secretSnapshot.resultToken
-      };
-    };
-    const narrativeAnalysisEnabled = () => {
-      prepareRuntime();
-      return finalContext.readConfig().vars?.NARRATIVE_ENABLED === "true";
-    };
-    const runnerCompatibilityOptions = async (activationId) => ({
-      activationId,
-      serviceRoot: profile.serviceRoot,
-      expectedProtocolFingerprint: runnerManifest.protocolFingerprint,
-      ...(await runnerBindingOptions())
-    });
-
     const operations = {
       async verify() {
         validateImmutableRelease(releaseRoot, targetGitSha);
@@ -2506,20 +1788,10 @@ async function internalMain(options) {
         if (classification.impact.queueTopology) {
           finalContext.ensureQueues();
         }
-        if (
-          runnerCompatibilityRequired(classification.impact) &&
-          narrativeAnalysisEnabled()
-        ) {
-          verifyRunnerEnvironmentBindings(
-            runnerEnvironment,
-            await runnerBindingOptions()
-          );
-        }
         return {
           profileSha256,
           operatorEnvironmentFingerprint,
-          wranglerConfigSha256: finalContext.configSha256,
-          workerSecretsFingerprint: secretSnapshot.fingerprint
+          wranglerConfigSha256: finalContext.configSha256
         };
       },
       async uploadWorker() {
@@ -2596,78 +1868,6 @@ async function internalMain(options) {
           d1ExportSha256: backup.exportSha256
         };
       },
-      async ensureRunner() {
-        prepareRuntime();
-        guardSources();
-        if (!narrativeAnalysisEnabled()) {
-          return {
-            runnerActivationId: null,
-            runnerDrainSha256: null
-          };
-        }
-        const installedRunner =
-          await discoverRunnerActivationFromInstalledPlist({
-            serviceRoot: profile.serviceRoot,
-            allowLegacyV3: true
-          });
-        const replacementRequired =
-          runnerRequiresReplacement ||
-          installedRunner.recordSchemaVersion === 3;
-        if (!replacementRequired && currentRunnerActivationId) {
-          try {
-            const compatible = await verifyActiveRunnerCompatibility(
-              await runnerCompatibilityOptions(currentRunnerActivationId)
-            );
-            if (compatible.runnerArtifactSha256 === runnerManifest.artifactSha256) {
-              return { runnerActivationId: currentRunnerActivationId };
-            }
-          } catch (error) {
-            throw new Error(
-              "The unchanged narrative runner is not healthy and compatible; routine release will not restart it",
-              { cause: error }
-            );
-          }
-        }
-        if (!classification.impact.runner) {
-          throw new Error(
-            "Narrative runner replacement was not authorized by the inferred release impact"
-          );
-        }
-        const priorRecordPath = currentRunnerActivationId
-          ? resolve(
-              profile.serviceRoot,
-              "launch-agents",
-              currentRunnerActivationId,
-              "activation-record.json"
-            )
-          : installedRunner.recordPath;
-        const activated = await activateTargetRunner({
-          targetReleaseRoot: releaseRoot,
-          targetGitSha,
-          activationId: releaseId,
-          serviceRoot: profile.serviceRoot,
-          runnerEnvironmentSourcePath: profile.runnerEnvironmentPath,
-          runnerArtifactPath,
-          runnerArtifactManifestPath: runnerManifestPath,
-          priorRecordPath,
-          environment
-        });
-        let runnerDrainSha256 = null;
-        if (activated.drainReceipt !== null) {
-          const drainPath = resolve(attemptDirectory, "runner-drain.json");
-          atomicWriteReleaseJsonSync(drainPath, activated.drainReceipt);
-          runnerDrainSha256 = sha256File(drainPath);
-        }
-        guardSources();
-        currentRunnerActivationId = activated.activationId;
-        await verifyActiveRunnerCompatibility(
-          await runnerCompatibilityOptions(currentRunnerActivationId)
-        );
-        return {
-          runnerActivationId: currentRunnerActivationId,
-          runnerDrainSha256
-        };
-      },
       async verifyDependencies({ phase }) {
         prepareRuntime();
         guardSources();
@@ -2678,20 +1878,6 @@ async function internalMain(options) {
           const queues = finalContext.inspectQueues();
           if (!queues.matches) {
             throw new Error("Configured Queue topology drifted after preparation");
-          }
-        }
-        if (
-          narrativeAnalysisEnabled() &&
-          runnerCompatibilityRequired(classification.impact)
-        ) {
-          if (!currentRunnerActivationId) {
-            throw new Error("Analysis release lacks a runner activation to re-attest");
-          }
-          const compatible = await verifyActiveRunnerCompatibility(
-            await runnerCompatibilityOptions(currentRunnerActivationId)
-          );
-          if (compatible.runnerArtifactSha256 !== runnerManifest.artifactSha256) {
-            throw new Error("Active runner artifact drifted from the target release");
           }
         }
         if (

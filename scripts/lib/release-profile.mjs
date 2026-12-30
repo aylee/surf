@@ -24,8 +24,6 @@ const PROFILE_KEYS = Object.freeze([
   "releasesDirectory",
   "stateDirectory",
   "wranglerSourcePath",
-  "workerSecretsSourcePath",
-  "runnerEnvironmentPath",
   "operatorEnvironmentPath",
   "customOrigin",
   "workersDevOrigin"
@@ -180,8 +178,6 @@ export function assertProductionProfile(value) {
   const privateFiles = Object.fromEntries(
     [
       ["wranglerSourcePath", "Production Wrangler source"],
-      ["workerSecretsSourcePath", "Production Worker secrets source"],
-      ["runnerEnvironmentPath", "Production runner environment"],
       ["operatorEnvironmentPath", "Production operator environment"]
     ].map(([key, label]) => [key, privateCanonicalFile(value[key], label)])
   );

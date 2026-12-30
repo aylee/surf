@@ -9,6 +9,17 @@ const TRACKED_CANONICAL_CONFIG_PATH = fileURLToPath(
 );
 export const SUPPORTED_WORKER_CPU_LIMIT_MS = 2_000;
 
+const RETIRED_ANALYSIS_VARS = Object.freeze([
+  "FORECAST_BRIEF_ENABLED",
+  "GEMINI_API_KEY",
+  "NARRATIVE_ENABLED",
+  "NARRATIVE_RESULT_TOKEN",
+  "NARRATIVE_FALLBACK_MODEL",
+  "NARRATIVE_FALLBACK_DELAY_SECONDS",
+  "NARRATIVE_FALLBACK_DAILY_CAP",
+  "NARRATIVE_FALLBACK_ROLLING_31_DAY_CAP"
+]);
+
 function exactlyOne(collection, binding, kind, failures) {
   const matches = (collection ?? []).filter((entry) => entry.binding === binding);
   if (matches.length !== 1) failures.push(`Expected exactly one ${kind} binding named ${binding}.`);
@@ -19,6 +30,8 @@ export function wranglerStructureFailures(config, configPath) {
   const failures = [];
   const configDirectory = dirname(configPath);
   const name = config?.name;
+  const isTrackedCanonicalConfig =
+    resolve(configPath) === TRACKED_CANONICAL_CONFIG_PATH;
 
   if (typeof name !== "string" || name.length === 0) {
     failures.push("Worker name is required.");
@@ -62,39 +75,17 @@ export function wranglerStructureFailures(config, configPath) {
   const consumers = config?.queues?.consumers ?? [];
   const ingestQueue = `${name}-ingest`;
   const deadLetterQueue = `${name}-ingest-dlq`;
-  const narrativeQueue = `${name}-narrative`;
-  const narrativeFallbackQueue = `${name}-narrative-fallback`;
   const ingestProducers = producers.filter((producer) => producer.binding === "INGEST_QUEUE");
-  const narrativeProducers = producers.filter(
-    (producer) => producer.binding === "NARRATIVE_QUEUE"
-  );
-  const narrativeFallbackProducers = producers.filter(
-    (producer) => producer.binding === "NARRATIVE_FALLBACK_QUEUE"
-  );
   if (
-    producers.length !== 3 ||
+    producers.length !== 1 ||
     ingestProducers.length !== 1 ||
     ingestProducers[0]?.queue !== ingestQueue
   ) {
-    failures.push(`INGEST_QUEUE must produce to ${ingestQueue}.`);
-  }
-  if (narrativeProducers.length !== 1 || narrativeProducers[0]?.queue !== narrativeQueue) {
-    failures.push(`NARRATIVE_QUEUE must produce to ${narrativeQueue}.`);
-  }
-  if (
-    narrativeFallbackProducers.length !== 1 ||
-    narrativeFallbackProducers[0]?.queue !== narrativeFallbackQueue
-  ) {
-    failures.push(
-      `NARRATIVE_FALLBACK_QUEUE must produce to ${narrativeFallbackQueue}.`
-    );
+    failures.push(`INGEST_QUEUE must be the sole queue producer targeting ${ingestQueue}.`);
   }
   const ingestConsumers = consumers.filter((consumer) => consumer.queue === ingestQueue);
-  const fallbackConsumers = consumers.filter(
-    (consumer) => consumer.queue === narrativeFallbackQueue
-  );
   if (
-    consumers.length !== 2 ||
+    consumers.length !== 1 ||
     ingestConsumers.length !== 1 ||
     ingestConsumers[0]?.dead_letter_queue !== deadLetterQueue
   ) {
@@ -105,20 +96,6 @@ export function wranglerStructureFailures(config, configPath) {
     ingestConsumers[0]?.max_concurrency !== 1
   ) {
     failures.push("Ingest queue consumption must be serialized one message at a time.");
-  }
-  if (
-    fallbackConsumers.length !== 1 ||
-    fallbackConsumers[0]?.max_batch_size !== 1 ||
-    fallbackConsumers[0]?.max_concurrency !== 1 ||
-    fallbackConsumers[0]?.max_retries !== 0 ||
-    fallbackConsumers[0]?.dead_letter_queue !== undefined
-  ) {
-    failures.push(
-      "Narrative fallback consumption must be serialized with max_retries=0 and no DLQ; D1 owns paid-call idempotency."
-    );
-  }
-  if (consumers.some((consumer) => consumer.queue === narrativeQueue)) {
-    failures.push("The narrative queue must use an out-of-band HTTP pull consumer, not a Worker consumer.");
   }
   if (
     !Array.isArray(config?.triggers?.crons) ||
@@ -146,35 +123,26 @@ export function wranglerStructureFailures(config, configPath) {
   ) {
     failures.push("Worker version metadata must bind exactly as CF_VERSION_METADATA.");
   }
-  const briefBindings = config?.durable_objects?.bindings ?? [];
-  const briefBinding = briefBindings.filter(
-    (entry) => entry.name === "FORECAST_BRIEF_AGENT"
-  );
-  if (
-    briefBindings.length !== 1 ||
-    briefBinding.length !== 1 ||
-    briefBinding[0]?.class_name !== "ForecastBriefAgent"
-  ) {
-    failures.push(
-      "FORECAST_BRIEF_AGENT must bind exactly once to ForecastBriefAgent."
-    );
+  if ((config?.durable_objects?.bindings?.length ?? 0) > 0) {
+    failures.push("Durable Object bindings are retired and must not be configured.");
   }
-  if (
-    briefBinding.length === 1 &&
-    Object.keys(briefBinding[0]).sort().join(",") !== "class_name,name"
-  ) {
-    failures.push(
-      "FORECAST_BRIEF_AGENT must be a local binding with exactly name and class_name; script_name and environment are not allowed."
-    );
-  }
-  const briefExport = config?.exports?.ForecastBriefAgent;
-  if (
-    briefExport?.type !== "durable-object" ||
-    briefExport?.storage !== "sqlite"
-  ) {
-    failures.push(
-      "ForecastBriefAgent must be declared as a live SQLite durable-object export."
-    );
+  const exportsEntries = Object.entries(config?.exports ?? {});
+  if (isTrackedCanonicalConfig && exportsEntries.length > 0) {
+    failures.push("The tracked Wrangler config must not declare Durable Object exports.");
+  } else if (!isTrackedCanonicalConfig && exportsEntries.length > 0) {
+    // Allow the one-time declarative deletion tombstone in an established
+    // operator overlay when retiring ForecastBriefAgent from Cloudflare.
+    const isSingleRetiredBriefTombstone =
+      exportsEntries.length === 1 &&
+      exportsEntries[0][0] === "ForecastBriefAgent" &&
+      exportsEntries[0][1]?.type === "durable-object" &&
+      exportsEntries[0][1]?.state === "deleted" &&
+      Object.keys(exportsEntries[0][1] ?? {}).sort().join(",") === "state,type";
+    if (!isSingleRetiredBriefTombstone) {
+      failures.push(
+        "Only a one-time ForecastBriefAgent durable-object deletion tombstone (state: deleted) may be declared in exports."
+      );
+    }
   }
   if (config?.vars?.SURF_REGION !== "norcal") {
     failures.push("SURF_REGION must remain norcal until another runtime catalog is implemented.");
@@ -185,41 +153,9 @@ export function wranglerStructureFailures(config, configPath) {
   ) {
     failures.push("SURF_USER_AGENT must identify the instance with an operator contact.");
   }
-  const isTrackedCanonicalConfig =
-    resolve(configPath) === TRACKED_CANONICAL_CONFIG_PATH;
-  const briefEnabled = config?.vars?.FORECAST_BRIEF_ENABLED;
-  if (briefEnabled !== "false") {
-    failures.push(
-      "FORECAST_BRIEF_ENABLED must remain false; ForecastBriefAgent is dormant rollback compatibility, not the active Analysis path."
-    );
-  }
-  if (config?.vars?.GEMINI_API_KEY !== undefined) {
-    failures.push("GEMINI_API_KEY must be a Wrangler secret, never a tracked Worker var.");
-  }
-  const narrativeEnabled = config?.vars?.NARRATIVE_ENABLED;
-  if (isTrackedCanonicalConfig && narrativeEnabled !== "false") {
-    failures.push("The tracked config must keep NARRATIVE_ENABLED=false; activation belongs in the ignored instance overlay.");
-  } else if (
-    !isTrackedCanonicalConfig &&
-    narrativeEnabled !== "false" &&
-    narrativeEnabled !== "true"
-  ) {
-    failures.push("NARRATIVE_ENABLED must be either 'true' or 'false'.");
-  }
-  if (config?.vars?.NARRATIVE_RESULT_TOKEN !== undefined) {
-    failures.push("NARRATIVE_RESULT_TOKEN must be a Wrangler secret, never a tracked Worker var.");
-  }
-  const fallbackDefaults = {
-    NARRATIVE_FALLBACK_MODEL: "gemini-3.6-flash",
-    NARRATIVE_FALLBACK_DELAY_SECONDS: "600",
-    NARRATIVE_FALLBACK_DAILY_CAP: "4",
-    NARRATIVE_FALLBACK_ROLLING_31_DAY_CAP: "100"
-  };
-  if (isTrackedCanonicalConfig) {
-    for (const [key, value] of Object.entries(fallbackDefaults)) {
-      if (config?.vars?.[key] !== value) {
-        failures.push(`${key} must remain ${value} in the tracked canonical config.`);
-      }
+  for (const key of RETIRED_ANALYSIS_VARS) {
+    if (config?.vars?.[key] !== undefined) {
+      failures.push(`${key} belongs to the retired Analysis feature and must be removed.`);
     }
   }
   if (config?.observability?.enabled !== true) {

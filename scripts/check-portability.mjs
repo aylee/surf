@@ -85,16 +85,10 @@ for (const file of trackedFiles) {
 }
 const devVarsExample = readFileSync(resolve(root, "apps/web/.dev.vars.example"), "utf8");
 assert(
-  devVarsExample.includes("GEMINI_API_KEY=replace_with_your_google_ai_studio_key"),
-  "apps/web/.dev.vars.example must contain only the documented Gemini placeholder."
-);
-assert(
-  !/GEMINI_API_KEY=AIza[0-9A-Za-z_-]+/.test(devVarsExample),
-  "apps/web/.dev.vars.example must never contain a real Gemini key."
-);
-assert(
-  devVarsExample.includes("NARRATIVE_RESULT_TOKEN=replace_with_a_dedicated_result_token"),
-  "apps/web/.dev.vars.example must document only a placeholder narrative result token."
+  !/(?:GEMINI_API_KEY|NARRATIVE_RESULT_TOKEN|NARRATIVE_ENABLED|FORECAST_BRIEF_ENABLED)/.test(
+    devVarsExample
+  ),
+  "apps/web/.dev.vars.example must not document retired Analysis or Gemini variables."
 );
 
 for (const file of worktreeFiles.filter(

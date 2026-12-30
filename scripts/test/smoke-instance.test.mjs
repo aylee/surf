@@ -568,3 +568,166 @@ test("smoke inspects forecast read models sequentially", async () => {
   assert.equal(forecastRequests, 12);
   assert.equal(maximumActiveForecasts, 1);
 });
+
+test("verifyCoastAndMcp validates /api/coast and /api/mcp headers, tools, and spot catalog", async () => {
+  const fixedNow = Date.parse("2026-07-10T18:00:00.000Z");
+  const seen = [];
+  const fetcher = async (input, init = {}) => {
+    const url = new URL(String(input));
+    const headers = { [SURF_WORKER_VERSION_HEADER]: expectedVersionId };
+    seen.push(`${init.method ?? "GET"} ${url.pathname}${url.search}`);
+    if (url.pathname === "/api/health") {
+      return Response.json({ status: "ok" }, { headers });
+    }
+    if (url.pathname === "/api/spots") {
+      return Response.json({ spots: [spot] }, { headers });
+    }
+    if (url.pathname === "/api/forecast/test-break") {
+      return Response.json(
+        { spot, interval: url.searchParams.get("interval") ?? "3h", windows },
+        { headers }
+      );
+    }
+    if (url.pathname === "/api/coast") {
+      return Response.json(
+        {
+          date: url.searchParams.get("date"),
+          timezone: "America/Los_Angeles",
+          interval: "1h",
+          spots: [{ spotId: spot.id, status: "available", windows: [{ waveHeightFt: 2.5 }] }]
+        },
+        { headers }
+      );
+    }
+    if (url.pathname === "/api/mcp") {
+      const rpc = JSON.parse(String(init.body));
+      const mcpHeaders = {
+        ...headers,
+        "Cache-Control": "no-store"
+      };
+      if (rpc.method === "initialize") {
+        return new Response(
+          `event: message\ndata: ${JSON.stringify({ jsonrpc: "2.0", id: rpc.id, result: { protocolVersion: "2025-11-25" } })}\n\n`,
+          { headers: { ...mcpHeaders, "Content-Type": "text/event-stream" } }
+        );
+      }
+      if (rpc.method === "tools/list") {
+        return Response.json(
+          {
+            jsonrpc: "2.0",
+            id: rpc.id,
+            result: {
+              tools: [
+                { name: "list_spots" },
+                { name: "compare_spots" },
+                { name: "find_windows" }
+              ]
+            }
+          },
+          { headers: mcpHeaders }
+        );
+      }
+      if (rpc.method === "tools/call" && rpc.params?.name === "list_spots") {
+        return Response.json(
+          {
+            jsonrpc: "2.0",
+            id: rpc.id,
+            result: { structuredContent: { spots: [{ spotId: spot.id }] } }
+          },
+          { headers: mcpHeaders }
+        );
+      }
+    }
+    return new Response("not found", { status: 404, headers });
+  };
+
+  const result = await smokeForecastInstance("https://surf.example", {
+    label: "coast+mcp smoke",
+    requireForecastData: true,
+    verifyCoastAndMcp: true,
+    expectedVersionId,
+    expectedWorkerName,
+    fetcher,
+    now: () => fixedNow
+  });
+  assert.equal(result.coastDate, "2026-07-10");
+  assert.equal(result.mcpTools, 3);
+  assert.deepEqual(seen, [
+    "GET /api/health",
+    "GET /api/spots",
+    "GET /api/forecast/test-break?interval=3h",
+    "GET /api/forecast/test-break?interval=1h",
+    "GET /api/coast?date=2026-07-10",
+    "POST /api/mcp",
+    "POST /api/mcp",
+    "POST /api/mcp"
+  ]);
+
+  await assert.rejects(
+    smokeForecastInstance("https://surf.example", {
+      label: "wildcard cors mcp",
+      verifyCoastAndMcp: true,
+      now: () => fixedNow,
+      fetcher: async (input, init) => {
+        const response = await fetcher(input, init);
+        if (new URL(String(input)).pathname === "/api/mcp") {
+          const headers = new Headers(response.headers);
+          headers.set("Access-Control-Allow-Origin", "*");
+          return new Response(response.body, { status: response.status, headers });
+        }
+        return response;
+      }
+    }),
+    /must not expose wildcard CORS/
+  );
+
+  await assert.rejects(
+    smokeForecastInstance("https://surf.example", {
+      label: "mismatched coast spot id",
+      requireForecastData: true,
+      verifyCoastAndMcp: true,
+      now: () => fixedNow,
+      fetcher: async (input, init) => {
+        const response = await fetcher(input, init);
+        if (new URL(String(input)).pathname === "/api/coast") {
+          return Response.json(
+            {
+              date: "2026-07-10",
+              timezone: "America/Los_Angeles",
+              interval: "1h",
+              spots: [{ spotId: "wrong-break", status: "available", windows: [{ waveHeightFt: 2.5 }] }]
+            },
+            { headers: response.headers }
+          );
+        }
+        return response;
+      }
+    }),
+    /unexpected coast envelope/
+  );
+
+  await assert.rejects(
+    smokeForecastInstance("https://surf.example", {
+      label: "missing coast wave data",
+      requireForecastData: true,
+      verifyCoastAndMcp: true,
+      now: () => fixedNow,
+      fetcher: async (input, init) => {
+        const response = await fetcher(input, init);
+        if (new URL(String(input)).pathname === "/api/coast") {
+          return Response.json(
+            {
+              date: "2026-07-10",
+              timezone: "America/Los_Angeles",
+              interval: "1h",
+              spots: [{ spotId: spot.id, status: "missing", windows: [] }]
+            },
+            { headers: response.headers }
+          );
+        }
+        return response;
+      }
+    }),
+    /unavailable spot or spot with no wave data/
+  );
+});

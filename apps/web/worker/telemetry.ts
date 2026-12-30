@@ -92,7 +92,6 @@ export function traceSource<T extends {
 export function queueJob(value: unknown) {
   const job = value && typeof value === "object" && "job" in value ? value.job : null;
   switch (job) {
-    case "analysis-signal":
     case "forecast-materialization":
     case "source-ingest":
     case "source-batch": return job;

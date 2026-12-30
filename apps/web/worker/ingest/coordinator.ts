@@ -51,7 +51,6 @@ import type {
   IngestQueueMessage,
   IngestSummary
 } from "./types";
-import { SURF_ANALYSIS_SIGNAL_SCHEMA_VERSION } from "./types";
 
 export function shouldCaptureForecastHistory(kind: IngestKind, requestedAt: string): boolean {
   if (kind === "manual-ingest") return true;
@@ -106,39 +105,6 @@ export function normalizeIngestMessage(value: unknown, fallbackRegion: string): 
   }
 
   const record = value as Record<string, unknown>;
-  if (record.job === "analysis-signal") {
-    const ingestId = bodyString(record.ingestId);
-    const spotId = bodyString(record.spotId);
-    const generationId = bodyString(record.generationId);
-    const generatedAt = bodyString(record.generatedAt);
-    const materializedAt = bodyString(record.materializedAt);
-    if (
-      record.schemaVersion !== SURF_ANALYSIS_SIGNAL_SCHEMA_VERSION ||
-      record.domain !== "surf" ||
-      !ingestId ||
-      !spotId ||
-      !isNorcalSpotId(spotId) ||
-      !generationId ||
-      generationId.length > 320 ||
-      !generatedAt ||
-      !materializedAt ||
-      !Number.isFinite(Date.parse(generatedAt)) ||
-      !Number.isFinite(Date.parse(materializedAt))
-    ) {
-      throw new Error("Analysis signal queue message is invalid");
-    }
-    return {
-      job: "analysis-signal",
-      schemaVersion: SURF_ANALYSIS_SIGNAL_SCHEMA_VERSION,
-      domain: "surf",
-      ingestId,
-      spotId,
-      generationId,
-      generatedAt,
-      materializedAt,
-      region: bodyString(record.region) ?? fallbackRegion
-    };
-  }
   if (record.job === "source-batch") {
     const ingestId = bodyString(record.ingestId);
     const batchKey = bodyString(record.batchKey);
@@ -490,7 +456,6 @@ export async function runNorcalIngest(
     ? {
         rowsWritten: 0,
         forecastRowsWritten: 0,
-        factBundleRowsWritten: 0,
         errors: [],
         forecastOutcomes: []
       }
@@ -544,8 +509,7 @@ export async function runNorcalIngest(
       cdipMopWaveForecastRows: cdipMopRows.length,
       ndbcObservationRows: ndbc.rows.length,
       forecastSnapshotRows: snapshotPersistence.rowsWritten,
-      forecastReadModelRows: readModelPersistence.forecastRowsWritten,
-      forecastFactBundleRows: readModelPersistence.factBundleRowsWritten
+      forecastReadModelRows: readModelPersistence.forecastRowsWritten
     },
     caveats: [
       ...caveats,

@@ -13,6 +13,8 @@ const rejects = [
   ["an AI SDK in forecast-core", "packages/forecast-core/src/scoring.ts", 'import { generateText } from "ai";'],
   ["model code in a worker file nobody listed", "apps/web/worker/water-level.ts", 'import { generateText } from "ai";'],
   ["a dynamic model import", "apps/web/worker/ingest/queue.ts", 'await import("../analysis/snapshot");'],
+  ["a retired narrative config import", "apps/web/worker/ingest/queue.ts", 'import { narrativeEnabled } from "../narrative/config";'],
+  ["a retired narrative module importing analysis", "apps/web/worker/narrative/producer.ts", 'import { x } from "../analysis";'],
   ["a clock read in scoring", "packages/forecast-core/src/scoring.ts", "const now = Date.now();"],
   ["an implicit current date in scoring", "packages/forecast-core/src/scoring.ts", "const now = new Date();"],
   ["a bare clock call", "packages/forecast-core/src/scoring.ts", "const t = Date();"],
@@ -37,10 +39,7 @@ for (const [name, path, source] of rejects) {
 }
 
 const accepts = [
-  ["deterministic fact types", "apps/web/worker/forecast-read-model.ts", 'import { x } from "./brief/facts";'],
-  ["deterministic facts with an extension", "apps/web/worker/forecast.ts", 'import { x } from "./brief/facts.ts";'],
   ["an import example in a literal", "apps/web/worker/forecast.ts", 'const label = \'import "ai"\';'],
-  ["the optional-path switch", "apps/web/worker/ingest/queue.ts", 'import { narrativeEnabled } from "../narrative/config";'],
   ["the MCP transport package", "apps/web/worker/mcp.ts", 'import { h } from "agents/mcp/server";'],
   ["a public wave grid", "apps/web/worker/adapters/ocean-grid.ts", 'const url = "https://pae-paha.pacioos.hawaii.edu/erddap/griddap/ww3_global.csv";'],
   ["a public agency feed", "apps/web/worker/adapters/ndbc.ts", 'const url = "https://www.ndbc.noaa.gov/data";'],
@@ -49,7 +48,6 @@ const accepts = [
   ["an explicit time", "packages/forecast-core/src/scoring.ts", "const at = new Date(forecastAt);"],
   ["a named cadence", "apps/web/worker/forecast.ts", "f({ expectedCadenceMinutes: NDBC_EXPECTED_CADENCE_MINUTES })"],
   ["a comment that mentions the clock", "packages/forecast-core/src/scoring.ts", "// never call Date.now() here"],
-  ["model code importing facts", "apps/web/worker/narrative/producer.ts", 'import { x } from "../analysis";'],
   ["tests", "packages/forecast-core/src/scoring.test.ts", "Date.now();"]
 ];
 for (const [name, path, source] of accepts) {

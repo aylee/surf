@@ -27,8 +27,6 @@ function operationalFixture({ managedState = false } = {}) {
   const serviceRoot = resolve(temporaryRoot, "service");
   const sourceConfig = resolve(temporaryRoot, "wrangler.source.jsonc");
   const snapshotConfig = resolve(temporaryRoot, "wrangler.snapshot.jsonc");
-  const workerSecrets = resolve(temporaryRoot, "worker.env");
-  const runnerEnvironment = resolve(temporaryRoot, "runner.env");
   const operatorEnvironment = resolve(temporaryRoot, "operator.env");
   const productionProfile = resolve(temporaryRoot, "production-profile.json");
   const stateDirectory = resolve(serviceRoot, "release-state");
@@ -39,9 +37,7 @@ function operationalFixture({ managedState = false } = {}) {
   mkdirSync(binDirectory, { recursive: true });
   if (managedState) mkdirSync(stateDirectory, { recursive: true });
   writeFileSync(sourceConfig, readFileSync(trackedWranglerConfig), { mode: 0o600 });
-  for (const path of [workerSecrets, runnerEnvironment, operatorEnvironment]) {
-    writeFileSync(path, "TEST_ONLY=true\n", { mode: 0o600 });
-  }
+  writeFileSync(operatorEnvironment, "TEST_ONLY=true\n", { mode: 0o600 });
   const staged = stageWranglerConfigSnapshot({
     sourcePath: sourceConfig,
     outputPath: snapshotConfig,
@@ -56,8 +52,6 @@ function operationalFixture({ managedState = false } = {}) {
       releasesDirectory,
       stateDirectory,
       wranglerSourcePath: sourceConfig,
-      workerSecretsSourcePath: workerSecrets,
-      runnerEnvironmentPath: runnerEnvironment,
       operatorEnvironmentPath: operatorEnvironment,
       customOrigin: "https://surf.example",
       workersDevOrigin: "https://surf-test.workers.dev"
@@ -352,7 +346,7 @@ test("secretless Cloudflare check ignores an enabled operator overlay and cannot
       enabledOverlay,
       `${JSON.stringify({
         name: "operator-overlay-must-not-be-read",
-        vars: { NARRATIVE_ENABLED: "true" }
+        observability: { logs: { destinations: ["operator-logs"] } }
       })}\n`,
       { mode: 0o600 }
     );
@@ -363,7 +357,6 @@ const { appendFileSync } = require("node:fs");
 const names = [
   "CLOUDFLARE_API_TOKEN",
   "CLOUDFLARE_ENV",
-  "GEMINI_API_KEY",
   "SURF_INGEST_TOKEN",
   "SURF_WRANGLER_CONFIG",
   "SURF_WRANGLER_CONFIG_SHA256",
@@ -395,7 +388,6 @@ appendFileSync(
           SURF_WRANGLER_CONFIG_SHA256: "0".repeat(64),
           CLOUDFLARE_API_TOKEN: "operator-token-must-not-reach-child",
           CLOUDFLARE_ENV: "operator-environment-must-not-apply",
-          GEMINI_API_KEY: "operator-gemini-must-not-reach-child",
           SURF_INGEST_TOKEN: "operator-ingest-must-not-reach-child",
           WRANGLER_CI_OVERRIDE_NAME: "operator-name-must-not-apply"
         }
@@ -427,7 +419,6 @@ appendFileSync(
       assert.deepEqual(invocation.environment, {
         CLOUDFLARE_API_TOKEN: "",
         CLOUDFLARE_ENV: "",
-        GEMINI_API_KEY: "",
         SURF_INGEST_TOKEN: "",
         SURF_WRANGLER_CONFIG: "",
         SURF_WRANGLER_CONFIG_SHA256: "",

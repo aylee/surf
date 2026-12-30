@@ -35,10 +35,6 @@ import {
   waitForWorkerVersion
 } from "./lib/worker-version.mjs";
 import { workerVersionUploadFailure } from "./lib/worker-release-errors.mjs";
-import {
-  assertNarrativeSetupDisabled,
-  resolveNarrativeDeploySecrets
-} from "./lib/deploy-secrets.mjs";
 import { lstatSync } from "node:fs";
 import { homedir } from "node:os";
 import { resolve } from "node:path";
@@ -54,7 +50,6 @@ import { repoRoot } from "./lib/root-env.mjs";
 const mode = process.argv[2];
 const dryRun = process.argv.includes("--dry-run");
 const bootstrapNewInstance = process.argv.includes("--bootstrap-new-instance");
-let workerSecretsFile = null;
 let bootstrapSourceIdentity = null;
 
 if (mode !== "setup" && mode !== "deploy") {
@@ -208,17 +203,8 @@ function secretlessDryRunEnvironment(expectedWorkerName) {
     CLOUDFLARE_API_TOKEN: "",
     CLOUDFLARE_EMAIL: "",
     CLOUDFLARE_ENV: "",
-    GEMINI_API_KEY: "",
-    NARRATIVE_RESULT_TOKEN: "",
-    NARRATIVE_RUNNER_CF_API_TOKEN: "",
-    NARRATIVE_RUNNER_OMLX_API_TOKEN: "",
-    NARRATIVE_RUNNER_STATUS_HMAC_KEY: "",
     SURF_BASE_URL: "",
     SURF_INGEST_TOKEN: "",
-    SURF_NARRATIVE_RESULT_TOKEN: "",
-    SURF_NARRATIVE_RUNNER_ENV_FILE: "",
-    SURF_WORKER_SECRETS_FILE: "",
-    SURF_WORKER_SECRETS_SNAPSHOT: "",
     SURF_WRANGLER_CONFIG: "",
     SURF_WRANGLER_CONFIG_SHA256: "",
     WRANGLER_CI_OVERRIDE_NAME: expectedWorkerName,
@@ -238,10 +224,7 @@ function buildAndValidate(environment) {
 }
 
 function deployWorker() {
-  return runWrangler([
-    "deploy",
-    ...(workerSecretsFile ? ["--secrets-file", workerSecretsFile] : [])
-  ], {
+  return runWrangler(["deploy"], {
     capture: true,
     env: { CI: "true" }
   });
@@ -250,10 +233,7 @@ function deployWorker() {
 function uploadWorkerVersion() {
   let output;
   try {
-    output = runWrangler([
-      ...workerVersionUploadArgs(),
-      ...(workerSecretsFile ? ["--secrets-file", workerSecretsFile] : [])
-    ], {
+    output = runWrangler(workerVersionUploadArgs(), {
       capture: true,
       env: { CI: "true" }
     });
@@ -445,7 +425,6 @@ if (dryRun) {
   pinActiveWranglerConfigForDeploy(process.env, { required: true });
   activeWranglerConfig = assertActiveWranglerConfig();
 }
-assertNarrativeSetupDisabled(mode, activeWranglerConfig);
 const expectedWorkerName = activeWranglerConfig.name;
 
 if (dryRun) {
@@ -454,19 +433,7 @@ if (dryRun) {
   process.exit(0);
 }
 
-const narrativeDeployInputs = resolveNarrativeDeploySecrets({
-  config: activeWranglerConfig,
-  environment: process.env,
-  root: repoRoot
-});
-if (narrativeDeployInputs) {
-  workerSecretsFile = narrativeDeployInputs.workerSecretsFile;
-  console.log(
-    JSON.stringify({ status: "narrative-deploy-inputs-pinned", ...narrativeDeployInputs.receipt })
-  );
-}
 setCloudflareCommandGuard(() => {
-  narrativeDeployInputs?.assertUnchanged();
   bootstrapSourceIdentity?.assertUnchanged();
   assertManagedReleaseStateAbsent();
 });

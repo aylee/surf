@@ -2,6 +2,7 @@
 
 import { loadRootEnv } from "../../../scripts/lib/root-env.mjs";
 import { resolveIngestTarget } from "../../../scripts/lib/ingest-target.mjs";
+import { validateLocalIngestSummary } from "../../../scripts/lib/local-ingest.mjs";
 import {
   enqueueAndWaitForRemoteIngest,
   formatRemoteIngestReleaseReceipt,
@@ -60,37 +61,7 @@ if (mode === "--remote") {
   if (!response.ok) {
     throw new Error(`ingest request failed: ${response.status} ${await response.text()}`);
   }
-  const summary = await response.json();
-  const counts = summary?.counts ?? {};
-  const hasCoreForecastInputs =
-    (Number(counts.nwsWaveForecastRows) > 0 || Number(counts.cdipMopWaveForecastRows) > 0) &&
-    Number(counts.nwsWindForecastRows) > 0 &&
-    Number(counts.tidePredictionRows) > 0;
-  const hasPublishedReadModels =
-    Number(counts.forecastReadModelRows) > 0 &&
-    Number(counts.forecastFactBundleRows) > 0;
-  const persistenceFailed =
-    (summary?.errors?.length ?? 0) > 0 ||
-    (summary?.sourceRuns ?? []).some(
-      (run) => run?.recorded !== true || Number(run?.errorCount) > 0
-    );
-  if (
-    summary?.status === "failure" ||
-    persistenceFailed ||
-    !hasCoreForecastInputs ||
-    !hasPublishedReadModels
-  ) {
-    const validationFailures = [
-      ...(!hasCoreForecastInputs ? ["core forecast inputs were empty"] : []),
-      ...(!hasPublishedReadModels ? ["forecast read models were not published"] : [])
-    ];
-    throw new Error(
-      `ingest completed with ${summary?.status ?? "an unknown status"}: ${JSON.stringify([
-        ...(summary?.errors ?? []),
-        ...validationFailures
-      ])}`
-    );
-  }
+  const summary = validateLocalIngestSummary(await response.json());
   if (summary.status === "partial") {
     const partialSources = (summary.sourceRuns ?? [])
       .filter((run) => run?.status === "partial")

@@ -70,7 +70,6 @@ async function publishAt(
     db: env.DB,
     hourly,
     threeHour: { ...fixture, interval: "3h" },
-    factBundles: [],
     materializedAt: now.toISOString(),
     sourceIssueFingerprint: "coast-fixture"
   });

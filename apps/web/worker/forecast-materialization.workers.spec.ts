@@ -372,7 +372,6 @@ describe("production-shaped forecast materialization in Workerd D1", () => {
     );
     expect(result).toMatchObject({
       forecastRowsWritten: 2,
-      factBundleRowsWritten: 7,
       snapshotRowsWritten: 20,
       historyErrors: [],
       errors: []

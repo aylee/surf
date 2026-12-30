@@ -38,9 +38,9 @@ const WORKER_VERSION_ID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const CLOUDFLARE_RESOURCE_ID_PATTERN = /^[0-9a-f]{32}$/i;
 const RELEASE_TAG_PATTERN = /^[a-z0-9][a-z0-9._-]{0,127}$/;
-const REQUIRED_SECRET_BINDINGS = Object.freeze([
+const REQUIRED_SECRET_BINDINGS = Object.freeze(["INGEST_TOKEN"]);
+export const RETIRED_SECRET_BINDINGS = Object.freeze([
   "GEMINI_API_KEY",
-  "INGEST_TOKEN",
   "NARRATIVE_RESULT_TOKEN"
 ]);
 // The cron-safe handoff may wait for the next hourly settle boundary before
@@ -471,6 +471,23 @@ export function assertWorkerVersionReleaseIdentity(
   }
 }
 
+export function assertNoRetiredLiveSecretBindings(output, expectedVersionId) {
+  const version = parseWorkerVersionDetail(output, expectedVersionId);
+  const retired = version.resources.bindings
+    .filter(
+      (binding) =>
+        binding?.type === "secret_text" &&
+        RETIRED_SECRET_BINDINGS.includes(binding?.name)
+    )
+    .map((binding) => binding.name)
+    .sort();
+  if (retired.length > 0) {
+    throw new Error(
+      `Live Worker version ${expectedVersionId} still binds retired secret(s): ${retired.join(", ")}. Delete them before running this release (see docs/runtime-operations.md).`
+    );
+  }
+}
+
 export function resolveOptionalWorkerSourceRevision(output, expectedVersionId) {
   let version;
   try {
@@ -530,7 +547,6 @@ function inspectDeployment(context) {
 export function createWorkerReleaseOperations({
   context,
   predecessorWorkerVersionId,
-  workerSecretsFile,
   customOrigin,
   workersDevOrigin,
   clientDirectory,
@@ -539,7 +555,6 @@ export function createWorkerReleaseOperations({
   clientOutputIdentity,
   workerBundlePath,
   workerRuntimeDigest,
-  narrativeProtocolFingerprint,
   releaseTag,
   fetcher = fetch
 }) {
@@ -562,6 +577,10 @@ export function createWorkerReleaseOperations({
   let predecessorDurableObjectNamespaceIds = null;
   const expectedDurableObjectNamespaceIds = () => {
     if (predecessorDurableObjectNamespaceIds !== null) {
+      return predecessorDurableObjectNamespaceIds;
+    }
+    if (!expectedBindings.some((binding) => binding.type === "durable_object_namespace")) {
+      predecessorDurableObjectNamespaceIds = Object.freeze({});
       return predecessorDurableObjectNamespaceIds;
     }
     const output = context.runWrangler(
@@ -622,9 +641,7 @@ export function createWorkerReleaseOperations({
           "--tag",
           releaseTag,
           "--message",
-          `surf release ${releaseTag}`,
-          "--secrets-file",
-          workerSecretsFile
+          `surf release ${releaseTag}`
         ],
         { capture: true, env: { CI: "true" } }
       );
@@ -728,6 +745,7 @@ export function createWorkerReleaseOperations({
         smokeForecastInstance(origin, {
           label: `release smoke ${origin}`,
           requireForecastData,
+          verifyCoastAndMcp: true,
           expectedVersionId: versionId,
           expectedWorkerName: context.workerName,
           fetcher
@@ -764,8 +782,7 @@ export function createWorkerReleaseOperations({
         for (const [key, value] of Object.entries({
           sourceRevision,
           workerRuntimeDigest,
-          clientBuildDigest,
-          narrativeProtocolFingerprint
+          clientBuildDigest
         })) {
           if (health?.[key] !== value) {
             throw new Error(`Release health identity mismatch for ${key}`);

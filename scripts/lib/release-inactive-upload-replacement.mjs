@@ -304,12 +304,15 @@ export async function attestTaggedInactiveWorkerUpload({
     "Predecessor Worker version detail"
   );
   guard();
-  const expectedDurableObjectNamespaceIds =
-    resolveDurableObjectNamespaceIds(
-      predecessorOutput,
-      predecessorWorkerVersionId,
-      expectedBindings
-    );
+  const expectedDurableObjectNamespaceIds = expectedBindings.some(
+    (binding) => binding.type === "durable_object_namespace"
+  )
+    ? resolveDurableObjectNamespaceIds(
+        predecessorOutput,
+        predecessorWorkerVersionId,
+        expectedBindings
+      )
+    : Object.freeze({});
   const inactiveOutput = exactVersionDetailOutput(
     inspectVersion(tagged.id),
     "Inactive Worker version detail"
