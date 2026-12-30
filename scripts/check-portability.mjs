@@ -173,8 +173,10 @@ for (const file of worktreeFiles.filter(
   (candidate) =>
     /(?:\.md|\.env\.example|\.dev\.vars\.example)$/.test(candidate) && existsSync(resolve(root, candidate))
 )) {
-  const owner = /\/Users\/(?!YOU\/|Shared\/)[A-Za-z0-9._-]+\//.exec(readFileSync(resolve(root, file), "utf8"));
+  const contents = readFileSync(resolve(root, file), "utf8");
+  const owner = /\/Users\/(?!YOU\/|Shared\/)[A-Za-z0-9._-]+\//.exec(contents);
   assert(!owner, `${file} contains the personal path ${owner?.[0]}; write /Users/YOU/ instead.`);
+  assert(!/~\/\.logfire\//.test(contents), `${file} references a personal ~/.logfire/ helper path.`);
 }
 
 const portableFiles = [...new Set([

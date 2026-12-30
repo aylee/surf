@@ -8,10 +8,19 @@ on its own origin.
 
 - `GET /api/spots` lists the catalog.
 - `GET /api/coast?date=YYYY-MM-DD` returns one row per spot for a Pacific date,
-  from local midnight to the next local midnight.
+  from local midnight to the next local midnight, within the active 7-day
+  Pacific forecast window (dates outside that window return HTTP 400).
 - `GET /api/forecast/{spotId}?interval=1h` returns the full spot forecast with
   its evidence. Its `ETag` matches the coast row's `generationId` when both come
   from the same forecast.
+
+Public read routes reject unknown or non-canonical query parameters with HTTP
+`400` (`{"error":"unexpected_query_parameter"}`) to protect edge cache keys,
+and D1-backed JSON routes reject `HEAD` with HTTP `405` (`Allow: GET`).
+Responses carry bounded public caching (`s-maxage=60` on `/api/coast` and
+`/api/buoys`, `s-maxage=300` on `/api/ocean/*` and `/api/swell-outlook/*`,
+clamped before Pacific midnight on swell outlooks) so recently published issues
+can take up to one edge cache window to propagate.
 
 Each publication covers seven Pacific dates starting on the day of issue.
 The last two are tentative. Height, period, direction, wind, gust and tide

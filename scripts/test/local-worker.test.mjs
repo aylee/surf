@@ -2,12 +2,21 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { getCACertificates } from "node:tls";
-import { localWorkerArgs, withLocalRoots } from "../../apps/web/scripts/local-worker.mjs";
+import {
+  buildLocalWorkerArgs,
+  localWorkerArgs,
+  withLocalRoots
+} from "../../apps/web/scripts/local-worker.mjs";
 
 test("the installed Wrangler starts in local mode only", () => {
   const [file, ...options] = localWorkerArgs;
   assert.equal(existsSync(file), true);
   assert.deepEqual(options, ["dev", "--local", "--port", "8787"]);
+  assert.deepEqual(
+    buildLocalWorkerArgs(["--persist-to", ".wrangler/demo-state"]).slice(1),
+    ["dev", "--local", "--port", "8787", "--persist-to", ".wrangler/demo-state"]
+  );
+  assert.throws(() => buildLocalWorkerArgs(["--persist-to"]), /directory path/);
 });
 
 test("local macOS Worker sees the Node roots only for its lifetime, including failure", async () => {
