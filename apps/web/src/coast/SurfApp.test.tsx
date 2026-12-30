@@ -637,16 +637,80 @@ describe("One clock across surfaces", () => {
   it("labels elapsed selections as model replays and clears the label on Now", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(now);
+    const coast = fixture();
+    const empty = {
+      waveHeightFt: null,
+      peakPeriodSec: null,
+      primaryDirectionDeg: null,
+      windSpeedKt: null,
+      surfaceCondition: "unknown",
+      tideFt: null,
+      tideTrend: null,
+    };
+    Object.assign(coast.spots[0]!.windows[6]!, empty);
+    Object.assign(coast.spots[0]!.windows[9]!, empty, { windSpeedKt: 0 });
     vi.stubGlobal("fetch", async (url: string) =>
-      Response.json(url.includes("spots") ? catalog : fixture()),
+      Response.json(url.includes("spots") ? catalog : coast),
     );
     history.replaceState(null, "", "/?view=table&at=" + iso(-1));
     render(<SurfApp />);
-    await screen.findByText(/Past hours show model estimates/);
+    await screen.findByRole("columnheader", { name: "Surf est." });
+    expect(
+      screen.getByRole("columnheader", { name: "Tide at San Francisco · ft MLLW" }),
+    ).toBeTruthy();
     expect(screen.getByText("Replay")).toBeTruthy();
+    expect(screen.queryByText(/Past hours show|Three-hour steps|Hourly tide at/)).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Now" }));
     expect(screen.queryByText("Replay")).toBeNull();
+    const past = screen.getByRole("button", { name: "9am" });
+    expect(past.getAttribute("aria-description")).toBe("Model estimate");
+    expect(within(past).getByText("Modeled")).toBeTruthy();
+    for (const name of ["6am", "10am"]) {
+      const hour = screen.getByRole("button", { name });
+      expect(hour.getAttribute("aria-description")).toBeNull();
+      expect(within(hour).queryByText("Modeled")).toBeNull();
+    }
   });
+
+  it.each([false, true])(
+    "clears the mobile nav without pulling back to a late hour after scrolling (moved=%s)",
+    async (moved) => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(now);
+      let readingEarlier = false;
+      vi.stubGlobal("fetch", async (url: string) => {
+        if (url.startsWith("/api/forecast/")) return new Response(null, { status: 503 });
+        return Response.json(url.includes("spots") ? catalog : fixture());
+      });
+      let scrolled = 0;
+      const scroll = vi.fn((_x: number, y: number) => {
+        scrolled += y;
+        readingEarlier = moved;
+      });
+      vi.stubGlobal("scrollBy", scroll);
+      vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (
+        this: HTMLElement,
+      ) {
+        if (this.matches("#nav nav")) return new DOMRect(0, 782, 390, 62);
+        const top = 446 + (document.querySelector(".outlookRetry") ? 44 : 0) - scrolled;
+        if (this.matches(".outlookRetry")) return new DOMRect(0, 300, 390, 44);
+        if (this.matches(".tablewrap")) return new DOMRect(0, top, 390, 552);
+        if (this.matches("thead")) return new DOMRect(0, top, 390, 34);
+        if (this.matches("tr.on")) return new DOMRect(0, top + (readingEarlier ? 800 : 350), 390, 50);
+        return new DOMRect();
+      });
+      history.replaceState(null, "", "/?view=table&interval=1h&at=" + iso(10));
+      render(<SurfApp />);
+      screen.getByRole("navigation").style.position = "fixed";
+      await screen.findByRole("button", { name: "8pm", pressed: true });
+      await screen.findByRole("button", { name: /Other days unavailable/ });
+      expect(scroll.mock.calls).toEqual(moved ? [[0, 68]] : [[0, 68], [0, 44]]);
+      scrolled = 0;
+      scroll.mockClear();
+      fireEvent.resize(window);
+      expect(scroll).not.toHaveBeenCalled();
+    },
+  );
 
   it("returns an expired or pinned link to live time with Now, even at the same hour", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });

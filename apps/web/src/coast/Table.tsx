@@ -14,7 +14,7 @@ import {
   type Selection,
 } from "./model";
 import { Arrow, Size } from "./Controls";
-import { floored, replayNote, waveSpan } from "./timetable";
+import { floored, waveSpan } from "./timetable";
 import { inSession } from "./window-link";
 
 function Swell({ part }: { part?: SwellComponent | null }) {
@@ -45,8 +45,16 @@ function Basis({ row }: { row?: CoastWindow }) {
     </>
   );
 }
+function mobileTableLimit() {
+  const nav = document.querySelector("#nav nav");
+  return nav && getComputedStyle(nav).position === "fixed"
+    ? nav.getBoundingClientRect().top - 4
+    : undefined;
+}
+
 type Props = {
   hourNoticeCount?: number;
+  outlookRetry: boolean;
   current: Break;
   slots: number[];
   choice: Selection;
@@ -54,24 +62,31 @@ type Props = {
   select: (change: Partial<Selection>) => void;
   alerts: (b: Break, t: number) => void;
 };
-export function Table({ hourNoticeCount, current, slots, choice, now, select, alerts }: Props) {
+export function Table({
+  hourNoticeCount,
+  outlookRetry,
+  current,
+  slots,
+  choice,
+  now,
+  select,
+  alerts,
+}: Props) {
   const { at, stride } = choice;
+  const currentHour = floored(now);
   const { day, window: active, spot } = current;
+  const tideLabel = "Tide at " + spot.sourceMap.coopsTide.name + " · ft MLLW";
   const samples = new Map(day?.windows.map((w) => [Date.parse(w.forecastAt), w]));
   const frame = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const box = frame.current,
       row = box?.querySelector("tr.on");
     if (!box || !row) return;
-    const reveal = () => {
+    const reveal = (resize?: Event) => {
       const { top, bottom } = row.getBoundingClientRect(),
         bounds = box.getBoundingClientRect();
-      const nav = document.querySelector("#nav nav");
-      const limit =
-        nav && getComputedStyle(nav).position === "fixed"
-          ? nav.getBoundingClientRect().top
-          : window.innerHeight;
-      const visible = Math.min(limit - 4, bounds.bottom) - bounds.top;
+      const limit = mobileTableLimit();
+      const visible = Math.min(limit ?? window.innerHeight - 4, bounds.bottom) - bounds.top;
       const header = box.querySelector("thead")?.getBoundingClientRect().height ?? 40;
       const rowHeight = bottom - top;
       // A stacked mobile summary can place the table below the fold.
@@ -84,12 +99,29 @@ export function Table({ hourNoticeCount, current, slots, choice, now, select, al
       ) {
         const preceding = Math.floor(Math.max(0, (height - header) / rowHeight - 1) / 2);
         box.scrollTop += top - bounds.top - header - preceding * rowHeight;
+        // At the end of the day the table may run out of scroll before the row clears the nav.
+        // Leave the page alone on resize, including when mobile browser chrome moves.
+        if (!resize && limit != null && visible >= header + rowHeight) {
+          const covered = row.getBoundingClientRect().bottom - limit;
+          if (covered > 0) window.scrollBy(0, Math.ceil(covered));
+        }
       }
     };
     reveal();
     window.addEventListener("resize", reveal);
     return () => window.removeEventListener("resize", reveal);
   }, [at, stride, spot.id, day?.generationId]);
+  useLayoutEffect(() => {
+    // A late retry button shifts the table. Compensate only if it covered a visible row.
+    if (!outlookRetry) return;
+    const limit = mobileTableLimit();
+    const box = frame.current;
+    const row = box?.querySelector("tr.on")?.getBoundingClientRect();
+    if (limit == null || !box || !row || row.bottom > box.getBoundingClientRect().bottom) return;
+    const shift = document.querySelector(".outlookRetry")?.getBoundingClientRect().height ?? 0;
+    const covered = row.bottom - limit;
+    if (covered > 0 && covered <= shift) window.scrollBy(0, Math.ceil(covered));
+  }, [outlookRetry]);
   const repeated = slots.length === 25;
   return (
     <>
@@ -135,10 +167,14 @@ export function Table({ hourNoticeCount, current, slots, choice, now, select, al
                 "Source",
                 "NWS",
               ].map((label) => (
-                <th scope="col" key={label}>
+                <th
+                  scope="col"
+                  key={label}
+                  aria-label={label === "Tide" ? tideLabel : undefined}
+                >
                   {label}
                   {label === "Tide" && (
-                    <span className="reference" title={spot.sourceMap.coopsTide.name}>
+                    <span className="reference" title={tideLabel}>
                       {tideReference(spot)}
                     </span>
                   )}
@@ -152,6 +188,17 @@ export function Table({ hourNoticeCount, current, slots, choice, now, select, al
               .map((t) => {
                 const linked = inSession(choice.session, t);
                 const w = samples.get(t);
+                const modeled =
+                  t < currentHour &&
+                  w &&
+                  (w.waveHeightFt != null ||
+                    w.windSpeedKt != null ||
+                    w.windGustKt != null ||
+                    w.tideFt != null ||
+                    w.peakPeriodSec != null ||
+                    w.weatherSummary != null ||
+                    w.regionalSwell?.primary != null ||
+                    w.regionalSwell?.secondary != null);
                 const wind = windBearing({ spot, window: w });
                 const sun = day?.sunPhases;
                 const dark =
@@ -174,9 +221,17 @@ export function Table({ hourNoticeCount, current, slots, choice, now, select, al
                           act();
                         }}
                         aria-pressed={t === at}
+                        aria-description={modeled ? "Model estimate" : undefined}
                       >
                         {sun && !repeat && (dark ? <Moon size={14} /> : <Sun size={14} />)}
-                        {clock(t, repeat)}
+                        <span>
+                          {clock(t, repeat)}
+                          {modeled && (
+                            <small className="second" aria-hidden="true">
+                              Modeled
+                            </small>
+                          )}
+                        </span>
                         {linked && <span className="sr">, in shared window</span>}
                       </button>
                     </th>
@@ -260,14 +315,6 @@ export function Table({ hourNoticeCount, current, slots, choice, now, select, al
           </tbody>
         </table>
       </div>
-      <p className="caption">
-        {slots[0]! < floored(now) && replayNote + " "}
-        {stride === 3 && (
-          <>Three-hour steps plus the selected hour{choice.session && " and shared window"}. </>
-        )}Hourly tide at{" "}
-        {spot.sourceMap.coopsTide.name} in ft MLLW. Arrows show travel. Source times show how long a
-        height sample repeats. Regional swells are separate from the local estimate.
-      </p>
     </>
   );
 }
