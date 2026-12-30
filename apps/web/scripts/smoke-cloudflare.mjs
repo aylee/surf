@@ -20,6 +20,7 @@ const expectedWorkerName =
 const result = await smokeForecastInstance(configuredUrl, {
   label: "Cloudflare smoke",
   requireForecastData,
+  verifyCoastAndMcp: true,
   expectedVersionId,
   expectedWorkerName
 });

@@ -109,7 +109,7 @@ function adapterOutcome<Row>(
 }
 
 describe("source-batch persistence in real Workerd D1", () => {
-  it("persists production-shaped 168/169-hour rows with buoy winds in 36 source D1 statements", async () => {
+  it("persists production-shaped 168/169-hour rows with buoy winds in 32 source D1 statements", async () => {
     const configured = NORCAL_SOURCE_BATCHES[0]!;
     const spots = configured.spotIds.map((spotId) =>
       NORCAL_SPOTS.find(({ id }) => id === spotId)!
@@ -338,7 +338,7 @@ describe("source-batch persistence in real Workerd D1", () => {
     expect(artifactResults.flatMap(({ errors }) => errors)).toEqual([]);
     expect(retention.errors).toEqual([]);
     // The wind bulk insert and its retention query each add one statement per batch.
-    expect(counted.count()).toBe(36);
+    expect(counted.count()).toBe(32);
     expect(await env.DB.prepare("select count(*) as count from wind_observations").first())
       .toEqual({ count: spots.flatMap(getOperationalObservedWaveSources).length });
     expect(bucketKeys).toHaveLength(SOURCE_IDS.length * 2);

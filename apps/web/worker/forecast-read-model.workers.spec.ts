@@ -3,7 +3,6 @@
 import { buildFixtureForecast } from "@surf/forecast-core/test-support";
 import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
-import { buildForecastFactBundle } from "./brief";
 import { persistForecastMaterialization } from "./forecast-read-model";
 
 function forecastGeneration(generatedAt: string) {
@@ -17,12 +16,10 @@ function forecastGeneration(generatedAt: string) {
 describe("forecast read-model conditional publication in workerd D1", () => {
   it("publishes once, skips equal redelivery, and supersedes a strictly older batch", async () => {
     const newer = forecastGeneration("2026-08-04T13:00:00.000Z");
-    const newerBundle = await buildForecastFactBundle(newer.threeHour);
 
     const published = await persistForecastMaterialization({
       db: env.DB,
       ...newer,
-      factBundles: [newerBundle],
       sourceIssueFingerprint: "newer-worker-spec-source",
       materializedAt: "2026-08-04T13:05:00.000Z",
       ingestId: "newer-worker-spec-ingest"
@@ -30,7 +27,6 @@ describe("forecast read-model conditional publication in workerd D1", () => {
 
     expect(published).toMatchObject({
       forecastRowsWritten: 2,
-      factBundleRowsWritten: 1,
       errors: []
     });
     expect(published.forecastOutcomes).toEqual([
@@ -51,7 +47,6 @@ describe("forecast read-model conditional publication in workerd D1", () => {
     const duplicate = await persistForecastMaterialization({
       db: env.DB,
       ...newer,
-      factBundles: [newerBundle],
       sourceIssueFingerprint: "newer-worker-spec-source",
       materializedAt: "2026-08-04T13:05:30.000Z",
       ingestId: "newer-worker-spec-ingest"
@@ -59,7 +54,6 @@ describe("forecast read-model conditional publication in workerd D1", () => {
     expect(duplicate).toMatchObject({
       rowsWritten: 0,
       forecastRowsWritten: 0,
-      factBundleRowsWritten: 0,
       errors: []
     });
     expect(duplicate.forecastOutcomes).toEqual([
@@ -80,11 +74,9 @@ describe("forecast read-model conditional publication in workerd D1", () => {
     ]);
 
     const older = forecastGeneration("2026-08-04T12:00:00.000Z");
-    const olderBundle = await buildForecastFactBundle(older.threeHour);
     const superseded = await persistForecastMaterialization({
       db: env.DB,
       ...older,
-      factBundles: [olderBundle],
       sourceIssueFingerprint: "older-worker-spec-source",
       materializedAt: "2026-08-04T13:06:00.000Z",
       ingestId: "older-worker-spec-ingest"
@@ -93,7 +85,6 @@ describe("forecast read-model conditional publication in workerd D1", () => {
     expect(superseded).toMatchObject({
       rowsWritten: 0,
       forecastRowsWritten: 0,
-      factBundleRowsWritten: 0,
       errors: []
     });
     expect(superseded.forecastOutcomes).toEqual([
@@ -134,28 +125,13 @@ describe("forecast read-model conditional publication in workerd D1", () => {
     expect(new Set(activeRows.results.map(({ materialized_at }) => materialized_at))).toEqual(
       new Set(["2026-08-04T13:05:00.000Z"])
     );
-    const activeBundles = await env.DB.prepare(
-      `select generation_id, materialized_at
-       from forecast_fact_bundles
-       where spot_id = ?`
-    )
-      .bind("linda-mar")
-      .all<{ generation_id: string; materialized_at: string }>();
-    expect(activeBundles.results).toEqual([
-      expect.objectContaining({
-        generation_id: published.forecastOutcomes[0]!.generationId,
-        materialized_at: "2026-08-04T13:05:00.000Z"
-      })
-    ]);
   });
 
   it("fills a missing interval on a partial same-generation retry without rewriting active rows", async () => {
     const generation = forecastGeneration("2026-08-06T13:00:00.000Z");
-    const bundle = await buildForecastFactBundle(generation.threeHour);
     const options = {
       db: env.DB,
       ...generation,
-      factBundles: [bundle],
       sourceIssueFingerprint: "partial-worker-spec-source",
       materializedAt: "2026-08-06T13:05:00.000Z",
       ingestId: "partial-worker-spec-ingest"
@@ -176,7 +152,6 @@ describe("forecast read-model conditional publication in workerd D1", () => {
     expect(retried).toMatchObject({
       rowsWritten: 1,
       forecastRowsWritten: 1,
-      factBundleRowsWritten: 0,
       errors: []
     });
     expect(retried.forecastOutcomes).toEqual([

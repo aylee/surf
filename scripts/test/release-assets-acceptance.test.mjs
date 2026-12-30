@@ -33,18 +33,8 @@ const predecessorDeploymentId =
   "22222222-2222-4222-8222-222222222222";
 const targetWorkerVersionId = "33333333-3333-4333-8333-333333333333";
 const targetDeploymentId = "44444444-4444-4444-8444-444444444444";
-const protocolFingerprint = "5".repeat(64);
-const secretFingerprintKey = "acceptance-test-hmac-key-material";
 
 const stableFiles = Object.freeze({
-  "apps/narrative-runner/examples/runner.plist.example": "runner plist",
-  "apps/narrative-runner/package.json": "narrative runner package",
-  "apps/narrative-runner/scripts/build-runner.mjs": "build runner",
-  "apps/narrative-runner/scripts/install-launch-agents.mjs": "install agents",
-  "apps/narrative-runner/scripts/manage-launch-agents.mjs": "manage agents",
-  "apps/narrative-runner/scripts/render-launch-agents.mjs": "render agents",
-  "apps/narrative-runner/scripts/run-verified-runner.mjs": "verify runner",
-  "apps/narrative-runner/scripts/supervise-omlx.sh": "supervise omlx",
   "apps/web/index.html": "<main id=\"root\"></main>",
   "apps/web/package.json": "web package",
   "apps/web/public/favicon.svg": "<svg></svg>",
@@ -105,8 +95,8 @@ function createReleaseRoot(parent, name, { app, appTest, styles }) {
         PUBLIC_VALUE: "stable"
       },
       queues: {
-        producers: [{ binding: "NARRATIVE_JOBS_QUEUE", queue: "jobs" }],
-        consumers: [{ queue: "jobs", dead_letter_queue: "jobs-dlq" }]
+        producers: [{ binding: "INGEST_QUEUE", queue: "surf-ingest" }],
+        consumers: [{ queue: "surf-ingest", dead_letter_queue: "surf-ingest-dlq" }]
       },
       triggers: { crons: ["17 * * * *"] }
     })
@@ -116,35 +106,13 @@ function createReleaseRoot(parent, name, { app, appTest, styles }) {
     "release-inputs/worker.js",
     "export default { fetch() {} };"
   );
-  const runnerBundlePath = writeFixtureFile(
-    root,
-    "release-inputs/runner.js",
-    "export const run = true;"
-  );
-  const runnerEnvironmentPath = writeFixtureFile(
-    root,
-    "release-inputs/runner.env",
-    "MODEL=stable\n",
-    0o600
-  );
-  const workerSecretsPath = writeFixtureFile(
-    root,
-    "release-inputs/worker.env",
-    "INGEST_TOKEN=stable\n",
-    0o600
-  );
 
   return {
     root,
     inputs: {
       releaseRoot: root,
       workerBundlePath,
-      runnerBundlePath,
-      runnerEnvironmentPath,
-      wranglerSourcePath,
-      workerSecretsPath,
-      secretFingerprintKey,
-      narrativeProtocolFingerprint: protocolFingerprint
+      wranglerSourcePath
     }
   };
 }
@@ -160,8 +128,7 @@ function releaseOperations(trace) {
     prepare: record("worker:prepare", {
       profileSha256: "8".repeat(64),
       operatorEnvironmentFingerprint: "9".repeat(64),
-      wranglerConfigSha256: "9".repeat(64),
-      workerSecretsFingerprint: "a".repeat(64)
+      wranglerConfigSha256: "9".repeat(64)
     }),
     uploadWorker: record("worker:upload", {
       workerVersionId: targetWorkerVersionId
@@ -175,9 +142,6 @@ function releaseOperations(trace) {
       );
       return { d1Bookmark: "bookmark", d1ExportSha256: "b".repeat(64) };
     },
-    ensureRunner: record("runner:ensure", {
-      runnerActivationId: "runner-target"
-    }),
     recheckPredecessor: record("worker:recheck-predecessor"),
     inspectActivation: async () => {
       trace.push("worker:inspect-activation");
@@ -278,11 +242,7 @@ test("the spot-ordering PR executes as a proven assets-only release", async () =
       "seed",
       "queueTopology",
       "triggerTopology",
-      "runnerArtifact",
-      "runnerRuntime",
-      "narrativeContract",
       "logicalConfig",
-      "workerSecrets",
       "dependencyLock",
       "sharedWorkspace",
       "releaseTooling"
@@ -322,10 +282,7 @@ test("the spot-ordering PR executes as a proven assets-only release", async () =
       migrations: false,
       seed: false,
       queueTopology: false,
-      triggerTopology: false,
-      runner: false,
-      narrativeContract: false,
-      secrets: false
+      triggerTopology: false
     });
 
     const store = createReleaseStateStore({
@@ -340,8 +297,7 @@ test("the spot-ordering PR executes as a proven assets-only release", async () =
         releaseId: activeReceipt.releaseId,
         journalSha256: activeReceipt.journalSha256,
         workerVersionId: activeReceipt.workerVersionId,
-        deploymentId: predecessorDeploymentId,
-        runnerActivationId: "runner-predecessor"
+        deploymentId: predecessorDeploymentId
       },
       createdAt: "2026-08-15T12:00:00.000Z"
     });

@@ -1,26 +1,22 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   ForecastResponseSchema,
-  SurfAnalysisResponseV3Schema,
   type ForecastInterval,
   type ForecastResponse
 } from "@surf/contracts";
 import { getOperationalObservedWaveSources, NORCAL_SPOTS } from "@surf/forecast-core";
 import { buildFixtureForecast } from "@surf/forecast-core/test-support";
-import { buildForecastFactBundle, type ForecastFactBundle } from "./brief";
 import { FORECAST_READ_MODEL_SCHEMA_VERSION } from "./forecast-read-model";
 import type { Env } from "./index";
 import worker from "./index";
 import {
   FORECAST_HISTORY_RETENTION_DAYS,
-  NARRATIVE_FALLBACK_LEDGER_RETENTION_DAYS,
-  NARRATIVE_RETENTION_DAYS,
   OPERATIONAL_FORECAST_RETENTION_DAYS,
   pruneRetainedData,
   runNorcalIngest,
   shouldCaptureForecastHistory
 } from "./ingest";
-import { localDateForTime, stableThreeHourForecastTimes } from "./time";
+import { stableThreeHourForecastTimes } from "./time";
 
 const forecastIntervals = ["3h", "1h"] as const;
 
@@ -173,40 +169,10 @@ function fixtureForecast(interval: ForecastInterval): ForecastResponse {
 function withMaterializedRows(
   fallback: D1Database,
   forecasts: ForecastResponse[],
-  factBundles: ForecastFactBundle[] = [],
-  ingestId?: string,
-  factBundleGenerationId?: string | (() => string)
+  ingestId?: string
 ): D1Database {
   return {
     prepare(sql: string) {
-      if (sql.includes("from forecast_fact_bundles")) {
-        return {
-          bind(spotId: string, localDate: string) {
-            return {
-              async first() {
-                const bundle = factBundles.find(
-                  (candidate) =>
-                    candidate.input.spotId === spotId && candidate.input.localDate === localDate
-                );
-                if (!bundle) return null;
-                const selectedGenerationId =
-                  typeof factBundleGenerationId === "function"
-                    ? factBundleGenerationId()
-                    : factBundleGenerationId;
-                return {
-                  generation_id:
-                    selectedGenerationId ??
-                    (ingestId
-                      ? `sha256:${"a".repeat(64)}:ingest:${ingestId}`
-                      : "sha256:test-generation"),
-                  schema_version: FORECAST_READ_MODEL_SCHEMA_VERSION,
-                  fact_bundle_json: JSON.stringify(bundle)
-                };
-              }
-            };
-          }
-        } as unknown as D1PreparedStatement;
-      }
       if (sql.trimStart().startsWith("select") && sql.includes("from forecast_read_models")) {
         return {
           bind(spotId: string, interval: ForecastInterval) {
@@ -236,15 +202,6 @@ function withMaterializedRows(
   } as unknown as D1Database;
 }
 
-function writtenForecastGenerationId(runs: unknown[][], sqls: string[]): string {
-  const writeIndex = sqls.findIndex((sql) => sql.includes("insert into forecast_read_models"));
-  const generationId = runs[writeIndex]?.[2];
-  if (typeof generationId !== "string") {
-    throw new Error("test fixture did not capture a forecast generation ID");
-  }
-  return generationId;
-}
-
 describe("worker api", () => {
   it("samples scheduled history every six hours while preserving manual captures", () => {
     expect(shouldCaptureForecastHistory("queued-ingest", "2026-07-10T00:17:00Z")).toBe(true);
@@ -259,36 +216,7 @@ describe("worker api", () => {
     const result = await pruneRetainedData(db, now);
 
     expect(result.errors).toEqual([]);
-    expect(sqls).toHaveLength(19);
-    const fallbackLedgerIndex = sqls.findIndex((sql) =>
-      sql.includes("delete from narrative_fallback_attempts")
-    );
-    const narrativeRevisionIndex = sqls.findIndex((sql) =>
-      sql.includes("delete from narrative_revisions")
-    );
-    const narrativeJobIndex = sqls.findIndex((sql) =>
-      sql.includes("delete from narrative_jobs")
-    );
-    expect(narrativeRevisionIndex).toBeGreaterThanOrEqual(0);
-    expect(fallbackLedgerIndex).toBeGreaterThanOrEqual(0);
-    expect(runs[fallbackLedgerIndex]).toEqual([
-      new Date(
-        now.getTime() -
-          NARRATIVE_FALLBACK_LEDGER_RETENTION_DAYS * 24 * 60 * 60 * 1000
-      ).toISOString()
-    ]);
-    expect(narrativeJobIndex).toBeGreaterThan(narrativeRevisionIndex);
-    expect(runs[narrativeRevisionIndex]).toEqual([
-      new Date(now.getTime() - NARRATIVE_RETENTION_DAYS * 24 * 60 * 60 * 1000).toISOString(),
-      "2026-07-10"
-    ]);
-    expect(runs[narrativeJobIndex]).toEqual([
-      new Date(now.getTime() - NARRATIVE_RETENTION_DAYS * 24 * 60 * 60 * 1000).toISOString(),
-      "2026-07-10",
-      new Date(now.getTime() - NARRATIVE_RETENTION_DAYS * 24 * 60 * 60 * 1000).toISOString()
-    ]);
-    expect(sqls[narrativeJobIndex]).toContain("status in ('enqueueing', 'pending', 'enqueue_failed') and deadline_at < ?");
-    expect(sqls[narrativeJobIndex]).toContain("not exists");
+    expect(sqls).toHaveLength(15);
     for (const table of ["wave_forecasts", "tide_forecasts", "tide_events", "wind_forecasts"]) {
       const index = sqls.findIndex((sql) => sql.includes(`delete from ${table}`));
       expect(index).toBeGreaterThanOrEqual(0);
@@ -325,14 +253,6 @@ describe("worker api", () => {
     expect(sqls.find((sql) => sql.includes("delete from source_runs"))).toContain(
       "not exists (select 1 from tide_events"
     );
-    const factBundleIndex = sqls.findIndex((sql) => sql.includes("delete from forecast_fact_bundles"));
-    expect(factBundleIndex).toBeGreaterThanOrEqual(0);
-    expect(runs[factBundleIndex]?.[0]).toBe(
-      new Date(
-        now.getTime() - OPERATIONAL_FORECAST_RETENTION_DAYS * 24 * 60 * 60 * 1000
-      ).toISOString()
-    );
-    expect(sqls[factBundleIndex]).toContain("forecast_read_models.generation_id");
   });
 
   afterEach(() => {
@@ -366,9 +286,7 @@ describe("worker api", () => {
       service: "surf",
       sourceRevision: "1".repeat(40),
       workerRuntimeDigest: "2".repeat(64),
-      clientBuildDigest: "3".repeat(64),
-      narrativeProtocolFingerprint:
-        "3956bce39909ae82fd1e81591698f1ecc7c28d6b05f9a2a53e99f5a80218f041"
+      clientBuildDigest: "3".repeat(64)
     });
   });
 
@@ -509,7 +427,6 @@ describe("worker api", () => {
     const materializedDb = withMaterializedRows(
       dbMock().db,
       [fixtureForecast("1h"), fixtureForecast("3h")],
-      [],
       ingestId
     );
     const request = new Request(
@@ -523,6 +440,7 @@ describe("worker api", () => {
     expect(response.headers.get("ETag")).toBe(
       `"sha256:${"a".repeat(64)}:ingest:${ingestId}"`
     );
+    ForecastResponseSchema.parse(await response.json());
   });
 
   it("rejects unsupported forecast intervals", async () => {
@@ -536,219 +454,6 @@ describe("worker api", () => {
 
     expect(response.status).toBe(400);
     expect(response.headers.get("Cache-Control")).toBe("no-store");
-  });
-
-  it("returns an honest unavailable Analysis response when no validated revision exists", async () => {
-    const { db, preparedSql } = dbMock();
-    const forecast = fixtureForecast("3h");
-    const bundle = await buildForecastFactBundle(forecast, { localDate: "2026-08-02" });
-    const response = await worker.fetch(
-      new Request("http://surf.test/api/forecast/obsf-central/brief?date=2026-08-02") as unknown as Parameters<
-        typeof worker.fetch
-      >[0],
-      env(withMaterializedRows(db, [forecast], [bundle])),
-      {} as ExecutionContext
-    );
-    const body = SurfAnalysisResponseV3Schema.parse(await response.json());
-
-    expect(response.status).toBe(200);
-    expect(response.headers.get("Cache-Control")).toBe("no-store");
-    expect(body).toMatchObject({
-      schemaVersion: 3,
-      status: "unavailable",
-      report: null,
-      message: "Analysis unavailable"
-    });
-    expect(preparedSql.some((sql) => /forecast_brief_revisions/i.test(sql))).toBe(false);
-  });
-
-  it("validates forecast brief dates before reading storage", async () => {
-    const response = await worker.fetch(
-      new Request("http://surf.test/api/forecast/obsf-central/brief?date=August-2") as unknown as Parameters<
-        typeof worker.fetch
-      >[0],
-      env(),
-      {} as ExecutionContext
-    );
-
-    expect(response.status).toBe(400);
-    expect(response.headers.get("Cache-Control")).toBe("no-store");
-  });
-
-  it("authenticates narrative results before attempting to parse the body", async () => {
-    const response = await worker.fetch(
-      new Request("http://surf.test/api/internal/narratives/results", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: "{not-json"
-      }) as unknown as Parameters<typeof worker.fetch>[0],
-      { ...env(), NARRATIVE_RESULT_TOKEN: "result-secret" },
-      {} as ExecutionContext
-    );
-
-    expect(response.status).toBe(401);
-    expect(response.headers.get("WWW-Authenticate")).toBe("Bearer");
-    expect(response.headers.get("Cache-Control")).toBe("no-store");
-  });
-
-  it("rejects an authenticated narrative result above the byte limit", async () => {
-    const digest = crypto.subtle.digest.bind(crypto.subtle);
-    vi.stubGlobal("crypto", {
-      subtle: {
-        digest,
-        timingSafeEqual(left: ArrayBuffer, right: ArrayBuffer) {
-          const leftBytes = new Uint8Array(left);
-          const rightBytes = new Uint8Array(right);
-          if (leftBytes.length !== rightBytes.length) return false;
-          return leftBytes.every((byte, index) => byte === rightBytes[index]);
-        }
-      }
-    });
-    const response = await worker.fetch(
-      new Request("http://surf.test/api/internal/narratives/results", {
-        method: "POST",
-        headers: {
-          Authorization: "Bearer result-secret",
-          "Content-Type": "application/json"
-        },
-        body: "x".repeat(65_537)
-      }) as unknown as Parameters<typeof worker.fetch>[0],
-      { ...env(), NARRATIVE_RESULT_TOKEN: "result-secret" },
-      {} as ExecutionContext
-    );
-
-    expect(response.status).toBe(413);
-    expect(response.headers.get("Cache-Control")).toBe("no-store");
-    expect(await response.json()).toEqual({ error: "narrative_result_too_large" });
-  });
-
-  it("returns typed unavailable Analysis for future materialized dates without a revision", async () => {
-    const forecast = fixtureForecast("3h");
-    const futureDate = localDateForTime(
-      forecast.windows.at(-1)!.forecastAt,
-      forecast.spot.timezone
-    );
-    const bundle = await buildForecastFactBundle(forecast, { localDate: futureDate });
-    const db = withMaterializedRows(dbMock().db, [forecast], [bundle]);
-
-    const response = await worker.fetch(
-      new Request(
-        `http://surf.test/api/forecast/obsf-central/brief?date=${futureDate}`
-      ) as unknown as Parameters<typeof worker.fetch>[0],
-      env(db),
-      {} as ExecutionContext
-    );
-    const body = SurfAnalysisResponseV3Schema.parse(await response.json());
-
-    expect(response.status).toBe(200);
-    expect(body.status).toBe("unavailable");
-    expect(body.report).toBeNull();
-  });
-
-  it("returns typed unavailable Analysis for a valid date outside the forecast horizon", async () => {
-    const warning = vi.spyOn(console, "warn").mockImplementation(() => undefined);
-    const response = await worker.fetch(
-      new Request("http://surf.test/api/forecast/obsf-central/brief?date=2099-01-01") as unknown as Parameters<
-        typeof worker.fetch
-      >[0],
-      env(),
-      {} as ExecutionContext
-    );
-    const body = SurfAnalysisResponseV3Schema.parse(await response.json());
-
-    expect(response.status).toBe(200);
-    expect(body).toMatchObject({
-      status: "unavailable",
-      report: null,
-      message: "Analysis unavailable"
-    });
-    expect(warning).toHaveBeenCalledOnce();
-    const logged = warning.mock.calls[0]?.[0];
-    expect(logged).toContain('"reasonCode":"requested_date_unavailable"');
-    expect(logged).not.toContain("Forecast has no windows");
-    warning.mockRestore();
-  });
-
-  it("keeps brief and core forecast GETs independent from the Agent", async () => {
-    let agentLookups = 0;
-    const poisonAgent = {
-      getByName() {
-        agentLookups += 1;
-        throw new Error("Agent GET access is forbidden");
-      }
-    } as unknown as NonNullable<Env["FORECAST_BRIEF_AGENT"]>;
-    const forecast = fixtureForecast("3h");
-    const bundle = await buildForecastFactBundle(forecast, { localDate: "2026-08-02" });
-    const readDb = withMaterializedRows(dbMock().db, [forecast], [bundle]);
-    const agentEnv: Env = {
-      ...env(readDb),
-      FORECAST_BRIEF_ENABLED: "true",
-      GEMINI_API_KEY: "test-key-never-sent",
-      FORECAST_BRIEF_AGENT: poisonAgent
-    };
-
-    const briefResponse = await worker.fetch(
-      new Request("http://surf.test/api/forecast/obsf-central/brief?date=2026-08-02") as unknown as Parameters<
-        typeof worker.fetch
-      >[0],
-      agentEnv,
-      {} as ExecutionContext
-    );
-    const forecastResponse = await worker.fetch(
-      new Request("http://surf.test/api/forecast/obsf-central") as unknown as Parameters<
-        typeof worker.fetch
-      >[0],
-      agentEnv,
-      {} as ExecutionContext
-    );
-
-    expect(briefResponse.status).toBe(200);
-    SurfAnalysisResponseV3Schema.parse(await briefResponse.json());
-    expect(forecastResponse.status).toBe(200);
-    ForecastResponseSchema.parse(await forecastResponse.json());
-    expect(agentLookups).toBe(0);
-  });
-
-  it("returns a nontechnical typed unavailable response when D1 reads fail", async () => {
-    const failureLog = vi.spyOn(console, "warn").mockImplementation(() => undefined);
-    const failingDb = {
-      prepare() {
-        throw new Error("internal D1 failure details");
-      }
-    } as unknown as D1Database;
-    const response = await worker.fetch(
-      new Request("http://surf.test/api/forecast/obsf-central/brief") as unknown as Parameters<
-        typeof worker.fetch
-      >[0],
-      {
-        ...env(failingDb),
-        FORECAST_BRIEF_ENABLED: "true",
-        GEMINI_API_KEY: "test-key-never-sent"
-      },
-      {} as ExecutionContext
-    );
-    const body = SurfAnalysisResponseV3Schema.parse(await response.json());
-
-    expect(response.status).toBe(200);
-    expect(body).toMatchObject({
-      status: "unavailable",
-      report: null,
-      message: "Analysis unavailable"
-    });
-    expect(JSON.stringify(body)).not.toContain("internal D1 failure details");
-    expect(JSON.stringify(body)).not.toMatch(/database|storage|exception/i);
-    expect(failureLog).toHaveBeenCalledOnce();
-    expect(JSON.parse(String(failureLog.mock.calls[0]![0]))).toEqual(
-      expect.objectContaining({
-        event: "surf_analysis_unavailable",
-        message: "Analysis assembly failed closed",
-        spotId: "obsf-central",
-        reasonCode: "brief_assembly_failed",
-        errorName: "Error"
-      })
-    );
-    expect(String(failureLog.mock.calls[0]![0])).not.toContain("internal D1 failure details");
-    failureLog.mockRestore();
   });
 
   it("runs manual ingest and records source-run-like D1 rows", { timeout: 15_000 }, async () => {
@@ -916,7 +621,6 @@ describe("worker api", () => {
         ndbcObservationRows: number;
         forecastSnapshotRows: number;
         forecastReadModelRows: number;
-        forecastFactBundleRows: number;
       };
       sourceRuns: Array<{ recorded: boolean; sourceId: string }>;
       errors: string[];
@@ -952,7 +656,6 @@ describe("worker api", () => {
     expect(body.counts.forecastReadModelRows).toBe(
       NORCAL_SPOTS.length * forecastIntervals.length
     );
-    expect(body.counts.forecastFactBundleRows).toBe(NORCAL_SPOTS.length * 7);
     // Seven live dates, but only the original five dates (four daylight
     // anchors each) are retained in the forecast-as-issued archive.
     const expectedSnapshotRows = NORCAL_SPOTS.length * 5 * 4;
@@ -1025,9 +728,6 @@ describe("worker api", () => {
     );
     expect(sqls.filter((sql) => sql.includes("insert into forecast_read_models"))).toHaveLength(
       body.counts.forecastReadModelRows
-    );
-    expect(sqls.filter((sql) => sql.includes("insert into forecast_fact_bundles"))).toHaveLength(
-      body.counts.forecastFactBundleRows
     );
     expect(sqls.filter((sql) => sql.includes("delete from forecast_snapshots"))).toHaveLength(1);
     expect(sqls.filter((sql) => sql.includes("delete from wave_forecasts"))).toHaveLength(1);
@@ -1400,208 +1100,6 @@ describe("worker api", () => {
     errorLog.mockRestore();
   });
 
-  it("keeps the dormant ForecastBriefAgent unsignaled after active publication", async () => {
-    const infoLog = vi.spyOn(console, "info").mockImplementation(() => undefined);
-    const errorLog = vi.spyOn(console, "error").mockImplementation(() => undefined);
-    const { db, runs, sqls } = dbMock({ forecastAssemblyRows: true });
-    const generatedAt = "2026-07-08T15:00:00.000Z";
-    const forecast = buildFixtureForecast("obsf-north", new Date(generatedAt));
-    const bundle = await buildForecastFactBundle(forecast, { localDate: "2026-07-08" });
-    const signal = vi.fn(async () => undefined);
-    const getByName = vi.fn(() => ({ signal }));
-    const ack = vi.fn();
-    const retry = vi.fn();
-    const agentEnv: Env = {
-      ...env(
-        withMaterializedRows(db, [], [bundle], undefined, () =>
-          writtenForecastGenerationId(runs, sqls)
-        )
-      ),
-      FORECAST_BRIEF_ENABLED: "true",
-      GEMINI_API_KEY: "test-key-never-sent",
-      FORECAST_BRIEF_AGENT: {
-        getByName
-      } as unknown as NonNullable<Env["FORECAST_BRIEF_AGENT"]>
-    };
-
-    try {
-      await worker.queue(
-        {
-          queue: "surf-ingest",
-          messages: [
-            {
-              id: "materialize-obsf-north",
-              timestamp: new Date("2026-07-08T15:05:00.000Z"),
-              attempts: 1,
-              body: {
-                job: "forecast-materialization",
-                ingestId: "ingest-test-id",
-                spotId: "obsf-north",
-                requestedAt: generatedAt,
-                region: "norcal",
-                generatedAt,
-                sourceCompletedAt: "2026-07-08T15:05:00.000Z",
-                captureHistory: false
-              },
-              ack,
-              retry
-            }
-          ]
-        } as unknown as MessageBatch,
-        agentEnv
-      );
-
-      expect(getByName).not.toHaveBeenCalled();
-      expect(signal).not.toHaveBeenCalled();
-      expect(ack).toHaveBeenCalledOnce();
-      expect(retry).not.toHaveBeenCalled();
-      expect(
-        infoLog.mock.calls
-          .map(([entry]) => JSON.parse(String(entry)))
-          .some(({ event }) => event === "surf_analysis_signal_superseded")
-      ).toBe(false);
-      expect(errorLog).not.toHaveBeenCalled();
-    } finally {
-      infoLog.mockRestore();
-      errorLog.mockRestore();
-    }
-  });
-
-  it("acks a newer active generation without invoking the dormant Agent", async () => {
-    const infoLog = vi.spyOn(console, "info").mockImplementation(() => undefined);
-    const errorLog = vi.spyOn(console, "error").mockImplementation(() => undefined);
-    const { db } = dbMock({ forecastAssemblyRows: true });
-    const generatedAt = "2026-07-08T15:00:00.000Z";
-    const forecast = buildFixtureForecast("obsf-north", new Date(generatedAt));
-    const bundle = await buildForecastFactBundle(forecast, { localDate: "2026-07-08" });
-    const signal = vi.fn(async () => undefined);
-    const getByName = vi.fn(() => ({ signal }));
-    const ack = vi.fn();
-    const retry = vi.fn();
-    const agentEnv: Env = {
-      ...env(withMaterializedRows(db, [], [bundle])),
-      FORECAST_BRIEF_ENABLED: "true",
-      GEMINI_API_KEY: "test-key-never-sent",
-      FORECAST_BRIEF_AGENT: {
-        getByName
-      } as unknown as NonNullable<Env["FORECAST_BRIEF_AGENT"]>
-    };
-
-    try {
-      await worker.queue(
-        {
-          queue: "surf-ingest",
-          messages: [
-            {
-              id: "materialize-obsf-north",
-              timestamp: new Date("2026-07-08T15:05:00.000Z"),
-              attempts: 1,
-              body: {
-                job: "forecast-materialization",
-                ingestId: "ingest-test-id",
-                spotId: "obsf-north",
-                requestedAt: generatedAt,
-                region: "norcal",
-                generatedAt,
-                sourceCompletedAt: "2026-07-08T15:05:00.000Z",
-                captureHistory: false
-              },
-              ack,
-              retry
-            }
-          ]
-        } as unknown as MessageBatch,
-        agentEnv
-      );
-
-      expect(getByName).not.toHaveBeenCalled();
-      expect(signal).not.toHaveBeenCalled();
-      expect(ack).toHaveBeenCalledOnce();
-      expect(retry).not.toHaveBeenCalled();
-      expect(
-        infoLog.mock.calls
-          .map(([entry]) => JSON.parse(String(entry)))
-          .some(({ event }) => event.startsWith("surf_analysis_"))
-      ).toBe(false);
-      expect(errorLog).not.toHaveBeenCalled();
-    } finally {
-      infoLog.mockRestore();
-      errorLog.mockRestore();
-    }
-  });
-
-  it("acks a published materialization without consulting dormant Agent failure stubs", async () => {
-    const infoLog = vi.spyOn(console, "info").mockImplementation(() => undefined);
-    const errorLog = vi.spyOn(console, "error").mockImplementation(() => undefined);
-    const { db, runs, sqls } = dbMock({ forecastAssemblyRows: true });
-    const generatedAt = "2026-07-08T15:00:00.000Z";
-    const forecast = buildFixtureForecast("obsf-north", new Date(generatedAt));
-    const bundle = await buildForecastFactBundle(forecast, { localDate: "2026-07-08" });
-    const signal = vi.fn(async () => {
-      throw new Error("brief agent unavailable");
-    });
-    const getByName = vi.fn(() => ({ signal }));
-    const ack = vi.fn();
-    const retry = vi.fn();
-    const agentEnv: Env = {
-      ...env(
-        withMaterializedRows(db, [], [bundle], undefined, () =>
-          writtenForecastGenerationId(runs, sqls)
-        )
-      ),
-      FORECAST_BRIEF_ENABLED: "true",
-      GEMINI_API_KEY: "test-key-never-sent",
-      FORECAST_BRIEF_AGENT: {
-        getByName
-      } as unknown as NonNullable<Env["FORECAST_BRIEF_AGENT"]>
-    };
-
-    try {
-      await worker.queue(
-        {
-          queue: "surf-ingest",
-          messages: [
-            {
-              id: "materialize-obsf-north",
-              timestamp: new Date("2026-07-08T15:05:00.000Z"),
-              attempts: 1,
-              body: {
-                job: "forecast-materialization",
-                ingestId: "ingest-test-id",
-                spotId: "obsf-north",
-                requestedAt: generatedAt,
-                region: "norcal",
-                generatedAt,
-                sourceCompletedAt: "2026-07-08T15:05:00.000Z",
-                captureHistory: false
-              },
-              ack,
-              retry
-            }
-          ]
-        } as unknown as MessageBatch,
-        agentEnv
-      );
-
-      expect(getByName).not.toHaveBeenCalled();
-      expect(signal).not.toHaveBeenCalled();
-      expect(ack).toHaveBeenCalledOnce();
-      expect(retry).not.toHaveBeenCalled();
-      expect(infoLog.mock.calls.map(([entry]) => JSON.parse(String(entry)))).toContainEqual(
-        expect.objectContaining({
-          event: "forecast_materialization_published",
-          ingestId: "ingest-test-id",
-          spotId: "obsf-north",
-          generatedAt
-        })
-      );
-      expect(errorLog).not.toHaveBeenCalled();
-    } finally {
-      infoLog.mockRestore();
-      errorLog.mockRestore();
-    }
-  });
-
   it("rejects unexpected query parameters on public endpoints while allowing release probes on health", async () => {
     const rejectedPaths = [
       "/api/spots?cb=1",
@@ -1611,7 +1109,6 @@ describe("worker api", () => {
       "/api/coast?date=2026-08-02&cb=1",
       "/api/forecast-readiness?cb=1",
       "/api/forecast/obsf-central?cb=1",
-      "/api/forecast/obsf-central/brief?cb=1",
       "/api/health?cb=1"
     ];
     for (const path of rejectedPaths) {
@@ -1685,17 +1182,6 @@ describe("worker api", () => {
     expect(ingestCors.status).toBe(401);
     expect(ingestCors.headers.get("Access-Control-Allow-Origin")).toBeNull();
 
-    const internalCors = await worker.fetch(
-      new Request("https://surf.test/api/internal/narratives/results", {
-        method: "POST",
-        headers: { Origin: "https://evil.example" }
-      }) as unknown as Parameters<typeof worker.fetch>[0],
-      { ...env(), NARRATIVE_RESULT_TOKEN: "secret" },
-      {} as ExecutionContext
-    );
-    expect(internalCors.status).toBe(401);
-    expect(internalCors.headers.get("Access-Control-Allow-Origin")).toBeNull();
-
     const encodedIngestCors = await worker.fetch(
       new Request("https://surf.test/api/%69ngest/once", {
         method: "POST",
@@ -1723,7 +1209,6 @@ describe("worker api", () => {
       );
       expect(localForbidden.status).toBe(403);
     }
-
     // Even on 127.0.0.1, setting INGEST_TOKEN or a deployed revision disables the local dev bypass.
     for (const override of [
       { INGEST_TOKEN: "secret" },

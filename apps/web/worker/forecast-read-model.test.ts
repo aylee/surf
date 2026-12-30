@@ -2,16 +2,8 @@ import { describe, expect, it, vi } from "vitest";
 import { NORCAL_SPOTS } from "@surf/forecast-core";
 import { buildFixtureForecast } from "@surf/forecast-core/test-support";
 import {
-  buildForecastFactBundle,
-  ForecastFactBundleSchema,
-  type ForecastFactBundle
-} from "./brief";
-import {
   FORECAST_READ_MODEL_SCHEMA_VERSION,
-  getActiveMaterializedForecastFactBundle,
-  getMaterializedForecastFactBundle,
   getMaterializedForecastJson,
-  MAX_FORECAST_FACT_BUNDLE_BYTES,
   MAX_FORECAST_READ_MODEL_BYTES,
   materializeForecastReadModelForSpot,
   materializeForecastReadModels,
@@ -19,7 +11,6 @@ import {
 } from "./forecast-read-model";
 import { buildSynchronizedForecastResponses } from "./forecast";
 import { forecastSourceIssueFingerprint, stableJson } from "./forecast-history";
-import { localDateForTime } from "./time";
 
 vi.mock("./forecast", () => ({
   buildSynchronizedForecastResponses: vi.fn()
@@ -94,62 +85,22 @@ function expandForecast(
   };
 }
 
-function contractMaximumFactBundle(bundle: ForecastFactBundle): ForecastFactBundle {
-  const seedWindow = bundle.input.windows[0]!;
-  const caveats = Array.from({ length: 16 }, (_, index) =>
-    `caveat-${index}:`.padEnd(500, "x")
-  );
-  const windows = Array.from({ length: 48 }, (_, index) => ({
-    ...seedWindow,
-    windowId: `window-${index}`,
-    caveats
-  }));
-  return ForecastFactBundleSchema.parse({
-    ...bundle,
-    input: {
-      ...bundle.input,
-      windows,
-      recommendationWindowIds: [windows[0]!.windowId]
-    },
-    facts: Array.from({ length: 320 }, (_, index) => ({
-      id: `fact:${index}`,
-      kind: "caveat",
-      role: "tradeoff",
-      statement: `fact-${index}:`.padEnd(600, "x"),
-      windowId: null,
-      material: true
-    }))
-  });
-}
-
 describe("forecast read model repository", () => {
-  it("persists synchronized 1h/3h JSON and a fact bundle for every forecast date", async () => {
+  it("persists synchronized 1h/3h JSON and coast_days projections", async () => {
     const { threeHour, hourly } = fixtureResponses();
-    const localDates = [
-      ...new Set(
-        threeHour.windows.map((window) =>
-          localDateForTime(window.forecastAt, threeHour.spot.timezone)
-        )
-      )
-    ];
-    const factBundles = await Promise.all(
-      localDates.map((localDate) => buildForecastFactBundle(threeHour, { localDate }))
-    );
     const { db, writes } = writeDb();
 
     const result = await persistForecastMaterialization({
       db,
       threeHour,
       hourly,
-      factBundles,
       sourceIssueFingerprint: "source-fingerprint",
       materializedAt: "2026-08-02T13:05:00.000Z"
     });
 
     expect(result).toMatchObject({
-      rowsWritten: 2 + localDates.length,
+      rowsWritten: 2,
       forecastRowsWritten: 2,
-      factBundleRowsWritten: localDates.length,
       errors: []
     });
     expect(result.forecastOutcomes).toEqual([
@@ -177,12 +128,6 @@ describe("forecast read model repository", () => {
     expect(writes.find((write) => /insert into forecast_read_models/i.test(write.sql))?.sql).toContain(
       "excluded.generated_at > forecast_read_models.generated_at"
     );
-    expect(writes.filter((write) => /insert into forecast_fact_bundles/i.test(write.sql))).toHaveLength(
-      localDates.length
-    );
-    expect(writes.find((write) => /insert into forecast_fact_bundles/i.test(write.sql))?.sql).toContain(
-      "excluded.generated_at > forecast_fact_bundles.generated_at"
-    );
     const forecastIntervals = writes
       .filter((write) => /insert into forecast_read_models/i.test(write.sql))
       .map((write) => write.values[1]);
@@ -193,16 +138,10 @@ describe("forecast read model repository", () => {
     expect(generationIds).toHaveLength(2);
     expect(new Set(generationIds).size).toBe(1);
     expect(generationIds[0]).toMatch(/^sha256:[a-f0-9]{64}$/);
-    const persistedDates = writes
-      .filter((write) => /insert into forecast_fact_bundles/i.test(write.sql))
-      .map((write) => write.values[1]);
-    expect(persistedDates).toEqual(localDates);
   });
 
   it("keeps production-shaped seven-day forecast rows inside the conservative byte budgets", async () => {
     const fixture = fixtureResponses();
-    // Production windows each carry four cadence-bearing source entries; the
-    // budget guard must exercise that shape, not slimmer fixture rows.
     const withCadenceEntries = <T extends { windows: object[] }>(forecast: T): T => ({
       ...forecast,
       windows: forecast.windows.map((window) => ({
@@ -217,21 +156,8 @@ describe("forecast read model repository", () => {
     });
     const threeHour = withCadenceEntries(expandForecast(fixture.threeHour, "3h", 56));
     const hourly = withCadenceEntries(expandForecast(fixture.threeHour, "1h", 169));
-    const localDates = [
-      ...new Set(
-        threeHour.windows.map((window) =>
-          localDateForTime(window.forecastAt, threeHour.spot.timezone)
-        )
-      )
-    ];
-    const factBundles = await Promise.all(
-      localDates.map((localDate) => buildForecastFactBundle(threeHour, { localDate }))
-    );
     const forecastBytes = [threeHour, hourly].map(
       (forecast) => new TextEncoder().encode(stableJson(forecast)).byteLength
-    );
-    const factBundleBytes = factBundles.map(
-      (bundle) => new TextEncoder().encode(stableJson(bundle)).byteLength
     );
     const { db, writes } = writeDb();
 
@@ -239,15 +165,13 @@ describe("forecast read model repository", () => {
       db,
       threeHour,
       hourly,
-      factBundles,
       sourceIssueFingerprint: "production-shaped-source-fingerprint",
       materializedAt: "2026-08-02T13:05:00.000Z"
     });
 
     expect(Math.max(...forecastBytes)).toBeLessThan(MAX_FORECAST_READ_MODEL_BYTES);
-    expect(Math.max(...factBundleBytes)).toBeLessThan(MAX_FORECAST_FACT_BUNDLE_BYTES);
     expect(result.errors).toEqual([]);
-    expect(writes).toHaveLength(2 + factBundles.length + 2);
+    expect(writes).toHaveLength(4);
     expect(writes.at(-2)?.sql).toContain("delete from coast_days");
     expect(writes.at(-1)?.sql).toContain("insert into coast_days");
   });
@@ -262,18 +186,12 @@ describe("forecast read model repository", () => {
           : window
       )
     };
-    const localDate = localDateForTime(
-      threeHour.windows[0]!.forecastAt,
-      threeHour.spot.timezone
-    );
-    const factBundles = [await buildForecastFactBundle(threeHour, { localDate })];
     const { db, preparedSql, writes } = writeDb();
 
     const result = await persistForecastMaterialization({
       db,
       threeHour,
       hourly: oversizedHourly,
-      factBundles,
       sourceIssueFingerprint: "oversized-forecast-fingerprint",
       materializedAt: "2026-08-02T13:05:00.000Z"
     });
@@ -297,46 +215,6 @@ describe("forecast read model repository", () => {
         retryable: false
       })
     ]);
-    expect(preparedSql).toEqual([]);
-    expect(writes).toEqual([]);
-  });
-
-  it("rejects a contract-maximum fact bundle before preparing any D1 write", async () => {
-    const { threeHour, hourly } = fixtureResponses();
-    const localDate = localDateForTime(
-      threeHour.windows[0]!.forecastAt,
-      threeHour.spot.timezone
-    );
-    const baseBundle = await buildForecastFactBundle(threeHour, { localDate });
-    const oversizedBundle = contractMaximumFactBundle(baseBundle);
-    const oversizedBytes = new TextEncoder().encode(stableJson(oversizedBundle)).byteLength;
-    const { db, preparedSql, writes } = writeDb();
-
-    const result = await persistForecastMaterialization({
-      db,
-      threeHour,
-      hourly,
-      factBundles: [oversizedBundle],
-      sourceIssueFingerprint: "oversized-fact-bundle-fingerprint",
-      materializedAt: "2026-08-02T13:05:00.000Z"
-    });
-
-    expect(oversizedBytes).toBeGreaterThan(MAX_FORECAST_FACT_BUNDLE_BYTES);
-    expect(result.rowsWritten).toBe(0);
-    expect(result.errors).toHaveLength(1);
-    expect(result.errors[0]).toContain(`serialized ${localDate} fact bundle payload`);
-    expect(result.errors[0]).toContain(`limit ${MAX_FORECAST_FACT_BUNDLE_BYTES}`);
-    expect(result.errors[0]).toContain("previous materialization remains active");
-    expect(result.forecastOutcomes).toEqual(
-      ["3h", "1h"].map((interval) =>
-        expect.objectContaining({
-          interval,
-          outcome: "skip",
-          reasonCode: "fact_bundle_payload_too_large",
-          retryable: false
-        })
-      )
-    );
     expect(preparedSql).toEqual([]);
     expect(writes).toEqual([]);
   });
@@ -381,18 +259,12 @@ describe("forecast read model repository", () => {
         ratingStatus: "unknown" as const
       }))
     };
-    const localDate = localDateForTime(
-      threeHour.windows[0]!.forecastAt,
-      threeHour.spot.timezone
-    );
-    const factBundles = [await buildForecastFactBundle(threeHour, { localDate })];
     const { db, writes } = writeDb();
 
     const result = await persistForecastMaterialization({
       db,
       threeHour,
       hourly: unknownHourly,
-      factBundles,
       sourceIssueFingerprint: "source-fingerprint",
       materializedAt: "2026-08-02T13:05:00.000Z"
     });
@@ -422,13 +294,8 @@ describe("forecast read model repository", () => {
 
   it("reports conditional D1 no-ops as interval supersessions instead of publishes", async () => {
     const { threeHour, hourly } = fixtureResponses();
-    const localDate = localDateForTime(
-      threeHour.windows[0]!.forecastAt,
-      threeHour.spot.timezone
-    );
-    const factBundles = [await buildForecastFactBundle(threeHour, { localDate })];
     const { db } = writeDb(
-      [0, 0, 0],
+      [0, 0],
       (["3h", "1h"] as const).map((interval) => ({
         interval,
         generation_id: `active-newer-${interval}`,
@@ -440,7 +307,6 @@ describe("forecast read model repository", () => {
       db,
       threeHour,
       hourly,
-      factBundles,
       sourceIssueFingerprint: "older-source-fingerprint",
       materializedAt: "2026-08-02T13:05:00.000Z",
       ingestId: "older-ingest"
@@ -474,13 +340,8 @@ describe("forecast read model repository", () => {
 
   it("reports an equal generatedAt redelivery as an already-active no-op", async () => {
     const { threeHour, hourly } = fixtureResponses();
-    const localDate = localDateForTime(
-      threeHour.windows[0]!.forecastAt,
-      threeHour.spot.timezone
-    );
-    const factBundles = [await buildForecastFactBundle(threeHour, { localDate })];
     const { db } = writeDb(
-      [0, 0, 0],
+      [0, 0],
       (["3h", "1h"] as const).map((interval) => ({
         interval,
         generation_id: "sha256:already-active:ingest:duplicate-ingest",
@@ -492,7 +353,6 @@ describe("forecast read model repository", () => {
       db,
       threeHour,
       hourly,
-      factBundles,
       sourceIssueFingerprint: "duplicate-source-fingerprint",
       materializedAt: "2026-08-02T13:06:00.000Z",
       ingestId: "duplicate-ingest"
@@ -501,7 +361,6 @@ describe("forecast read model repository", () => {
     expect(result).toMatchObject({
       rowsWritten: 0,
       forecastRowsWritten: 0,
-      factBundleRowsWritten: 0,
       errors: []
     });
     expect(result.forecastOutcomes).toEqual([
@@ -524,12 +383,7 @@ describe("forecast read model repository", () => {
 
   it("preserves mixed per-interval D1 publication truth for an already-mixed table", async () => {
     const { threeHour, hourly } = fixtureResponses();
-    const localDate = localDateForTime(
-      threeHour.windows[0]!.forecastAt,
-      threeHour.spot.timezone
-    );
-    const factBundles = [await buildForecastFactBundle(threeHour, { localDate })];
-    const { db } = writeDb([1, 0, 0], [
+    const { db } = writeDb([1, 0], [
       {
         interval: "1h",
         generation_id: "active-newer-1h",
@@ -541,7 +395,6 @@ describe("forecast read model repository", () => {
       db,
       threeHour,
       hourly,
-      factBundles,
       sourceIssueFingerprint: "mixed-table-source-fingerprint",
       materializedAt: "2026-08-02T13:05:00.000Z",
       ingestId: "mixed-table-ingest"
@@ -550,7 +403,6 @@ describe("forecast read model repository", () => {
     expect(result).toMatchObject({
       rowsWritten: 1,
       forecastRowsWritten: 1,
-      factBundleRowsWritten: 0,
       errors: []
     });
     expect(result.forecastOutcomes).toEqual([
@@ -644,7 +496,6 @@ describe("forecast read model repository", () => {
 
     expect(result.errors).toEqual([]);
     expect(result.forecastRowsWritten).toBe(2);
-    expect(result.factBundleRowsWritten).toBeGreaterThan(0);
     expect(buildSynchronizedForecastResponses).toHaveBeenCalledOnce();
     expect(buildSynchronizedForecastResponses).toHaveBeenCalledWith(
       expect.anything(),
@@ -675,60 +526,6 @@ describe("forecast read model repository", () => {
     );
   });
 
-  it("persists complete hourly facts when the hourly and three-hour leaders differ", async () => {
-    const generatedAt = new Date("2026-08-02T13:00:00.000Z");
-    const spotId = "obsf-north";
-    const fixture = buildFixtureForecast(spotId, generatedAt);
-    const dayStartMs = Date.parse("2026-08-02T07:00:00.000Z");
-    const makeWindows = (count: number, stepHours: number) =>
-      Array.from({ length: count }, (_, index) => {
-        const forecastAt = new Date(dayStartMs + index * stepHours * 60 * 60 * 1000).toISOString();
-        const isHourlyLeader = forecastAt === "2026-08-02T14:00:00.000Z";
-        const isThreeHourLeader = forecastAt === "2026-08-02T16:00:00.000Z";
-        return {
-          ...fixture.windows[index % fixture.windows.length]!,
-          forecastAt,
-          surfaceCondition: "clean" as const,
-          score: stepHours === 1
-            ? isHourlyLeader ? 100 : 5
-            : isThreeHourLeader ? 95 : 5,
-          confidence: stepHours === 1 && isHourlyLeader ? 100 : 60
-        };
-      });
-    const threeHour = {
-      ...fixture,
-      interval: "3h" as const,
-      windows: makeWindows(56, 3)
-    };
-    const hourly = {
-      ...fixture,
-      interval: "1h" as const,
-      windows: makeWindows(168, 1)
-    };
-    vi.mocked(buildSynchronizedForecastResponses).mockClear();
-    vi.mocked(buildSynchronizedForecastResponses).mockResolvedValue({ threeHour, hourly });
-    const { db, writes } = writeDb();
-
-    const result = await materializeForecastReadModelForSpot(
-      { DB: db } as never,
-      spotId,
-      generatedAt,
-      { materializedAt: "2026-08-02T13:05:00.000Z" }
-    );
-
-    expect(result.errors).toEqual([]);
-    const firstDateWrite = writes.find(
-      (write) =>
-        /insert into forecast_fact_bundles/i.test(write.sql) &&
-        write.values[1] === "2026-08-02"
-    );
-    expect(firstDateWrite).toBeDefined();
-    const bundle = ForecastFactBundleSchema.parse(JSON.parse(String(firstDateWrite!.values[7])));
-    expect(bundle.input.windows).toHaveLength(24);
-    expect(bundle.input.recommendationWindowIds[0]).toBe("2026-08-02T14:00:00.000Z");
-    expect(bundle.input.recommendationWindowIds[0]).not.toBe("2026-08-02T16:00:00.000Z");
-  });
-
   it("does not capture history for a mixed publish and supersession", async () => {
     const generatedAt = new Date("2026-08-02T13:00:00.000Z");
     const spotId = "obsf-north";
@@ -741,7 +538,7 @@ describe("forecast read model repository", () => {
       };
     });
     const { db, preparedSql } = writeDb(
-      [1, 0, ...Array<number>(20).fill(0)],
+      [1, 0, 0, 0],
       [{
         interval: "1h",
         generation_id: "active-newer-1h",
@@ -767,43 +564,5 @@ describe("forecast read model repository", () => {
     expect(result.snapshotRowsWritten).toBeUndefined();
     expect(result.historyErrors).toBeUndefined();
     expect(preparedSql.some((sql) => /forecast_(configs|issues|snapshots)/i.test(sql))).toBe(false);
-  });
-
-  it("reads a future local-date brief bundle and its active 3h generation", async () => {
-    const { threeHour } = fixtureResponses();
-    const futureDate = localDateForTime(threeHour.windows.at(-1)!.forecastAt, threeHour.spot.timezone);
-    const bundle = await buildForecastFactBundle(threeHour, { localDate: futureDate });
-    const db = {
-      prepare(sql: string) {
-        expect(sql).toContain("model.generation_id = bundle.generation_id");
-        return {
-          bind(spotId: string, localDate: string) {
-            expect([spotId, localDate]).toEqual(["obsf-north", futureDate]);
-            return {
-              async first() {
-                return {
-                  generation_id: "sha256:generation",
-                  schema_version: FORECAST_READ_MODEL_SCHEMA_VERSION,
-                  fact_bundle_json: JSON.stringify(bundle)
-                };
-              }
-            };
-          }
-        };
-      }
-    } as unknown as D1Database;
-
-    const active = await getActiveMaterializedForecastFactBundle(
-      db,
-      "obsf-north",
-      futureDate
-    );
-    const stored = await getMaterializedForecastFactBundle(db, "obsf-north", futureDate);
-
-    expect(active?.generationId).toBe("sha256:generation");
-    expect(active?.bundle.inputFingerprint).toBe(bundle.inputFingerprint);
-    expect(stored?.input.localDate).toBe(futureDate);
-    expect(stored?.input.spotId).toBe("obsf-north");
-    expect(stored?.inputFingerprint).toBe(bundle.inputFingerprint);
   });
 });

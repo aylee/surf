@@ -18,8 +18,7 @@ const FAILURE_BY_STATE = Object.freeze({
   [RELEASE_JOURNAL_STATES.PREPARED]: RELEASE_FAILURE_CODES.UPLOAD_FAILED,
   [RELEASE_JOURNAL_STATES.WORKER_UPLOADED]:
     RELEASE_FAILURE_CODES.DATA_PREPARE_FAILED,
-  [RELEASE_JOURNAL_STATES.DATA_PREPARED]: RELEASE_FAILURE_CODES.RUNNER_FAILED,
-  [RELEASE_JOURNAL_STATES.RUNNER_READY]:
+  [RELEASE_JOURNAL_STATES.DATA_PREPARED]:
     RELEASE_FAILURE_CODES.PREDECESSOR_CHANGED,
   [RELEASE_JOURNAL_STATES.PREDECESSOR_RECHECKED]:
     RELEASE_FAILURE_CODES.ACTIVATION_AMBIGUOUS,
@@ -117,19 +116,6 @@ function requiredOperation(operations, name) {
 function storageMutationRequired(journal) {
   const impact = journal.classification.impact;
   return impact.migrations || impact.seed;
-}
-
-function runnerCompatibilityRequired(journal) {
-  const impact = journal.classification.impact;
-  return (
-    impact.workerRuntime ||
-    impact.materialization ||
-    impact.seed ||
-    impact.queueTopology ||
-    impact.runner ||
-    impact.narrativeContract ||
-    impact.secrets
-  );
 }
 
 function generationRequired(journal) {
@@ -295,8 +281,7 @@ export async function executeRelease({
               profileSha256: receipt.profileSha256,
               operatorEnvironmentFingerprint:
                 receipt.operatorEnvironmentFingerprint,
-              wranglerConfigSha256: receipt.wranglerConfigSha256,
-              workerSecretsFingerprint: receipt.workerSecretsFingerprint
+              wranglerConfigSha256: receipt.wranglerConfigSha256
             });
           }
           break;
@@ -321,17 +306,7 @@ export async function executeRelease({
             transition(RELEASE_JOURNAL_STATES.PREDECESSOR_RECHECKED);
           }
           break;
-        case RELEASE_JOURNAL_STATES.DATA_PREPARED: {
-          const receipt = runnerCompatibilityRequired(journal)
-            ? await requiredOperation(operations, "ensureRunner")()
-            : {};
-          transition(RELEASE_JOURNAL_STATES.RUNNER_READY, {
-            runnerActivationId: receipt.runnerActivationId ?? null,
-            runnerDrainSha256: receipt.runnerDrainSha256 ?? null
-          });
-          break;
-        }
-        case RELEASE_JOURNAL_STATES.RUNNER_READY:
+        case RELEASE_JOURNAL_STATES.DATA_PREPARED:
           await requiredOperation(operations, "recheckPredecessor")();
           transition(RELEASE_JOURNAL_STATES.PREDECESSOR_RECHECKED);
           break;

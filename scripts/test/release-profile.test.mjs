@@ -34,8 +34,6 @@ function fixture() {
     releasesDirectory: join(serviceRoot, "releases"),
     stateDirectory: join(serviceRoot, "release-state"),
     wranglerSourcePath: privateFile("wrangler.jsonc", "{}\n"),
-    workerSecretsSourcePath: privateFile("worker.env"),
-    runnerEnvironmentPath: privateFile("runner.env"),
     operatorEnvironmentPath: privateFile("operator.env"),
     customOrigin: "https://surf.example",
     workersDevOrigin: "https://surf.example-account.workers.dev"
@@ -63,10 +61,10 @@ test("rejects permissive or symlinked profiles and private inputs", () => {
   symlinkSync(path, alias);
   assert.throws(() => readProductionProfile(alias), /non-symlink/);
 
-  const sourceAlias = join(root, "worker-source-link.env");
-  symlinkSync(profile.workerSecretsSourcePath, sourceAlias);
+  const sourceAlias = join(root, "operator-source-link.env");
+  symlinkSync(profile.operatorEnvironmentPath, sourceAlias);
   assert.throws(
-    () => assertProductionProfile({ ...profile, workerSecretsSourcePath: sourceAlias }),
+    () => assertProductionProfile({ ...profile, operatorEnvironmentPath: sourceAlias }),
     /non-symlink/
   );
 });
@@ -98,7 +96,7 @@ test("rejects path escape, overlapping roots, duplicate private roles, and unsaf
     () =>
       assertProductionProfile({
         ...profile,
-        operatorEnvironmentPath: profile.runnerEnvironmentPath
+        operatorEnvironmentPath: profile.wranglerSourcePath
       }),
     /must be distinct/
   );

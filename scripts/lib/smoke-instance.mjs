@@ -14,6 +14,13 @@ export const SMOKE_ROUND_RETRY_INTERVAL_MS = 1_000;
 const SMOKE_JSON_MAX_BYTES = 4 * 1024 * 1024;
 const SMOKE_ERROR_MAX_BYTES = 16 * 1024;
 const SMOKE_MAX_SPOTS = 64;
+const COAST_TIMEZONE = "America/Los_Angeles";
+const MCP_PROTOCOL_VERSION = "2025-11-25";
+const REQUIRED_MCP_TOOLS = Object.freeze([
+  "list_spots",
+  "compare_spots",
+  "find_windows"
+]);
 
 class WorkerVersionSkewError extends Error {
   constructor(path, actualVersionId, expectedVersionId) {
@@ -265,11 +272,214 @@ function validateForecast(spot, interval, forecast, requireForecastData) {
   }
 }
 
+async function postMcpRpc(
+  baseUrl,
+  method,
+  params,
+  {
+    label,
+    fetcher,
+    expectedVersionId,
+    expectedWorkerName,
+    requestTimeoutMs
+  }
+) {
+  const path = "/api/mcp";
+  return requestWithTimeout(
+    fetcher,
+    `${baseUrl}${path}`,
+    {
+      method: "POST",
+      headers: workerVersionRequestHeaders({
+        expectedVersionId,
+        expectedWorkerName,
+        override: false,
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json, text/event-stream",
+          "MCP-Protocol-Version": MCP_PROTOCOL_VERSION
+        }
+      }),
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params })
+    },
+    requestTimeoutMs,
+    async (response) => {
+      await requireWorkerVersion(response, path, expectedVersionId);
+      const cacheControl = response.headers.get("Cache-Control") ?? "";
+      if (!cacheControl.toLowerCase().includes("no-store")) {
+        throw new Error(
+          `${label} ${path} (${method}) must return Cache-Control: no-store.`
+        );
+      }
+      if (response.headers.get("Access-Control-Allow-Origin") === "*") {
+        throw new Error(
+          `${label} ${path} (${method}) must not expose wildcard CORS.`
+        );
+      }
+      const text = await readBoundedResponseText(response, {
+        maxBytes: SMOKE_JSON_MAX_BYTES,
+        label: `${label} ${path} (${method})`
+      });
+      if (!response.ok) {
+        throw new Error(
+          `${label} ${path} (${method}) failed: ${response.status} ${text.slice(0, 512)}`
+        );
+      }
+      let message;
+      try {
+        if (response.headers.get("Content-Type")?.includes("text/event-stream")) {
+          const dataLine = text
+            .split("\n")
+            .find((line) => line.startsWith("data: {"));
+          if (!dataLine) {
+            throw new Error("SSE stream lacked a JSON-RPC data payload");
+          }
+          message = JSON.parse(dataLine.slice(6));
+        } else {
+          message = JSON.parse(text);
+        }
+      } catch (error) {
+        throw new Error(
+          `${label} ${path} (${method}) returned invalid JSON-RPC payload.`,
+          { cause: error }
+        );
+      }
+      if (message?.jsonrpc !== "2.0" || message?.error || !message?.result) {
+        throw new Error(
+          `${label} ${path} (${method}) returned an unexpected MCP response.`
+        );
+      }
+      return message.result;
+    }
+  );
+}
+
+async function smokeCoastAndMcpSurface(
+  baseUrl,
+  {
+    label,
+    spots,
+    requireForecastData,
+    expectedVersionId,
+    expectedWorkerName,
+    fetcher,
+    now,
+    requestTimeoutMs,
+    timeoutMs,
+    deadlineMs
+  }
+) {
+  const coastDate = localDateKey(new Date(now()).toISOString(), COAST_TIMEZONE);
+  if (!coastDate) {
+    throw new Error(`${label} could not derive Pacific coast date.`);
+  }
+  const coastResponse = await getJson(
+    baseUrl,
+    `/api/coast?date=${encodeURIComponent(coastDate)}`,
+    label,
+    fetcher,
+    expectedVersionId,
+    expectedWorkerName,
+    nextRequestTimeout(deadlineMs, now, requestTimeoutMs, timeoutMs)
+  );
+  const coast = coastResponse.payload;
+  const expectedSpotIds = spots.map((spot) => spot.id).sort();
+  const coastSpotIds = Array.isArray(coast?.spots)
+    ? coast.spots
+        .map((spot) => spot?.spotId)
+        .filter((id) => typeof id === "string")
+        .sort()
+    : [];
+  if (
+    coast?.date !== coastDate ||
+    coast?.timezone !== COAST_TIMEZONE ||
+    coast?.interval !== "1h" ||
+    !Array.isArray(coast?.spots) ||
+    coastSpotIds.length !== expectedSpotIds.length ||
+    coastSpotIds.some((id, index) => id !== expectedSpotIds[index])
+  ) {
+    throw new Error(
+      `${label} /api/coast?date=${coastDate} returned an unexpected coast envelope.`
+    );
+  }
+  if (
+    requireForecastData &&
+    !coast.spots.every(
+      (spot) =>
+        spot?.status === "available" &&
+        Array.isArray(spot.windows) &&
+        spot.windows.some((window) => Number.isFinite(window?.waveHeightFt))
+    )
+  ) {
+    throw new Error(
+      `${label} /api/coast?date=${coastDate} has an unavailable spot or spot with no wave data.`
+    );
+  }
+
+  const rpcOptions = () => ({
+    label,
+    fetcher,
+    expectedVersionId,
+    expectedWorkerName,
+    requestTimeoutMs: nextRequestTimeout(deadlineMs, now, requestTimeoutMs, timeoutMs)
+  });
+
+  await postMcpRpc(
+    baseUrl,
+    "initialize",
+    {
+      protocolVersion: MCP_PROTOCOL_VERSION,
+      capabilities: {},
+      clientInfo: { name: "surf-smoke", version: "1.0.0" }
+    },
+    rpcOptions()
+  );
+
+  const toolsResult = await postMcpRpc(baseUrl, "tools/list", {}, rpcOptions());
+  const toolNames = Array.isArray(toolsResult?.tools)
+    ? toolsResult.tools
+        .map((tool) => tool?.name)
+        .filter((name) => typeof name === "string")
+    : [];
+  for (const requiredTool of REQUIRED_MCP_TOOLS) {
+    if (!toolNames.includes(requiredTool)) {
+      throw new Error(
+        `${label} /api/mcp tools/list is missing required tool ${requiredTool}.`
+      );
+    }
+  }
+
+  const listSpotsResult = await postMcpRpc(
+    baseUrl,
+    "tools/call",
+    { name: "list_spots", arguments: {} },
+    rpcOptions()
+  );
+  const mcpSpotIds = Array.isArray(listSpotsResult?.structuredContent?.spots)
+    ? listSpotsResult.structuredContent.spots
+        .map((spot) => spot?.spotId)
+        .filter((id) => typeof id === "string")
+        .sort()
+    : [];
+  if (
+    listSpotsResult?.isError === true ||
+    mcpSpotIds.length !== expectedSpotIds.length ||
+    mcpSpotIds.some((id, index) => id !== expectedSpotIds[index])
+  ) {
+    throw new Error(
+      `${label} /api/mcp list_spots returned an unexpected spot catalog.`
+    );
+  }
+
+  return { coastDate, mcpTools: toolNames.length };
+}
+
 async function smokeForecastRound(
   baseUrl,
   {
     label,
     requireForecastData,
+    verifyCoastAndMcp,
     expectedVersionId,
     expectedWorkerName,
     fetcher,
@@ -345,12 +555,28 @@ async function smokeForecastRound(
   const readyForecasts = results.filter((result) => result.status === "ready").length;
   const pendingForecasts = results.length - readyForecasts;
 
+  const coastAndMcp = verifyCoastAndMcp
+    ? await smokeCoastAndMcpSurface(baseUrl, {
+        label,
+        spots: spots.spots,
+        requireForecastData,
+        expectedVersionId,
+        expectedWorkerName,
+        fetcher,
+        now,
+        requestTimeoutMs,
+        timeoutMs,
+        deadlineMs
+      })
+    : {};
+
   return {
     status: "ok",
     baseUrl,
     spots: spots.spots.length,
     forecastReadModels: readyForecasts,
     pendingForecastReadModels: pendingForecasts,
+    ...coastAndMcp,
     dataCheck: requireForecastData ? "scored forecasts present" : "API structure only",
     ...(healthResponse.workerVersion
       ? { workerVersion: healthResponse.workerVersion }
@@ -364,6 +590,7 @@ export async function smokeForecastInstance(
   {
     label,
     requireForecastData = true,
+    verifyCoastAndMcp = false,
     expectedVersionId,
     expectedWorkerName,
     fetcher = globalThis.fetch,
@@ -401,6 +628,7 @@ export async function smokeForecastInstance(
       const result = await smokeForecastRound(baseUrl, {
         label,
         requireForecastData,
+        verifyCoastAndMcp,
         expectedVersionId,
         expectedWorkerName,
         fetcher,

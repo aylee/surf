@@ -5,17 +5,11 @@ import { defineConfig } from "vitest/config";
 export default defineConfig({
   plugins: [
     cloudflareTest(async () => ({
-      // Keep this config beside no .dev.vars file so tests never load Alex's
-      // real local Gemini secret. The config binds a non-secret sentinel.
+      // Keep this config beside no .dev.vars file so Worker tests remain
+      // hermetic and never load local operator overrides.
       wrangler: { configPath: "./worker/test/wrangler.agent-test.jsonc" },
-      additionalExports: {
-        ForecastBriefAgent: "DurableObject"
-      },
       miniflare: {
         bindings: {
-          // Tests replace the queue boundary before signaling, so this sentinel
-          // can never be sent to Gemini.
-          GEMINI_API_KEY: "worker-pool-test-key",
           TEST_MIGRATIONS: await readD1Migrations(
             resolve(import.meta.dirname, "../../packages/db/migrations")
           )

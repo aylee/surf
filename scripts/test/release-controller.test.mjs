@@ -37,11 +37,7 @@ const fingerprints = Object.freeze({
   seed: "0".repeat(64),
   queueTopology: "5".repeat(64),
   triggerTopology: "6".repeat(64),
-  runnerArtifact: "7".repeat(64),
-  runnerRuntime: "e".repeat(64),
-  narrativeContract: "8".repeat(64),
   logicalConfig: "9".repeat(64),
-  workerSecrets: "a".repeat(64),
   dependencyLock: "b".repeat(64),
   sharedWorkspace: "c".repeat(64),
   releaseTooling: "d".repeat(64)
@@ -49,7 +45,6 @@ const fingerprints = Object.freeze({
 
 function classification(lane) {
   if (lane === RELEASE_LANES.ASSETS_ONLY) {
-    const active = { fingerprints };
     // The classifier's trusted brand is deliberately not forgeable; use a
     // conservative classification then replace only through its own schema in
     // the fixture below.
@@ -63,10 +58,7 @@ function classification(lane) {
         migrations: false,
         seed: false,
         queueTopology: false,
-        triggerTopology: false,
-        runner: false,
-        narrativeContract: false,
-        secrets: false
+        triggerTopology: false
       }),
       changedPaths: Object.freeze(["apps/web/src/App.tsx"]),
       reasonCodes: Object.freeze(["assets_only_verified"]),
@@ -95,8 +87,7 @@ function fixture(lane, classificationOverride = null) {
       releaseId: "release-predecessor",
       journalSha256: "f".repeat(64),
       workerVersionId: predecessorWorker,
-      deploymentId: predecessorDeployment,
-      runnerActivationId: "runner-predecessor"
+      deploymentId: predecessorDeployment
     },
     createdAt: "2026-08-15T00:00:00.000Z"
   });
@@ -117,15 +108,13 @@ function operations(trace, overrides = {}) {
     prepare: call("prepare", {
       profileSha256: "1".repeat(64),
       operatorEnvironmentFingerprint: "4".repeat(64),
-      wranglerConfigSha256: "2".repeat(64),
-      workerSecretsFingerprint: "3".repeat(64)
+      wranglerConfigSha256: "2".repeat(64)
     }),
     uploadWorker: call("uploadWorker", { workerVersionId: worker }),
     prepareData: call("prepareData", {
       d1Bookmark: "bookmark-1",
       d1ExportSha256: "e".repeat(64)
     }),
-    ensureRunner: call("ensureRunner", { runnerActivationId: "runner-1" }),
     verifyDependencies: async ({ phase }) => {
       trace.push(`verifyDependencies:${phase}`);
     },
@@ -208,8 +197,7 @@ function ambiguousJournal(initial) {
     receipts: {
       profileSha256: "1".repeat(64),
       operatorEnvironmentFingerprint: "4".repeat(64),
-      wranglerConfigSha256: "2".repeat(64),
-      workerSecretsFingerprint: "3".repeat(64)
+      wranglerConfigSha256: "2".repeat(64)
     }
   });
   current = transitionReleaseJournal(
@@ -315,7 +303,7 @@ test("assets-only executes no D1, Queue, trigger, ingest, or runner step", async
   }
 });
 
-test("full lane preserves guarded storage, runner, trigger, and generation order", async () => {
+test("full lane preserves guarded storage, trigger, and generation order", async () => {
   const candidate = fixture(RELEASE_LANES.CONSERVATIVE_FULL);
   const trace = [];
   try {
@@ -326,8 +314,7 @@ test("full lane preserves guarded storage, runner, trigger, and generation order
       now: clock()
     });
     assert.equal(result.state, RELEASE_JOURNAL_STATES.COMPLETE);
-    assert.ok(trace.indexOf("prepareData") < trace.indexOf("ensureRunner"));
-    assert.ok(trace.indexOf("ensureRunner") < trace.indexOf("activateWorker"));
+    assert.ok(trace.indexOf("prepareData") < trace.indexOf("activateWorker"));
     assert.ok(trace.indexOf("activateWorker") < trace.indexOf("syncTriggers"));
     assert.ok(trace.indexOf("syncTriggers") < trace.indexOf("generate"));
   } finally {
@@ -565,7 +552,6 @@ test("component-full execution skips every unrelated stateful operation", async 
       store: candidate.store,
       operations: operations(trace, {
         prepareData: forbidden,
-        ensureRunner: forbidden,
         inspectQueueConsumers: forbidden,
         inspectTriggers: forbidden,
         syncTriggers: forbidden,
@@ -577,7 +563,6 @@ test("component-full execution skips every unrelated stateful operation", async 
     assert.equal(result.state, RELEASE_JOURNAL_STATES.COMPLETE);
     for (const name of [
       "prepareData",
-      "ensureRunner",
       "inspectQueueConsumers",
       "inspectTriggers",
       "syncTriggers",
@@ -587,14 +572,13 @@ test("component-full execution skips every unrelated stateful operation", async 
       assert.equal(trace.includes(name), false);
     }
     assert.equal(result.receipts.d1Bookmark, null);
-    assert.equal(result.receipts.runnerActivationId, null);
     assert.equal(result.receipts.generationId, null);
   } finally {
     rmSync(candidate.root, { recursive: true, force: true });
   }
 });
 
-test("seed releases prove runner compatibility before publishing Analysis work", async () => {
+test("seed releases prepare storage before publishing forecast generations", async () => {
   const activeFingerprints = { ...fingerprints, seed: "f".repeat(64) };
   const seedClassification = classifyReleaseImpact({
     changedPaths: ["packages/db/seeds/0000_v1_norcal.sql"],
@@ -622,8 +606,8 @@ test("seed releases prove runner compatibility before publishing Analysis work",
       now: clock()
     });
     assert.equal(result.state, RELEASE_JOURNAL_STATES.COMPLETE);
-    assert.ok(trace.indexOf("prepareData") < trace.indexOf("ensureRunner"));
-    assert.ok(trace.indexOf("ensureRunner") < trace.indexOf("generate"));
+    assert.ok(trace.indexOf("prepareData") < trace.indexOf("activateWorker"));
+    assert.ok(trace.indexOf("activateWorker") < trace.indexOf("generate"));
   } finally {
     rmSync(candidate.root, { recursive: true, force: true });
   }
@@ -733,62 +717,6 @@ test("resume continues after the exact persisted boundary without reupload", asy
     assert.equal(complete.state, RELEASE_JOURNAL_STATES.COMPLETE);
     assert.equal(resumeTrace.includes("uploadWorker"), false);
     assert.equal(resumeTrace[0], "recheckPredecessor");
-  } finally {
-    rmSync(candidate.root, { recursive: true, force: true });
-  }
-});
-
-test("a committed successor runner crash resumes through ensureRunner reconciliation", async () => {
-  const candidate = fixture(RELEASE_LANES.CONSERVATIVE_FULL);
-  const now = clock();
-  let journal = candidate.journal;
-  const advance = (state, receipts = {}) => {
-    journal = transitionReleaseJournal(journal, state, {
-      at: now().toISOString(),
-      receipts
-    });
-    candidate.store.writeJournal(journal);
-  };
-  try {
-    advance(RELEASE_JOURNAL_STATES.VERIFIED);
-    advance(RELEASE_JOURNAL_STATES.PREPARED, {
-      profileSha256: "1".repeat(64),
-      operatorEnvironmentFingerprint: "4".repeat(64),
-      wranglerConfigSha256: "2".repeat(64),
-      workerSecretsFingerprint: "3".repeat(64)
-    });
-    advance(RELEASE_JOURNAL_STATES.WORKER_UPLOADED, {
-      workerVersionId: worker
-    });
-    advance(RELEASE_JOURNAL_STATES.DATA_PREPARED, {
-      d1Bookmark: "bookmark-committed-successor",
-      d1ExportSha256: "e".repeat(64)
-    });
-    journal = recordReleaseJournalFailure(journal, {
-      code: RELEASE_FAILURE_CODES.RUNNER_FAILED,
-      at: now().toISOString()
-    });
-    candidate.store.writeJournal(journal);
-
-    const trace = [];
-    const complete = await executeRelease({
-      journal,
-      store: candidate.store,
-      operations: operations(trace, {
-        ensureRunner: async () => {
-          trace.push("ensureRunner:reconcile-committed-target");
-          return {
-            runnerActivationId: "release-conservative-full",
-            runnerDrainSha256: "f".repeat(64)
-          };
-        }
-      }),
-      now
-    });
-    assert.equal(complete.state, RELEASE_JOURNAL_STATES.COMPLETE);
-    assert.equal(trace[0], "ensureRunner:reconcile-committed-target");
-    assert.equal(trace.includes("prepareData"), false);
-    assert.equal(trace.includes("uploadWorker"), false);
   } finally {
     rmSync(candidate.root, { recursive: true, force: true });
   }

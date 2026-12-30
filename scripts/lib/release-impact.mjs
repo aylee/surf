@@ -14,10 +14,7 @@ export const RELEASE_IMPACT_KEYS = Object.freeze([
   "migrations",
   "seed",
   "queueTopology",
-  "triggerTopology",
-  "runner",
-  "narrativeContract",
-  "secrets"
+  "triggerTopology"
 ]);
 
 // These hashes describe every stateful or shared input that must remain
@@ -32,11 +29,7 @@ export const RELEASE_FINGERPRINT_KEYS = Object.freeze([
   "seed",
   "queueTopology",
   "triggerTopology",
-  "runnerArtifact",
-  "runnerRuntime",
-  "narrativeContract",
   "logicalConfig",
-  "workerSecrets",
   "dependencyLock",
   "sharedWorkspace",
   "releaseTooling"
@@ -73,8 +66,6 @@ const UI_SOURCE_EXTENSION =
 const UI_PUBLIC_EXTENSION =
   /\.(?:css|gif|ico|jpe?g|json|png|svg|txt|webmanifest|webp|woff2)$/;
 const WORKER_SOURCE_EXTENSION = /\.(?:json|jsonc|mjs|mts|sql|ts|tsx)$/;
-const RUNNER_SOURCE_EXTENSION = /\.(?:json|mjs|mts|plist|sh|ts)$/;
-const NARRATIVE_CONTRACT_EXTENSION = /\.(?:json|ts)$/;
 const ROOT_DOCUMENTATION_PATHS = new Set([
   "AGENTS.md",
   "CLAUDE.md",
@@ -96,11 +87,7 @@ const FINGERPRINT_IMPACT_KEYS = Object.freeze({
   migrations: Object.freeze(["migrations"]),
   seed: Object.freeze(["seed"]),
   queueTopology: Object.freeze(["queueTopology"]),
-  triggerTopology: Object.freeze(["triggerTopology"]),
-  runnerArtifact: Object.freeze(["runner"]),
-  runnerRuntime: Object.freeze(["runner"]),
-  narrativeContract: Object.freeze(["narrativeContract"]),
-  workerSecrets: Object.freeze(["secrets"])
+  triggerTopology: Object.freeze(["triggerTopology"])
 });
 const ALL_RELEASE_FINGERPRINT_KEYS = Object.freeze(
   [...RELEASE_FINGERPRINT_KEYS].sort()
@@ -117,9 +104,6 @@ const ALL_RELEASE_FINGERPRINT_KEYS = Object.freeze(
  * @property {boolean} seed
  * @property {boolean} queueTopology
  * @property {boolean} triggerTopology
- * @property {boolean} runner
- * @property {boolean} narrativeContract
- * @property {boolean} secrets
  */
 
 function exactKeys(value, expectedKeys, label) {
@@ -445,7 +429,7 @@ export function isNarrowUiReleasePath(value) {
   if (path.startsWith("apps/web/src/")) {
     // UI test companions are safe inputs for this lane even though the client
     // build digest deliberately excludes them. A normal UI PR should not be
-    // forced through storage, Queue, or runner work merely because it carries
+    // forced through storage or Queue work merely because it carries
     // its colocated test update.
     return UI_SOURCE_EXTENSION.test(path);
   }
@@ -486,47 +470,6 @@ function isClaimedComponentReleasePath(value) {
     // These are the deterministic source/generator companions for the
     // fingerprinted checked-in SQL seed. If they drift without changing that
     // artifact, they cannot alter a production seed operation.
-    return true;
-  }
-  if (
-    path.startsWith("apps/narrative-runner/src/") &&
-    RUNNER_SOURCE_EXTENSION.test(path)
-  ) {
-    return true;
-  }
-  if (
-    path.startsWith("apps/narrative-runner/test/") &&
-    RUNNER_SOURCE_EXTENSION.test(path)
-  ) {
-    return true;
-  }
-  if (
-    path.startsWith("apps/narrative-runner/scripts/") &&
-    RUNNER_SOURCE_EXTENSION.test(path)
-  ) {
-    return true;
-  }
-  if (
-    path.startsWith("apps/narrative-runner/examples/") &&
-    RUNNER_SOURCE_EXTENSION.test(path)
-  ) {
-    return true;
-  }
-  if (
-    [
-      "apps/narrative-runner/.env.example",
-      "apps/narrative-runner/bakeoff.example.json",
-      "apps/narrative-runner/package.json",
-      "apps/narrative-runner/tsconfig.json",
-      "apps/narrative-runner/vitest.config.ts"
-    ].includes(path)
-  ) {
-    return true;
-  }
-  if (
-    path.startsWith("packages/narrative-contracts/") &&
-    NARRATIVE_CONTRACT_EXTENSION.test(path)
-  ) {
     return true;
   }
   if (

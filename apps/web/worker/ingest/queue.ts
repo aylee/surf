@@ -6,16 +6,13 @@ import {
 } from "../forecast-read-model";
 import type { Env } from "../index";
 import { boundedErrorName } from "../logging";
-import { narrativeEnabled } from "../narrative/config";
 import { normalizeIngestMessage, runNorcalIngest } from "./coordinator";
 import {
   ingestRequiresRetry,
   type ForecastMaterializationQueueMessage,
   type IngestSummary,
   type SourceBatchQueueMessage,
-  type SourceIngestQueueMessage,
-  SURF_ANALYSIS_SIGNAL_SCHEMA_VERSION,
-  type SurfAnalysisSignalQueueMessage
+  type SourceIngestQueueMessage
 } from "./types";
 import {
   NORCAL_SOURCE_BATCHES,
@@ -23,26 +20,7 @@ import {
   sourceBatchRunSuffix
 } from "./source-batches";
 
-export type ForecastBriefSignalContext = {
-  ingestId: string;
-  generationId: string;
-  generatedAt: string;
-  materializedAt: string;
-};
-
-export type ForecastBriefSignal = (
-  env: Env,
-  spotId: ForecastMaterializationQueueMessage["spotId"],
-  generatedAt: Date,
-  context: ForecastBriefSignalContext
-) => Promise<void>;
-
-export type ForecastBriefSignalRequest = {
-  spotId: ForecastMaterializationQueueMessage["spotId"];
-  context: ForecastBriefSignalContext;
-};
-
-function forecastGenerationIsActiveForSignal(
+function forecastGenerationIsActive(
   outcomes: readonly ForecastMaterializationOutcome[]
 ): boolean {
   const generationIds = new Set(
@@ -57,70 +35,6 @@ function forecastGenerationIsActiveForSignal(
     ) &&
     generationIds.size === 1
   );
-}
-
-export function buildSurfAnalysisSignalMessage(
-  spotId: ForecastMaterializationQueueMessage["spotId"],
-  context: ForecastBriefSignalContext,
-  region: string
-): SurfAnalysisSignalQueueMessage {
-  return {
-    job: "analysis-signal",
-    schemaVersion: SURF_ANALYSIS_SIGNAL_SCHEMA_VERSION,
-    domain: "surf",
-    ingestId: context.ingestId,
-    spotId,
-    generationId: context.generationId,
-    generatedAt: context.generatedAt,
-    materializedAt: context.materializedAt,
-    region
-  };
-}
-
-export async function dispatchSurfAnalysisSignal(
-  env: Env,
-  spotId: ForecastMaterializationQueueMessage["spotId"],
-  _generatedAt: Date,
-  context: ForecastBriefSignalContext
-): Promise<void> {
-  if (!narrativeEnabled(env)) return;
-  try {
-    await env.INGEST_QUEUE.send(
-      buildSurfAnalysisSignalMessage(spotId, context, env.SURF_REGION),
-      { contentType: "json" }
-    );
-    console.info(
-      JSON.stringify({
-        event: "surf_analysis_signal_dispatched",
-        message: "Analysis signal dispatched after forecast publication",
-        phase: "analysis_signal_dispatch",
-        ingestId: context.ingestId,
-        spotId,
-        generationId: context.generationId,
-        schemaVersion: SURF_ANALYSIS_SIGNAL_SCHEMA_VERSION,
-        dispatchOutcome: "enqueued",
-        reasonCode: "analysis_signal_queued"
-      })
-    );
-  } catch (error) {
-    // Analysis is advisory to deterministic forecast publication. Retrying the
-    // materialization after it has committed would only duplicate this signal;
-    // the next hourly generation is the bounded recovery path.
-    console.error(
-      JSON.stringify({
-        event: "surf_analysis_signal_dispatch_failed",
-        message: "Analysis signal dispatch failed after forecast publication",
-        phase: "analysis_signal_dispatch",
-        ingestId: context.ingestId,
-        spotId,
-        generationId: context.generationId,
-        schemaVersion: SURF_ANALYSIS_SIGNAL_SCHEMA_VERSION,
-        dispatchOutcome: "failed",
-        reasonCode: "analysis_signal_dispatch_failed",
-        errorName: boundedPipelineErrorName(error)
-      })
-    );
-  }
 }
 
 export type IngestQueueDependencies = {
@@ -320,7 +234,6 @@ function validForecastOutcomeSet(
 
 function normalizeInlineForecastOutcomes(summary: IngestSummary): {
   outcomes: ForecastMaterializationOutcome[];
-  publishedSignals: ForecastBriefSignalRequest[];
   valid: boolean;
 } {
   const rawOutcomes = summary.publication.forecastOutcomes;
@@ -364,33 +277,10 @@ function normalizeInlineForecastOutcomes(summary: IngestSummary): {
   ) {
     valid = false;
   }
-  const publishedSignals = valid
-    ? NORCAL_SPOTS.flatMap((spot): ForecastBriefSignalRequest[] => {
-        const spotOutcomes = normalized.filter(({ spotId }) => spotId === spot.id);
-        if (!forecastGenerationIsActiveForSignal(spotOutcomes)) {
-          return [];
-        }
-        const generationId = spotOutcomes[0]!.generationId;
-        if (!generationId) return [];
-        return [
-          {
-            spotId: spot.id,
-            context: {
-              ingestId: summary.publication.ingestId,
-              generationId,
-              generatedAt: summary.publication.generatedAt,
-              materializedAt: summary.publication.sourceCompletedAt
-            }
-          }
-        ];
-      })
-    : [];
-  return { outcomes: normalized, publishedSignals, valid };
+  return { outcomes: normalized, valid };
 }
 
-export function logInlineIngestTerminalOutcomes(
-  summary: IngestSummary
-): ForecastBriefSignalRequest[] {
+export function logInlineIngestTerminalOutcomes(summary: IngestSummary): void {
   const normalized = normalizeInlineForecastOutcomes(summary);
   const failed =
     !summary.publication.sourcePersistenceReady ||
@@ -417,19 +307,6 @@ export function logInlineIngestTerminalOutcomes(
     materializationJobCount: 0
   });
   logForecastMaterializationOutcomes(normalized.outcomes);
-  return failed ? [] : normalized.publishedSignals;
-}
-
-export async function signalInlineForecastBriefs(
-  env: Env,
-  requests: readonly ForecastBriefSignalRequest[],
-  signalBrief: ForecastBriefSignal
-): Promise<void> {
-  await Promise.all(
-    requests.map(({ spotId, context }) =>
-      signalBrief(env, spotId, new Date(context.generatedAt), context)
-    )
-  );
 }
 
 export async function sourceGenerationIsCurrent(
@@ -491,19 +368,24 @@ export function buildSourceBatchMessages(
 export async function processIngestQueueMessage(
   env: Env,
   rawBody: unknown,
-  signalBrief: ForecastBriefSignal,
   dependencies: IngestQueueDependencies = defaultDependencies
 ): Promise<void> {
-  const body = normalizeIngestMessage(rawBody, env.SURF_REGION);
-  if (body.job === "analysis-signal") {
-    await signalBrief(env, body.spotId, new Date(body.generatedAt), {
-      ingestId: body.ingestId,
-      generationId: body.generationId,
-      generatedAt: body.generatedAt,
-      materializedAt: body.materializedAt
-    });
+  if (
+    rawBody &&
+    typeof rawBody === "object" &&
+    !Array.isArray(rawBody) &&
+    (rawBody as Record<string, unknown>).job === "analysis-signal"
+  ) {
+    console.warn(
+      JSON.stringify({
+        event: "retired_queue_job_discarded",
+        message: "Retired analysis-signal queue message was acknowledged",
+        job: "analysis-signal"
+      })
+    );
     return;
   }
+  const body = normalizeIngestMessage(rawBody, env.SURF_REGION);
   if (body.job === "forecast-materialization") {
     console.info(
       JSON.stringify({
@@ -565,7 +447,7 @@ export async function processIngestQueueMessage(
       );
       throw new Error(`forecast materialization outcome contract failed for ${body.spotId}`);
     }
-    const generationIsActive = forecastGenerationIsActiveForSignal(result.forecastOutcomes);
+    const generationIsActive = forecastGenerationIsActive(result.forecastOutcomes);
     if (generationIsActive) {
       const duplicateRows = result.forecastOutcomes.filter(
         ({ outcome, reasonCode }) =>
@@ -573,8 +455,7 @@ export async function processIngestQueueMessage(
       ).length;
       const publicationComplete =
         result.errors.length === 0 &&
-        result.forecastRowsWritten === FORECAST_INTERVALS.length - duplicateRows &&
-        (result.factBundleRowsWritten > 0 || duplicateRows > 0);
+        result.forecastRowsWritten === FORECAST_INTERVALS.length - duplicateRows;
       if (!publicationComplete) {
         logForecastMaterializationOutcomes(
           terminalForecastOutcomes(
@@ -616,14 +497,6 @@ export async function processIngestQueueMessage(
           failureCount: result.historyErrors?.length ?? 0
         })
       );
-    }
-    if (result.forecastOutcomes.some(({ outcome }) => outcome === "publish")) {
-      await dispatchSurfAnalysisSignal(env, body.spotId, new Date(body.generatedAt), {
-        ingestId: body.ingestId,
-        generationId: result.forecastOutcomes[0]!.generationId!,
-        generatedAt: body.generatedAt,
-        materializedAt
-      });
     }
     return;
   }

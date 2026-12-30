@@ -54,8 +54,7 @@ const deploymentId = "22222222-2222-4222-8222-222222222222";
 const preparedReceipts = Object.freeze({
   profileSha256: "1".repeat(64),
   operatorEnvironmentFingerprint: "4".repeat(64),
-  wranglerConfigSha256: "2".repeat(64),
-  workerSecretsFingerprint: "3".repeat(64)
+  wranglerConfigSha256: "2".repeat(64)
 });
 
 function fingerprints(seed = "active") {
@@ -103,8 +102,7 @@ function predecessor() {
     releaseId: "previous-release",
     journalSha256: "c".repeat(64),
     workerVersionId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
-    deploymentId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
-    runnerActivationId: "runner-old-r1"
+    deploymentId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
   };
 }
 
@@ -276,7 +274,6 @@ test("conservative-full journals require every stateful boundary in order", () =
     RELEASE_JOURNAL_STATES.PREPARED,
     RELEASE_JOURNAL_STATES.WORKER_UPLOADED,
     RELEASE_JOURNAL_STATES.DATA_PREPARED,
-    RELEASE_JOURNAL_STATES.RUNNER_READY,
     RELEASE_JOURNAL_STATES.PREDECESSOR_RECHECKED,
     RELEASE_JOURNAL_STATES.WORKER_ACTIVE,
     RELEASE_JOURNAL_STATES.TRIGGERS_SYNCED,
@@ -328,10 +325,6 @@ test("conservative-full journals require every stateful boundary in order", () =
       }
     }
   );
-  current = transitionReleaseJournal(current, RELEASE_JOURNAL_STATES.RUNNER_READY, {
-    at: "2026-08-15T23:00:05.000Z",
-    receipts: { runnerActivationId: "runner-release-full-1" }
-  });
   current = transitionReleaseJournal(
     current,
     RELEASE_JOURNAL_STATES.PREDECESSOR_RECHECKED,
@@ -368,7 +361,6 @@ test("conservative-full journals require every stateful boundary in order", () =
   assert.equal(current.state, RELEASE_JOURNAL_STATES.COMPLETE);
   assert.equal(current.receipts.d1Bookmark, "bookmark-release-full-1");
   assert.equal(current.receipts.d1ExportSha256, "f".repeat(64));
-  assert.equal(current.receipts.runnerActivationId, "runner-release-full-1");
   assert.equal(current.receipts.generationId, "generation-release-full-1");
 });
 
@@ -406,11 +398,6 @@ test("component-full journals require receipts only for inferred mutations", () 
   );
   docsOnly = transitionReleaseJournal(
     docsOnly,
-    RELEASE_JOURNAL_STATES.RUNNER_READY,
-    { at: "2026-08-16T00:00:05.000Z" }
-  );
-  docsOnly = transitionReleaseJournal(
-    docsOnly,
     RELEASE_JOURNAL_STATES.PREDECESSOR_RECHECKED,
     { at: "2026-08-16T00:00:06.000Z" }
   );
@@ -433,7 +420,6 @@ test("component-full journals require receipts only for inferred mutations", () 
     { at: "2026-08-16T00:00:09.000Z" }
   );
   assert.equal(docsOnly.receipts.d1Bookmark, null);
-  assert.equal(docsOnly.receipts.runnerActivationId, null);
   assert.equal(docsOnly.receipts.generationId, null);
 
   const migration = advanceToUpload(
@@ -520,8 +506,7 @@ test("a receipt-free planned failure can be terminally linked to a new target", 
     releaseId: replaced.releaseId,
     journalSha256: fingerprintReleaseJournal(replaced),
     workerVersionId: predecessor().workerVersionId,
-    deploymentId: predecessor().deploymentId,
-    runnerActivationId: predecessor().runnerActivationId
+    deploymentId: predecessor().deploymentId
   });
   assert.throws(
     () =>
@@ -613,15 +598,11 @@ test("a verified prepare failure requires exact before-upload evidence", async (
     at: "2026-08-15T22:00:02.000Z"
   });
   const queueEvidence = {
-    expectedQueueNames: ["surf-ingest", "surf-narrative"],
+    expectedQueueNames: ["surf-ingest"],
     queues: [
       {
         name: "surf-ingest",
         createdOn: "2026-08-10T04:58:17.532408Z"
-      },
-      {
-        name: "surf-narrative",
-        createdOn: "2026-08-10T15:18:13.808657Z"
       }
     ]
   };
@@ -629,7 +610,6 @@ test("a verified prepare failure requires exact before-upload evidence", async (
     liveWorkerVersionId: predecessor().workerVersionId,
     liveDeploymentId: predecessor().deploymentId,
     liveDeploymentCreatedOn: "2026-08-14T22:00:00.000000Z",
-    liveRunnerActivationId: predecessor().runnerActivationId,
     failedConfigSha256: "9".repeat(64),
     failedQueueTopologyFingerprint: failed.targetFingerprints.queueTopology,
     uploadArtifactAbsent: true,
@@ -644,8 +624,7 @@ test("a verified prepare failure requires exact before-upload evidence", async (
 
   for (const patch of [
     { liveWorkerVersionId: workerVersionId },
-    { liveDeploymentId: deploymentId },
-    { liveRunnerActivationId: "runner-other" }
+    { liveDeploymentId: deploymentId }
   ]) {
     assert.throws(
       () =>
@@ -684,7 +663,7 @@ test("a verified prepare failure requires exact before-upload evidence", async (
         ...evidence,
         queueEvidence: {
           ...queueEvidence,
-          queues: queueEvidence.queues.slice(0, 1)
+          queues: []
         }
       }),
     /Queue evidence is incomplete/
@@ -830,7 +809,6 @@ test("a prepared upload failure requires an exact remote-upload absence attestat
     liveWorkerVersionId: predecessor().workerVersionId,
     liveDeploymentId: predecessor().deploymentId,
     liveDeploymentCreatedOn: "2026-08-14T22:00:00.000000Z",
-    liveRunnerActivationId: predecessor().runnerActivationId,
     failedConfigSha256: preparedReceipts.wranglerConfigSha256,
     failedQueueTopologyFingerprint: failed.targetFingerprints.queueTopology,
     uploadArtifactAbsent: true,
@@ -1137,10 +1115,7 @@ test("fix-forward appends an immutable supersession link to the failed journal",
       releaseId: superseded.releaseId,
       journalSha256: fingerprintReleaseJournal(superseded),
       workerVersionId: superseded.receipts.workerVersionId,
-      deploymentId: superseded.receipts.deploymentId,
-      runnerActivationId:
-        superseded.receipts.runnerActivationId ??
-        superseded.predecessor.runnerActivationId
+      deploymentId: superseded.receipts.deploymentId
     },
     createdAt: "2026-08-15T22:00:08.000Z"
   });
@@ -1296,8 +1271,7 @@ test("the first journal may attest an exact external production predecessor", ()
       releaseId: null,
       journalSha256: null,
       workerVersionId: "11111111-1111-4111-8111-111111111111",
-      deploymentId: "22222222-2222-4222-8222-222222222222",
-      runnerActivationId: null
+      deploymentId: "22222222-2222-4222-8222-222222222222"
     },
     createdAt: "2026-08-15T00:00:00.000Z"
   });

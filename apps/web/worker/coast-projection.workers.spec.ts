@@ -37,7 +37,7 @@ function publish(spotId: string, date: string | string[], issued: Date, wind: nu
     expect(bytes).toBeLessThan(MAX_FORECAST_READ_MODEL_BYTES);
   }
   return persistForecastMaterialization({
-    db, threeHour: { ...fixture, interval: "3h" }, hourly, factBundles: [],
+    db, threeHour: { ...fixture, interval: "3h" }, hourly,
     sourceIssueFingerprint: "projection-fixture", materializedAt: hourly.generatedAt
   });
 }

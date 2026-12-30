@@ -149,10 +149,12 @@ Filter the existing export by `surf.environment`, `surf.revision` and
 `surf.surface`. Cloudflare owns the service resource. Use the span names for
 the individual operations within the Worker.
 
-- `surf.api` records a route template and status. Join an uncached GET to
-  `surf.browser.request` on `surf.request_id` (the `X-Surf-Request` header).
+- `surf.api` records a route template and status. Join an uncached
+  (`Cache-Control: no-store`) GET to `surf.browser.request` on
+  `surf.request_id` (the `X-Surf-Request` header).
   `surf.browser.view`, `paint` and `error` cover navigation, first contentful
-  paint when available, and error category. The app honors browser opt-outs.
+  paint when available, and error category. The app sends browser telemetry by
+  default and honors DNT and Sec-GPC opt-outs.
   The same-origin endpoint accepts up to six typed events and 2 KiB per POST.
 - Read `surf.mcp` for the tool, logical outcome, elapsed milliseconds and
   result bytes. HTTP 200 alone can hide a tool error. Inspect `surf.coast`
@@ -267,66 +269,123 @@ If any pair is missing:
 5. Before you retry again, inspect `forecast materialization failed for <spot>`
    in the logs and the `<instance>-ingest-dlq` Queue.
 
-Do not insert or hand-edit read-model JSON. A narrative Queue, runner, oMLX or
-result validation failure cannot remove these rows.
+Do not insert or hand-edit read-model JSON.
 
-## Analysis failure
+## Retiring legacy Analysis and `ForecastBriefAgent`
 
-`/brief` returns `published`, `pending` or `unavailable`. Never replace `pending`
-or `unavailable` with deterministic prose. The charts run independently of `/brief`.
+Instances deployed before Analysis and `ForecastBriefAgent` were retired must
+run this one-time transition in order. Do not skip the backup.
 
-1. Inspect ledger metadata only, not stored prompts or snapshots:
+### 1. Verify idle state and back up from the pre-retirement checkout
 
-   ```bash
-   pnpm wrangler -- d1 execute DB --remote --command \
-     "select status, count(*) as jobs from narrative_jobs group by status order by status"
-   pnpm wrangler -- d1 execute DB --remote --command \
-     "select entity_id, local_date, status, enqueue_attempts, deadline_at, last_reason_code, updated_at from narrative_jobs order by updated_at desc limit 30"
-   ```
+Run step 1 from the **currently deployed (pre-retirement) checkout** so the
+existing private Wrangler config passes validation before you switch checkouts:
 
-2. Check the runner without printing credentials or job payloads. For the
-   production runner, use the verified `check` and `status` commands in
-   [local narrative runner](narrative-runner.md). For a runner in this checkout:
+1. Confirm your v2 `release-state` directory has no active lock file and no
+   unfinished or failed release journal.
+2. Record the active Worker version, a D1 Time Travel bookmark and a full SQL
+   export outside the repository (note: D1 backups exclude Durable Object state,
+   which was already dormant and is accepted as permanently discarded during
+   this retirement):
 
-   ```bash
-   export NARRATIVE_EXPECTED_RELEASE_SHA="$(git rev-parse HEAD)"
-   pnpm --filter @surf/narrative-runner config:check
-   pnpm --filter @surf/narrative-runner status
-   ```
+```bash
+pnpm wrangler -- deployments status --json
+pnpm wrangler -- d1 time-travel info DB
+mkdir -p "$HOME/surf-backups"
+pnpm wrangler -- d1 export DB --remote \
+  --output "$HOME/surf-backups/surf-pre-retire-$(date -u +%Y%m%dT%H%M%SZ).sql"
+```
 
-3. Before one deliberate retry, inspect the narrative DLQ metrics, the runner
-   status error code, the D1 reason code and oMLX health.
+### 2. Quiesce legacy consumers and delete retired secrets
 
-### Narrative rollback quiescence
+Before switching to the retirement checkout or archiving v2 state:
 
-Follow the steps in order. The runner commands are in
-[local narrative runner](narrative-runner.md).
+1. If a local macOS narrative runner or oMLX LaunchAgent is still installed on
+   the operator host, boot it out (`launchctl bootout`) and remove the HTTP pull
+   consumer from `<instance>-narrative` in the Cloudflare dashboard.
+2. Confirm `<instance>-ingest` has no unexpected backlog (any stray
+   `analysis-signal` messages delivered during cutover are acknowledged and
+   discarded without retry by the new Worker).
+3. Delete the two retired Worker secrets **before** running `pnpm release:prod`
+   (keep `INGEST_TOKEN`). Wrangler `versions upload` retains existing secrets
+   (`keepSecrets: true`), and `wrangler secret delete` creates a new active
+   Worker version; deleting them now ensures the new v3 journal adopts the
+   clean secret-free predecessor and avoids post-release predecessor drift:
 
-1. Deploy `NARRATIVE_ENABLED=false`. This stops new jobs. The runner keeps
-   polling and can still publish callbacks until step 3 passes.
-2. Boot out the runner LaunchAgent. `launchctl bootout` is asynchronous, so use
-   the runner guide's bounded poll through `ExitTimeOut`, not one immediate
-   `launchctl print`.
-3. Prove the drain completed: `state: "stopped"`, a dead PID and an unloaded
-   launchd label. Do not continue until all three hold.
-4. Remove the HTTP pull consumer from the `<instance>-narrative` Queue.
-5. Record that `<instance>-narrative` has no leased or retrying messages. Record
-   its available backlog and the DLQ count. Do not pull or delete either.
-6. Keep the disabled current Worker active for at least the fallback delay. With
-   the tracked `NARRATIVE_FALLBACK_DELAY_SECONDS` of 600, a watchdog can wait up
-   to 32 minutes.
-7. Prove with Queue metrics that `<instance>-narrative-fallback` has zero
-   available, delayed, leased and retrying messages. Only then activate a
-   payload-incompatible predecessor.
-8. Revoke result or Queue credentials only after all of these proofs.
+```bash
+pnpm wrangler -- secret delete GEMINI_API_KEY
+pnpm wrangler -- secret delete NARRATIVE_RESULT_TOKEN
+```
 
-Do not delete a Queue, the DLQ, D1 ledger rows or the fallback ledger as
-recovery. Leave additive migration 0005 in place.
+### 3. Switch checkout, update local private config, and archive idle v2 state
 
-Keep the prior release directory, activation record and rendered plists as the
-runner rollback target. Install LaunchAgents only with the runner guide's
-controller, from a clean detached release worktree at the recorded merged SHA
-after a frozen install. Never run them from a developer checkout.
+1. Check out the retirement commit (`origin/main` after the retirement PRs
+   merge).
+2. In your private `production-profile.json`:
+   - Remove `workerSecretsSourcePath` and `runnerEnvironmentPath`.
+   - If you disable `workers.dev`, set `"workersDevOrigin": null`.
+3. In your private `operatorEnvironmentPath` (`operator.env`), add optional
+   `SURF_MAPKIT_DOMAIN` and `SURF_MAPKIT_TOKEN` if you want to keep the Apple
+   Maps / Satellite basemap in production builds.
+4. Archive the verified-idle v2 `release-state` directory (for example, rename
+   `release-state` to `release-state-v2-archive`) so `pnpm release:prod`
+   initializes a v3 journal and adopts the post-secret-deletion live Worker in
+   the `conservative-full` lane.
+5. In your private Wrangler source:
+   - Under `assets`, add `"not_found_handling": "404-page"` while preserving
+     `run_worker_first`.
+   - If `"workersDevOrigin": null` is set in `production-profile.json`, set
+     both `"workers_dev": false` and `"preview_urls": false`.
+   - Remove `durable_objects`, `FORECAST_BRIEF_ENABLED`, all `NARRATIVE_*` vars,
+     and the `NARRATIVE_QUEUE` / `NARRATIVE_FALLBACK_QUEUE` producers and
+     consumers.
+   - Add the one-time deletion tombstone so Cloudflare deletes the retired
+     Durable Object class during this release:
+
+     ```jsonc
+     "exports": {
+       "ForecastBriefAgent": { "type": "durable-object", "state": "deleted" }
+     }
+     ```
+
+### 4. Plan and deploy the retirement release
+
+Preview first, then release:
+
+```bash
+pnpm release:prod --plan
+pnpm release:prod
+```
+
+Verify that `--plan` succeeds (proving neither retired secret remains on the
+live predecessor and `workers_dev`/`preview_urls` match the profile) and
+explicitly lists `delete retired Durable Object class ForecastBriefAgent (irreversible)`.
+`pnpm release:prod` automatically deletes the stale
+`<instance>-narrative-fallback` Worker consumer during trigger synchronization,
+publishes a fresh forecast generation and smokes `/api/health`, `/api/spots`,
+`/api/forecast/*`, `/api/coast` and `/api/mcp`.
+
+### 5. Post-transition cleanup
+
+1. Remove the temporary `"exports": { "ForecastBriefAgent": ... }` block from
+   your private Wrangler source before the next release.
+2. Once Cloudflare Queue metrics confirm zero active consumers and no needed
+   backlog, delete the retired Queues `<instance>-narrative`,
+   `<instance>-narrative-dlq` and `<instance>-narrative-fallback` (keep
+   `<instance>-ingest` and `<instance>-ingest-dlq`).
+3. Leave historical D1 tables (`narrative_*`, `forecast_fact_bundles`) and
+   append-only migrations `0000`–`0011` in place.
+
+### Rollback boundary
+
+- Step 2 (removing the narrative pull consumer and deleting retired secrets)
+  already mutates live state before step 4 runs. If you abort before step 4,
+  restore the deleted secrets, reattach the pull consumer, and restore the
+  archived v2 `release-state` and private config from backup.
+- Once step 4 uploads/activates the deletion tombstone, `ForecastBriefAgent`
+  state is irreversibly deleted (it was already dormant and is not included in
+  D1 backups). Fix forward on the forecast-only Worker; do not roll back to a
+  pre-retirement version after deleting secrets or Queues.
 
 ## Backup and restore
 
@@ -356,11 +415,6 @@ To restore:
 A Time Travel restore overwrites the remote database in place. Use it only for
 confirmed data corruption, with explicit operator approval. For application
 defects, prefer a forward fix or a recovery database.
-
-A restore also rewinds `narrative_fallback_attempts`, the ledger that caps paid
-Gemini calls. If Analysis is on, first finish
-[narrative rollback quiescence](#narrative-rollback-quiescence) and export that
-table. Compare it with the restored table before you turn Analysis back on.
 
 A D1 export does not include R2. Deleting raw artifacts, or changing how long
 they are kept, needs its own lifecycle and recovery plan. Deploying code does not
@@ -411,22 +465,13 @@ legacy writes without a time limit and a storage limit.
 ## Capacity limits
 
 - Review the measured breakdown at 700,000 projected month-end Queue operations.
-  Stop new narrative admission before the projection reaches 900,000. Workers
-  Paid includes 1,000,000 operations a month for the whole account.
-- To stop admission, complete steps 1 to 4 of
-  [narrative rollback quiescence](#narrative-rollback-quiescence). Forecasts stay
-  available.
+  Workers Paid includes 1,000,000 operations a month for the whole account.
 - Never drain the DLQ to save quota. It adds billed reads and deletes.
-- Do not add retries, shorten polling or admit another region or domain unless a
-  new combined projection stays below the included allowance.
-- Alert at 500 MB of narrative storage or 4 GB of total D1. Shorten the horizon
-  or reduce admission before either grows further.
+- Do not add retries or admit another region or domain unless a new combined
+  projection stays below the included allowance.
+- Alert at 4 GB of total D1. Shorten retention before D1 grows further.
 - Change a retention horizon only with a capacity estimate, fresh-D1 retention
   tests, and a named backup and rollback.
-- Before you add a region or domain, measure serialized job chunks, Queue
-  operations, depth, retries and DLQ rate, terminal job rate, stored job,
-  snapshot and revision bytes, rejection and expiry rate, and the seven-day D1
-  total.
 - Do not put another domain's ledger in the Surf D1 database without its own
   capacity decision.
 
@@ -443,25 +488,21 @@ will release afterwards before you start.
 Roll back only after you prove that the Queue is quiescent, no consumer is in
 flight, and every queued payload is compatible with the predecessor.
 
-If the predecessor does not understand the current `source-batch` or
-`analysis-signal` payloads:
+If the predecessor does not understand the current `source-batch` payloads:
 
-1. Deploy `NARRATIVE_ENABLED=false`.
-2. Stop new work. Remove the cron trigger in the Cloudflare dashboard and run no
+1. Stop new work. Remove the cron trigger in the Cloudflare dashboard and run no
    manual ingest. Most releases do not restore it, so add `17 * * * *` back by
    hand after the recovered Worker passes its smoke test.
-3. Wait for every root, source-batch, materialization and Analysis-signal job to
-   settle. Keep Queue delivery on, because a paused Queue does not drain.
-4. Prove that the ingest Queue has no available, delayed, leased or retrying
+2. Wait for every root, source-batch and materialization job to settle. Keep
+   Queue delivery on, because a paused Queue does not drain.
+3. Prove that the ingest Queue has no available, delayed, leased or retrying
    messages.
-5. Pause Queue delivery.
-6. Inspect the ingest DLQ. Do not replay a `source-batch` or `analysis-signal`
-   message into the predecessor.
-7. Complete [narrative rollback quiescence](#narrative-rollback-quiescence).
+4. Pause Queue delivery.
+5. Inspect the ingest DLQ. Do not replay an incompatible `source-batch` message
+   into the predecessor.
 
 Then, if the schema is backward compatible, roll back to the exact version you
-verified. Without an ID, Wrangler picks the previous deployment, which can be the
-Worker you just disabled:
+verified. Without an ID, Wrangler picks the previous deployment:
 
 ```bash
 pnpm wrangler -- versions list
@@ -470,8 +511,6 @@ pnpm wrangler -- rollback VERIFIED_VERSION_ID
 
 - Do not roll Worker code behind an incompatible schema. Leave additive D1 tables
   and indexes, and R2 data, in place.
-- The rollback target must still export `ForecastBriefAgent`. Do not enable,
-  remove or tombstone it during a rollback.
 - A failed release can leave an inactive uploaded version. Never activate it by
   hand. Diagnose the failure and retry the supported release.
 - If a release fails after activation, the new Worker is live. Fix forward.

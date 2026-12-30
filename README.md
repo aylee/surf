@@ -73,7 +73,6 @@ and check conditions at the beach.
 - To host an instance, start with [Cloudflare setup](docs/self-hosting.md)
   and optional [Apple Maps](docs/self-hosting.md#optional-apple-maps-basemap).
   For an established instance, use the [release workflow](docs/production-releases.md)
-  and [operations guide](docs/runtime-operations.md). The [legacy analysis
-  runner](docs/narrative-runner.md) is off by default.
+  and [operations guide](docs/runtime-operations.md).
 - See [data, art and font credits](apps/web/public/surf/credits.txt).
   The code is [MIT licensed](LICENSE).

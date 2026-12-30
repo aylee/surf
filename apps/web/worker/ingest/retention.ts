@@ -30,10 +30,6 @@ const LEGACY_MANIFEST_ACTUAL_AT = `max(
 
 export const FORECAST_HISTORY_RETENTION_DAYS = 400;
 export const OPERATIONAL_FORECAST_RETENTION_DAYS = 2;
-export const NARRATIVE_RETENTION_DAYS = 7;
-// The paid-fallback claim ledger is also the rolling 31-day budget authority.
-// Keep a small clock-skew cushion beyond the budget window before pruning it.
-export const NARRATIVE_FALLBACK_LEDGER_RETENTION_DAYS = 35;
 
 export async function pruneRetainedData(
   db: D1Database,
@@ -51,49 +47,7 @@ export async function pruneRetainedData(
   const operationalCutoff = new Date(
     now.getTime() - OPERATIONAL_FORECAST_RETENTION_DAYS * 24 * 60 * 60 * 1000
   ).toISOString();
-  const narrativeCutoff = new Date(
-    now.getTime() - NARRATIVE_RETENTION_DAYS * 24 * 60 * 60 * 1000
-  ).toISOString();
-  const narrativeFallbackCutoff = new Date(
-    now.getTime() -
-      NARRATIVE_FALLBACK_LEDGER_RETENTION_DAYS * 24 * 60 * 60 * 1000
-  ).toISOString();
-  const currentDate = now.toISOString().slice(0, 10);
   return runPendingStatements(db, [
-    {
-      label: "prune narrative_fallback_attempts",
-      statement: db
-        .prepare("delete from narrative_fallback_attempts where claimed_at < ?")
-        .bind(narrativeFallbackCutoff)
-    },
-    {
-      // Revisions own a foreign key to jobs, so this must remain before the
-      // narrative_jobs deletion below.
-      label: "prune narrative_revisions",
-      statement: db
-        .prepare(
-          `delete from narrative_revisions
-           where published_at < ? and local_date < ?`
-        )
-        .bind(narrativeCutoff, currentDate)
-    },
-    {
-      label: "prune narrative_jobs",
-      statement: db
-        .prepare(
-          `delete from narrative_jobs
-           where updated_at < ? and local_date < ?
-             and (
-               status in ('published', 'rejected', 'expired', 'superseded')
-               or (status in ('enqueueing', 'pending', 'enqueue_failed') and deadline_at < ?)
-             )
-             and not exists (
-               select 1 from narrative_revisions
-               where narrative_revisions.job_id = narrative_jobs.job_id
-             )`
-        )
-        .bind(narrativeCutoff, currentDate, narrativeCutoff)
-    },
     {
       label: "prune forecast_snapshots",
       statement: db
@@ -134,21 +88,6 @@ export async function pruneRetainedData(
       label: "prune wind_forecasts",
       statement: db
         .prepare("delete from wind_forecasts where forecast_at < ?")
-        .bind(operationalCutoff)
-    },
-    {
-      label: "prune inactive forecast_fact_bundles",
-      statement: db
-        .prepare(
-          `delete from forecast_fact_bundles
-           where materialized_at < ?
-             and not exists (
-               select 1 from forecast_read_models
-               where forecast_read_models.spot_id = forecast_fact_bundles.spot_id
-                 and forecast_read_models.interval = '3h'
-                 and forecast_read_models.generation_id = forecast_fact_bundles.generation_id
-             )`
-        )
         .bind(operationalCutoff)
     },
     {

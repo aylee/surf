@@ -116,10 +116,7 @@ test("the assets-only lane requires narrow UI paths and matching trusted receipt
     migrations: false,
     seed: false,
     queueTopology: false,
-    triggerTopology: false,
-    runner: false,
-    narrativeContract: false,
-    secrets: false
+    triggerTopology: false
   });
   assert.deepEqual(
     classification.comparedFingerprintKeys,
@@ -188,7 +185,7 @@ test("a sensitive fingerprint mismatch escalates UI paths to the full lane", () 
   const targetFingerprints = {
     ...activeFingerprints,
     workerAssets: fingerprintCanonicalReleaseValue("new-assets"),
-    narrativeContract: fingerprintCanonicalReleaseValue("changed-contract")
+    workerRuntime: fingerprintCanonicalReleaseValue("changed-runtime")
   };
   const classification = classifyReleaseImpact({
     changedPaths: ["apps/web/src/App.tsx"],
@@ -197,20 +194,17 @@ test("a sensitive fingerprint mismatch escalates UI paths to the full lane", () 
   });
   assert.equal(classification.lane, RELEASE_LANES.CONSERVATIVE_FULL);
   assert.deepEqual(classification.mismatchKeys, [
-    "narrativeContract",
-    "workerAssets"
+    "workerAssets",
+    "workerRuntime"
   ]);
   assert.deepEqual(classification.impact, {
     workerAssets: true,
-    workerRuntime: false,
+    workerRuntime: true,
     materialization: false,
     migrations: false,
     seed: false,
     queueTopology: false,
-    triggerTopology: false,
-    runner: false,
-    narrativeContract: true,
-    secrets: false
+    triggerTopology: false
   });
   assert.ok(
     classification.reasonCodes.includes(
@@ -280,30 +274,6 @@ test("trusted fingerprints derive a composable component impact table", () => {
       impactKeys: ["triggerTopology"]
     },
     {
-      name: "runner artifact",
-      path: "apps/narrative-runner/src/runner.ts",
-      fingerprintKeys: ["runnerArtifact"],
-      impactKeys: ["runner"]
-    },
-    {
-      name: "runner runtime",
-      path: "apps/narrative-runner/.env.example",
-      fingerprintKeys: ["runnerRuntime"],
-      impactKeys: ["runner"]
-    },
-    {
-      name: "narrative protocol",
-      path: "packages/narrative-contracts/src/index.ts",
-      fingerprintKeys: ["narrativeContract"],
-      impactKeys: ["narrativeContract"]
-    },
-    {
-      name: "Worker secrets",
-      path: "docs/production-releases.md",
-      fingerprintKeys: ["workerSecrets"],
-      impactKeys: ["secrets"]
-    },
-    {
       name: "documentation only",
       path: "docs/architecture.md",
       fingerprintKeys: [],
@@ -311,7 +281,7 @@ test("trusted fingerprints derive a composable component impact table", () => {
     },
     {
       name: "test only",
-      path: "apps/narrative-runner/test/runner.test.ts",
+      path: "apps/web/worker/time.test.ts",
       fingerprintKeys: [],
       impactKeys: []
     }
@@ -412,7 +382,7 @@ test("unsafe, empty, or incomplete classifier inputs are conservative", () => {
   }
 
   const incomplete = fingerprints();
-  delete incomplete.workerSecrets;
+  delete incomplete.logicalConfig;
   const classification = classifyReleaseImpact({
     changedPaths: ["apps/web/src/App.tsx"],
     targetFingerprints: incomplete,
@@ -458,10 +428,7 @@ test("a UI change and its colocated test qualify for assets-only", () => {
     migrations: false,
     seed: false,
     queueTopology: false,
-    triggerTopology: false,
-    runner: false,
-    narrativeContract: false,
-    secrets: false
+    triggerTopology: false
   });
 });
 

@@ -28,8 +28,7 @@ const inactiveWorkerVersionId = "11111111-1111-4111-8111-111111111111";
 const preparedReceipts = Object.freeze({
   profileSha256: "1".repeat(64),
   operatorEnvironmentFingerprint: "2".repeat(64),
-  wranglerConfigSha256: "3".repeat(64),
-  workerSecretsFingerprint: "4".repeat(64)
+  wranglerConfigSha256: "3".repeat(64)
 });
 
 function fingerprints(seed = "inactive") {
@@ -56,8 +55,7 @@ function failedJournal() {
       releaseId: "previous-release",
       journalSha256: "5".repeat(64),
       workerVersionId: predecessorWorkerVersionId,
-      deploymentId: predecessorDeploymentId,
-      runnerActivationId: "runner-old-r1"
+      deploymentId: predecessorDeploymentId
     },
     createdAt: "2026-08-16T05:38:00.000Z"
   });
@@ -82,7 +80,6 @@ function inactiveEvidence(failed = failedJournal()) {
     liveWorkerVersionId: predecessorWorkerVersionId,
     liveDeploymentId: predecessorDeploymentId,
     liveDeploymentCreatedOn: "2026-08-15T22:19:38.127688Z",
-    liveRunnerActivationId: "runner-old-r1",
     failedConfigSha256: preparedReceipts.wranglerConfigSha256,
     failedQueueTopologyFingerprint:
       failed.targetFingerprints.queueTopology,
@@ -90,15 +87,11 @@ function inactiveEvidence(failed = failedJournal()) {
     backupArtifactAbsent: true,
     rollbackArtifactAbsent: true,
     queueEvidence: {
-      expectedQueueNames: ["surf-ingest", "surf-narrative"],
+      expectedQueueNames: ["surf-ingest"],
       queues: [
         {
           name: "surf-ingest",
           createdOn: "2026-08-10T04:58:17.532408Z"
-        },
-        {
-          name: "surf-narrative",
-          createdOn: "2026-08-10T15:18:13.808657Z"
         }
       ]
     },

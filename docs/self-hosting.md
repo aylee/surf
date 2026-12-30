@@ -116,7 +116,6 @@ In the private source:
   any mismatch before it changes Cloudflare.
 - Set `vars.SURF_USER_AGENT` to an application name and a contact you monitor.
   NOAA/NWS asks API clients to identify one.
-- Keep `vars.NARRATIVE_ENABLED` at `"false"`.
 - Leave out `database_id` and `bucket_name`. Wrangler creates D1 and R2 during
   setup.
 
@@ -189,20 +188,6 @@ that did not. The deployment is verified when:
 Add the D1 `database_id` that Cloudflare created to the private source. Then set
 up the [production profile](production-releases.md#one-time-profile).
 
-## Turn on Analysis (optional)
-
-Forecasts work without Analysis. Start only when the deployment above is healthy.
-
-1. Record the D1 Time Travel bookmark and export D1, as in
-   [backup and restore](runtime-operations.md).
-2. Follow the [narrative runner guide](narrative-runner.md) in order. It keeps
-   Analysis disabled until the Queues are proven empty and the runner is healthy.
-
-To turn it off, deploy `NARRATIVE_ENABLED=false` first, then follow
-[narrative rollback quiescence](runtime-operations.md#narrative-rollback-quiescence).
-Never delete a Queue, the DLQ, D1 rows or the `ForecastBriefAgent` namespace to
-retry.
-
 ## Update an instance
 
 1. Update the checkout:
@@ -213,9 +198,9 @@ retry.
    ```
 
 2. Merge new keys and bindings from `apps/web/wrangler.jsonc` into the private
-   source by hand. Keep the instance name, resource IDs, operator contact, routes
-   and `NARRATIVE_ENABLED` value. Do not overwrite the source with a fresh copy,
-   and do not put secrets in it.
+   source by hand. Keep the instance name, resource IDs, operator contact and
+   routes. Do not overwrite the source with a fresh copy, and do not put secrets
+   in it.
 3. Back up D1 before a migration that changes or removes data. See
    [runtime operations](runtime-operations.md).
 4. Preview, then release. The preview names any missing or wrong config key:

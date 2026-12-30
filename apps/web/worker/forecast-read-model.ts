@@ -1,8 +1,6 @@
 import type { ForecastInterval, ForecastResponse, SpotId } from "@surf/contracts";
 import { NORCAL_SPOTS } from "@surf/forecast-core";
 import { errorMessage } from "./adapters/types";
-import { buildForecastFactBundle } from "./brief/facts";
-import { ForecastFactBundleSchema, type ForecastFactBundle } from "./brief/types";
 import { storeCoastDays } from "./coast-projection";
 import { buildSynchronizedForecastResponses } from "./forecast";
 import {
@@ -12,7 +10,6 @@ import {
   stableJson
 } from "./forecast-history";
 import type { Env } from "./index";
-import { localDateForTime } from "./time";
 import { measure } from "./telemetry";
 
 export const FORECAST_READ_MODEL_SCHEMA_VERSION = 1 as const;
@@ -20,7 +17,6 @@ export const FORECAST_READ_MODEL_SCHEMA_VERSION = 1 as const;
 // 0010 keeps a short projection marker in the same row, leaving over 400 kB
 // for metadata below D1's 2,000,000-byte string/row ceiling.
 export const MAX_FORECAST_READ_MODEL_BYTES = 1536 * 1024;
-export const MAX_FORECAST_FACT_BUNDLE_BYTES = 256 * 1024;
 
 const textEncoder = new TextEncoder();
 
@@ -30,12 +26,6 @@ type ForecastReadModelRow = {
   schema_version: number;
   forecast_json: string;
   materialized_at: string;
-};
-
-type ForecastFactBundleRow = {
-  generation_id: string;
-  schema_version: number;
-  fact_bundle_json: string;
 };
 
 type ActiveForecastGenerationRow = {
@@ -52,11 +42,6 @@ export type MaterializedForecastJson = {
   forecastJson: string;
 };
 
-export type ActiveMaterializedForecastFactBundle = {
-  generationId: string;
-  bundle: ForecastFactBundle;
-};
-
 export type ForecastSpotMaterializationOptions = {
   materializedAt?: string;
   captureHistory?: boolean;
@@ -66,7 +51,6 @@ export type ForecastSpotMaterializationOptions = {
 export type ForecastReadModelPersistenceResult = {
   rowsWritten: number;
   forecastRowsWritten: number;
-  factBundleRowsWritten: number;
   errors: string[];
   forecastOutcomes: ForecastMaterializationOutcome[];
   snapshotRowsWritten?: number;
@@ -84,7 +68,6 @@ export type ForecastMaterializationReasonCode =
   | "synchronized_generation_rejected"
   | "invalid_materialization_metadata"
   | "forecast_payload_too_large"
-  | "fact_bundle_payload_too_large"
   | "forecast_persistence_failed"
   | "forecast_assembly_failed"
   | "lineage_check_failed"
@@ -199,73 +182,6 @@ export async function getMaterializedForecastJson(
   };
 }
 
-export async function getActiveMaterializedForecastFactBundle(
-  db: D1Database,
-  spotId: SpotId,
-  localDate: string
-): Promise<ActiveMaterializedForecastFactBundle | null> {
-  const row = await db
-    .prepare(
-      `select bundle.generation_id, bundle.schema_version, bundle.fact_bundle_json
-       from forecast_fact_bundles as bundle
-       join forecast_read_models as model
-         on model.spot_id = bundle.spot_id
-        and model.interval = '3h'
-        and model.generation_id = bundle.generation_id
-       where bundle.spot_id = ? and bundle.local_date = ?
-       limit 1`
-    )
-    .bind(spotId, localDate)
-    .first<ForecastFactBundleRow>();
-  if (!row) return null;
-  if (row.schema_version !== FORECAST_READ_MODEL_SCHEMA_VERSION || !row.generation_id) {
-    throw new Error("Stored forecast fact bundle metadata is invalid");
-  }
-  const bundle = ForecastFactBundleSchema.parse(JSON.parse(row.fact_bundle_json));
-  if (bundle.input.spotId !== spotId || bundle.input.localDate !== localDate) {
-    throw new Error("Stored forecast fact bundle identity does not match its row");
-  }
-  return { generationId: row.generation_id, bundle };
-}
-
-export async function getMaterializedForecastFactBundle(
-  db: D1Database,
-  spotId: SpotId,
-  localDate: string
-): Promise<ForecastFactBundle | null> {
-  return (await getActiveMaterializedForecastFactBundle(db, spotId, localDate))?.bundle ?? null;
-}
-
-export async function getActiveMaterializedForecastFactBundlesForGeneration(
-  db: D1Database,
-  spotId: SpotId,
-  generationId: string
-): Promise<ActiveMaterializedForecastFactBundle[]> {
-  const result = await db
-    .prepare(
-      `select bundle.generation_id, bundle.schema_version, bundle.fact_bundle_json
-       from forecast_fact_bundles as bundle
-       join forecast_read_models as model
-         on model.spot_id = bundle.spot_id
-        and model.interval = '3h'
-        and model.generation_id = bundle.generation_id
-       where bundle.spot_id = ? and bundle.generation_id = ?
-       order by bundle.local_date asc`
-    )
-    .bind(spotId, generationId)
-    .all<ForecastFactBundleRow>();
-  return (result.results ?? []).map((row) => {
-    if (row.schema_version !== FORECAST_READ_MODEL_SCHEMA_VERSION || !row.generation_id) {
-      throw new Error("Stored forecast fact bundle metadata is invalid");
-    }
-    const bundle = ForecastFactBundleSchema.parse(JSON.parse(row.fact_bundle_json));
-    if (bundle.input.spotId !== spotId || row.generation_id !== generationId) {
-      throw new Error("Stored forecast fact bundle identity does not match its generation");
-    }
-    return { generationId: row.generation_id, bundle };
-  });
-}
-
 async function executeMaterialization(
   db: D1Database,
   statements: D1PreparedStatement[]
@@ -332,7 +248,6 @@ export async function persistForecastMaterialization(options: {
   db: D1Database;
   threeHour: ForecastResponse;
   hourly: ForecastResponse;
-  factBundles: ForecastFactBundle[];
   sourceIssueFingerprint: string;
   materializedAt: string;
   ingestId?: string;
@@ -347,7 +262,6 @@ export async function persistForecastMaterialization(options: {
     return {
       rowsWritten: 0,
       forecastRowsWritten: 0,
-      factBundleRowsWritten: 0,
       errors: ["Forecast read model inputs do not describe one synchronized spot generation."],
       forecastOutcomes: forecastOutcomes({
         spotId: threeHour.spot.id,
@@ -367,7 +281,6 @@ export async function persistForecastMaterialization(options: {
     return {
       rowsWritten: 0,
       forecastRowsWritten: 0,
-      factBundleRowsWritten: 0,
       errors: [
         `Forecast read model publication rejected because ${missingScoredIntervals.join(
           ", "
@@ -394,7 +307,6 @@ export async function persistForecastMaterialization(options: {
     return {
       rowsWritten: 0,
       forecastRowsWritten: 0,
-      factBundleRowsWritten: 0,
       errors: ["Forecast read model materialization metadata is invalid."],
       forecastOutcomes: forecastOutcomes({
         spotId: threeHour.spot.id,
@@ -408,60 +320,32 @@ export async function persistForecastMaterialization(options: {
     };
   }
 
-  for (const bundle of options.factBundles) {
-    if (
-      bundle.input.spotId !== threeHour.spot.id ||
-      bundle.input.generatedAt !== threeHour.generatedAt
-    ) {
-      throw new Error("Forecast fact bundle does not match its materialized forecast generation");
-    }
-  }
-
   // Serialize and enforce every row budget before preparing any D1 statement.
-  // The generation is atomic: one oversized forecast or fact bundle rejects all
-  // rows for the spot, leaving the prior synchronized generation untouched.
+  // The generation is atomic: one oversized forecast rejects both rows for
+  // the spot, leaving the prior synchronized generation untouched.
   const serializedForecasts = [threeHour, hourly].map((forecast) => {
     const json = stableJson(forecast);
     return { forecast, json, bytes: serializedBytes(json) };
   });
-  const serializedFactBundles = options.factBundles.map((bundle) => {
-    const json = stableJson(bundle);
-    return { bundle, json, bytes: serializedBytes(json) };
-  });
   const oversizedForecastIntervals = new Set<ForecastInterval>();
-  const payloadErrors = [
-    ...serializedForecasts.flatMap(({ forecast, bytes }) => {
-      if (bytes <= MAX_FORECAST_READ_MODEL_BYTES) return [];
-      if (forecast.interval === "1h" || forecast.interval === "3h") {
-        oversizedForecastIntervals.add(forecast.interval);
-      }
-      return [
-        oversizedPayloadError({
-          spotId: threeHour.spot.id,
-          payload: `${forecast.interval ?? "unknown"} forecast`,
-          bytes,
-          limit: MAX_FORECAST_READ_MODEL_BYTES
-        })
-      ];
-    }),
-    ...serializedFactBundles.flatMap(({ bundle, bytes }) =>
-      bytes > MAX_FORECAST_FACT_BUNDLE_BYTES
-        ? [
-            oversizedPayloadError({
-              spotId: threeHour.spot.id,
-              payload: `${bundle.input.localDate} fact bundle`,
-              bytes,
-              limit: MAX_FORECAST_FACT_BUNDLE_BYTES
-            })
-          ]
-        : []
-    )
-  ];
+  const payloadErrors = serializedForecasts.flatMap(({ forecast, bytes }) => {
+    if (bytes <= MAX_FORECAST_READ_MODEL_BYTES) return [];
+    if (forecast.interval === "1h" || forecast.interval === "3h") {
+      oversizedForecastIntervals.add(forecast.interval);
+    }
+    return [
+      oversizedPayloadError({
+        spotId: threeHour.spot.id,
+        payload: `${forecast.interval ?? "unknown"} forecast`,
+        bytes,
+        limit: MAX_FORECAST_READ_MODEL_BYTES
+      })
+    ];
+  });
   if (payloadErrors.length > 0) {
     return {
       rowsWritten: 0,
       forecastRowsWritten: 0,
-      factBundleRowsWritten: 0,
       errors: payloadErrors,
       forecastOutcomes: forecastOutcomes({
         spotId: threeHour.spot.id,
@@ -470,15 +354,12 @@ export async function persistForecastMaterialization(options: {
         materializedAt: options.materializedAt,
         outcome: "skip",
         retryable: false,
-        reasonCode:
-          oversizedForecastIntervals.size > 0
-            ? Object.fromEntries(
-                [...oversizedForecastIntervals].map((interval) => [
-                  interval,
-                  "forecast_payload_too_large"
-                ])
-              ) as Partial<Record<ForecastInterval, ForecastMaterializationReasonCode>>
-            : "fact_bundle_payload_too_large"
+        reasonCode: Object.fromEntries(
+          [...oversizedForecastIntervals].map((interval) => [
+            interval,
+            "forecast_payload_too_large"
+          ])
+        ) as Partial<Record<ForecastInterval, ForecastMaterializationReasonCode>>
       })
     };
   }
@@ -503,21 +384,6 @@ export async function persistForecastMaterialization(options: {
        materialized_at = excluded.materialized_at
      where excluded.generated_at > forecast_read_models.generated_at`
   );
-  const factStatement = options.db.prepare(
-    `insert into forecast_fact_bundles (
-       spot_id, local_date, generation_id, generated_at, input_fingerprint,
-       material_fingerprint, schema_version, fact_bundle_json, materialized_at
-     ) values (?, ?, ?, ?, ?, ?, ?, ?, ?)
-     on conflict(spot_id, local_date) do update set
-       generation_id = excluded.generation_id,
-       generated_at = excluded.generated_at,
-       input_fingerprint = excluded.input_fingerprint,
-       material_fingerprint = excluded.material_fingerprint,
-       schema_version = excluded.schema_version,
-       fact_bundle_json = excluded.fact_bundle_json,
-       materialized_at = excluded.materialized_at
-     where excluded.generated_at > forecast_fact_bundles.generated_at`
-  );
   const forecastStatements = serializedForecasts.map(({ forecast, json }) =>
     forecastStatement.bind(
       forecast.spot.id,
@@ -530,28 +396,14 @@ export async function persistForecastMaterialization(options: {
       options.materializedAt
     )
   );
-  const factStatements = serializedFactBundles.map(({ bundle, json }) => {
-    return factStatement.bind(
-      bundle.input.spotId,
-      bundle.input.localDate,
-      generationId,
-      bundle.input.generatedAt,
-      bundle.inputFingerprint,
-      bundle.materialFingerprint,
-      FORECAST_READ_MODEL_SCHEMA_VERSION,
-      json,
-      options.materializedAt
-    );
-  });
 
   try {
     const results = await executeMaterialization(options.db, [
       ...forecastStatements,
-      ...factStatements,
       ...storeCoastDays(options.db, hourly, generationId)
     ]);
     if (
-      results.length !== forecastStatements.length + factStatements.length + 2 ||
+      results.length !== forecastStatements.length + 2 ||
       results.some(
         (result) =>
           !Number.isInteger(result.meta.changes) ||
@@ -560,12 +412,10 @@ export async function persistForecastMaterialization(options: {
     ) {
       throw new Error("D1 materialization result metadata is invalid");
     }
-    // Keep publication counts about the authoritative models and facts.
+    // Keep publication counts about the authoritative models.
     // The two derived day operations do not publish forecasts.
-    const changes = results.slice(0, forecastStatements.length + factStatements.length)
+    const forecastChanges = results.slice(0, forecastStatements.length)
       .map((result) => result.meta.changes);
-    const forecastChanges = changes.slice(0, forecastStatements.length);
-    const factBundleChanges = changes.slice(forecastStatements.length);
     const activeGenerations = forecastChanges.some((count) => count === 0)
       ? await activeForecastGenerations(options.db, threeHour.spot.id)
       : new Map<ForecastInterval, ActiveForecastGenerationRow>();
@@ -598,9 +448,8 @@ export async function persistForecastMaterialization(options: {
       }
     );
     return {
-      rowsWritten: changes.filter((count) => count > 0).length,
+      rowsWritten: forecastChanges.filter((count) => count > 0).length,
       forecastRowsWritten: forecastChanges.filter((count) => count > 0).length,
-      factBundleRowsWritten: factBundleChanges.filter((count) => count > 0).length,
       errors: [],
       forecastOutcomes: outcomes
     };
@@ -608,7 +457,6 @@ export async function persistForecastMaterialization(options: {
     return {
       rowsWritten: 0,
       forecastRowsWritten: 0,
-      factBundleRowsWritten: 0,
       errors: [`${threeHour.spot.id}: forecast read model persistence failed: ${errorMessage(error)}`],
       forecastOutcomes: forecastOutcomes({
         spotId: threeHour.spot.id,
@@ -634,7 +482,6 @@ export async function materializeForecastReadModels(
 ): Promise<ForecastReadModelPersistenceResult> {
   let rowsWritten = 0;
   let forecastRowsWritten = 0;
-  let factBundleRowsWritten = 0;
   const errors: string[] = [];
   const outcomes: ForecastMaterializationOutcome[] = [];
 
@@ -650,7 +497,6 @@ export async function materializeForecastReadModels(
     );
     rowsWritten += result.rowsWritten;
     forecastRowsWritten += result.forecastRowsWritten;
-    factBundleRowsWritten += result.factBundleRowsWritten;
     errors.push(...result.errors);
     outcomes.push(...result.forecastOutcomes);
   }
@@ -658,7 +504,6 @@ export async function materializeForecastReadModels(
   return {
     rowsWritten,
     forecastRowsWritten,
-    factBundleRowsWritten,
     errors,
     forecastOutcomes: outcomes
   };
@@ -677,16 +522,6 @@ export async function materializeForecastReadModelForSpot(
         failOnReadError: true
       });
       const sourceIssueFingerprint = await forecastSourceIssueFingerprint(threeHour);
-      const localDates = [
-        ...new Set(
-          threeHour.windows.map((window) =>
-            localDateForTime(window.forecastAt, threeHour.spot.timezone)
-          )
-        )
-      ];
-      const factBundles = await Promise.all(
-        localDates.map((localDate) => buildForecastFactBundle(hourly, { localDate }))
-      );
       Object.assign(fields, {
         "surf.issue": hourly.generatedAt,
         "surf.inputs": sourceIssueFingerprint,
@@ -698,7 +533,6 @@ export async function materializeForecastReadModelForSpot(
         db: env.DB,
         threeHour,
         hourly,
-        factBundles,
         sourceIssueFingerprint,
         materializedAt,
         ingestId: options.ingestId
@@ -715,8 +549,7 @@ export async function materializeForecastReadModelForSpot(
       const publicationComplete =
         materialization.errors.length === 0 &&
         forecastGenerationBecameActive(materialization.forecastOutcomes) &&
-        materialization.forecastRowsWritten === FORECAST_INTERVALS.length - duplicateRows &&
-        (materialization.factBundleRowsWritten > 0 || duplicateRows > 0);
+        materialization.forecastRowsWritten === FORECAST_INTERVALS.length - duplicateRows;
       if (!options.captureHistory || !publicationComplete) return materialization;
       const history = await persistForecastSnapshots(env.DB, threeHour, {
         capturedAt: materializedAt,
@@ -734,7 +567,6 @@ export async function materializeForecastReadModelForSpot(
       return {
         rowsWritten: 0,
         forecastRowsWritten: 0,
-        factBundleRowsWritten: 0,
         errors: [`${spotId}: forecast read model assembly failed: ${errorMessage(error)}`],
         forecastOutcomes: forecastOutcomes({
           spotId,

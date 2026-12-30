@@ -44,8 +44,7 @@ function activationBoundaryJournal() {
       releaseId: null,
       journalSha256: null,
       workerVersionId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
-      deploymentId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
-      runnerActivationId: null
+      deploymentId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
     },
     createdAt: "2026-08-15T00:00:00.000Z"
   });
@@ -56,8 +55,7 @@ function activationBoundaryJournal() {
       {
         profileSha256: "1".repeat(64),
         operatorEnvironmentFingerprint: "2".repeat(64),
-        wranglerConfigSha256: "3".repeat(64),
-        workerSecretsFingerprint: "4".repeat(64)
+        wranglerConfigSha256: "3".repeat(64)
       }
     ],
     [
@@ -68,7 +66,6 @@ function activationBoundaryJournal() {
       RELEASE_JOURNAL_STATES.DATA_PREPARED,
       { d1Bookmark: "bookmark-resume", d1ExportSha256: "5".repeat(64) }
     ],
-    [RELEASE_JOURNAL_STATES.RUNNER_READY, { runnerActivationId: "runner-r1" }],
     [RELEASE_JOURNAL_STATES.PREDECESSOR_RECHECKED, {}]
   ];
   for (const [index, [state, receipts]] of steps.entries()) {

@@ -16,6 +16,7 @@ import { join, resolve } from "node:path";
 import test from "node:test";
 import {
   AmbiguousWorkerActivationError,
+  assertNoRetiredLiveSecretBindings,
   assertWorkerVersionReleaseIdentity,
   buildWorkerCandidate,
   createWorkerReleaseOperations,
@@ -261,7 +262,6 @@ function operations(
   return createWorkerReleaseOperations({
     context: instance,
     predecessorWorkerVersionId: predecessor,
-    workerSecretsFile: "/private/worker.json",
     customOrigin: "https://surf.example",
     workersDevOrigin: "https://surf.example.workers.dev",
     clientDirectory,
@@ -270,7 +270,6 @@ function operations(
     clientOutputIdentity,
     workerBundlePath,
     workerRuntimeDigest,
-    narrativeProtocolFingerprint: "d".repeat(64),
     releaseTag: "release-1",
     fetcher
   });
@@ -304,7 +303,7 @@ test("upload uses an inactive version and validates runtime metadata", () => {
   const calls = [];
   const ops = operations(context([], calls));
   assert.deepEqual(ops.upload(), { versionId: target });
-  assert.ok(calls.some((call) => call.includes("--secrets-file")));
+  assert.equal(calls.some((call) => call.includes("--secrets-file")), false);
   assert.ok(
     calls.some(
       (call) =>
@@ -336,6 +335,89 @@ test("upload uses an inactive version and validates runtime metadata", () => {
   );
 });
 
+test("DO-free upload succeeds even when the predecessor still binds a retired Durable Object", () => {
+  const calls = [];
+  const instance = context([], calls);
+  const targetConfig = instance.readConfig();
+  delete targetConfig.durable_objects;
+  const original = instance.runWrangler;
+  instance.runWrangler = (args) => {
+    const output = original(args);
+    if (args[0] !== "versions" || args[1] !== "view") return output;
+    const version = JSON.parse(output);
+    if (args[2] === target) {
+      version.resources.bindings = version.resources.bindings.filter(
+        (binding) => binding.type !== "durable_object_namespace"
+      );
+    }
+    return JSON.stringify(version);
+  };
+  assert.deepEqual(operations(instance).upload(), { versionId: target });
+  assert.deepEqual(
+    calls
+      .filter(
+        (call) =>
+          call[0] === "wrangler" &&
+          call[1] === "versions" &&
+          call[2] === "view"
+      )
+      .map((call) => call[3]),
+    [target]
+  );
+});
+
+test("upload rejects an uploaded DO-free version that inherited a retired secret and preflight flags live retired secrets", () => {
+  const calls = [];
+  const instance = context([], calls);
+  const targetConfig = instance.readConfig();
+  delete targetConfig.durable_objects;
+  const original = instance.runWrangler;
+  instance.runWrangler = (args) => {
+    const output = original(args);
+    if (args[0] !== "versions" || args[1] !== "view") return output;
+    const version = JSON.parse(output);
+    version.resources.bindings = [
+      ...version.resources.bindings.filter(
+        (binding) => binding.type !== "durable_object_namespace"
+      ),
+      { name: "GEMINI_API_KEY", type: "secret_text" }
+    ];
+    return JSON.stringify(version);
+  };
+  assert.throws(
+    () => operations(instance).upload(),
+    /unexpected secret_text binding GEMINI_API_KEY/
+  );
+  assert.throws(
+    () =>
+      assertNoRetiredLiveSecretBindings(
+        JSON.stringify({
+          id: predecessor,
+          resources: {
+            bindings: [
+              { name: "INGEST_TOKEN", type: "secret_text" },
+              { name: "GEMINI_API_KEY", type: "secret_text" },
+              { name: "NARRATIVE_RESULT_TOKEN", type: "secret_text" }
+            ]
+          }
+        }),
+        predecessor
+      ),
+    /GEMINI_API_KEY, NARRATIVE_RESULT_TOKEN/
+  );
+  assert.doesNotThrow(() =>
+    assertNoRetiredLiveSecretBindings(
+      JSON.stringify({
+        id: predecessor,
+        resources: {
+          bindings: [{ name: "INGEST_TOKEN", type: "secret_text" }]
+        }
+      }),
+      predecessor
+    )
+  );
+});
+
 test("upload rejects a prebuilt Worker bundle changed after planning", () => {
   const changedRoot = temporaryRoot("surf-release-worker-changed-");
   try {
@@ -345,7 +427,6 @@ test("upload rejects a prebuilt Worker bundle changed after planning", () => {
     const ops = createWorkerReleaseOperations({
       context: context([], calls),
       predecessorWorkerVersionId: predecessor,
-      workerSecretsFile: "/private/worker.json",
       customOrigin: "https://surf.example",
       workersDevOrigin: "https://surf.example.workers.dev",
       clientDirectory: workerClientDirectory,
@@ -354,7 +435,6 @@ test("upload rejects a prebuilt Worker bundle changed after planning", () => {
       clientOutputIdentity: workerClientOutputIdentity,
       workerBundlePath: changedBundlePath,
       workerRuntimeDigest,
-      narrativeProtocolFingerprint: "d".repeat(64),
       releaseTag: "release-1"
     });
     writeFileSync(changedBundlePath, `${workerBundleContents}// changed\n`, {

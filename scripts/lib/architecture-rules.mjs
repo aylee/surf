@@ -19,10 +19,8 @@ export const architectureRules = [
     // Everything is forecast code unless it is listed here, so a new file is
     // covered the day it is added.
     files:
-      /^(?:packages\/(?!narrative-contracts\/)[^/]+\/src\/|apps\/web\/src\/|apps\/web\/worker\/(?!(?:agents|analysis|brief|narrative|test)\/|index\.ts$))/,
+      /^(?:packages\/[^/]+\/src\/|apps\/web\/src\/|apps\/web\/worker\/(?!test\/))/,
     allowImports: [
-      // The queue only asks whether the optional narrative path is switched on.
-      "../narrative/config",
       // npm's MCP transport, not a model.
       "agents/mcp/server"
     ],

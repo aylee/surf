@@ -60,36 +60,3 @@ export function readStrictDotenvFile(path, label = "Environment file") {
   });
   return parseStrictDotenv(snapshot.contents.toString("utf8"), label);
 }
-
-export function assertSupportedRunnerEnvironment(values) {
-  let targets;
-  try {
-    targets = JSON.parse(values.NARRATIVE_RUNNER_TARGET_MAP_JSON);
-  } catch {
-    throw new Error("attested runner target map is invalid");
-  }
-  if (!targets || typeof targets !== "object" || Array.isArray(targets)) {
-    throw new Error("attested runner target map is invalid");
-  }
-  const tokenNames = new Set();
-  for (const target of Object.values(targets)) {
-    if (!target || typeof target !== "object" || Array.isArray(target)) {
-      throw new Error("attested runner target map is invalid");
-    }
-    const tokenEnv = target.tokenEnv;
-    if (
-      typeof tokenEnv !== "string" ||
-      !/^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*_TOKEN$/.test(tokenEnv) ||
-      tokenEnv.startsWith("NARRATIVE_RUNNER_")
-    ) {
-      throw new Error(`unsupported runner target token environment ${String(tokenEnv)}`);
-    }
-    tokenNames.add(tokenEnv);
-  }
-  for (const name of Object.keys(values)) {
-    if (!name.startsWith("NARRATIVE_RUNNER_") && !tokenNames.has(name)) {
-      throw new Error(`unsupported runner environment setting ${name}`);
-    }
-  }
-  return tokenNames;
-}
