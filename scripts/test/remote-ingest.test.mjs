@@ -173,7 +173,7 @@ function hangingBodyResponse(init = {}) {
   );
 }
 
-async function successfulVersionedDeployAt(startedAt) {
+async function successfulVersionedDeployAt(startedAt, spots = [spot]) {
   let clock = Date.parse(startedAt);
   const delays = [];
   const requests = [];
@@ -204,17 +204,14 @@ async function successfulVersionedDeployAt(startedAt) {
         at: clock,
         authorization: headers.get("Authorization")
       });
-      if (url.pathname === "/api/spots") return versionedJson({ spots: [spot] });
+      if (url.pathname === "/api/spots") return versionedJson({ spots });
       if (url.pathname === "/api/ingest/once" && init.method === "PATCH") {
         return headers.has("Authorization")
           ? acceptedDeployResponse()
           : versionedUnauthorized();
       }
       if (url.pathname === "/api/forecast-readiness") {
-        return readinessResponse(
-          readinessRows([spot], { rowIngestId: workerVersion }),
-          { responseVersion: workerVersion }
-        );
+        return versionedReadinessResponse(spots);
       }
       return new Response("unexpected request", { status: 500 });
     }
@@ -1484,10 +1481,25 @@ test("a stale route probe discards its target-catalog session before authenticat
   ]);
 });
 
-test("the exact target catalog fails fast on non-2xx or invalid schema", async (t) => {
+test("versioned ingest publishes every interval for a catalog larger than the diagnostic limit", async () => {
+  const spots = Array.from({ length: 19 }, (_, index) => ({
+    ...spot,
+    id: `break-${index}`,
+    notes: "x".repeat(1_100)
+  }));
+  assert.ok(Buffer.byteLength(JSON.stringify({ spots })) > 16 * 1024);
+  const { result } = await successfulVersionedDeployAt(requestedAt, spots);
+  assert.equal(result.status, "published");
+  assert.equal(result.authenticatedAttempts, 1);
+  assert.equal(result.spots, 19);
+  assert.equal(result.forecastReadModels, 38);
+});
+
+test("the exact target catalog fails fast on HTTP, size or schema errors", async (t) => {
   const invalidCatalogs = [
     versionedJson({ error: "unavailable" }, { status: 503 }),
     versionedJson({ spots: [] }),
+    versionedJson({ spots: [{ ...spot, notes: "x".repeat(4 * 1024 * 1024) }] }),
     new Response("not-json", {
       headers: {
         "Content-Type": "application/json",
@@ -1516,7 +1528,7 @@ test("the exact target catalog fails fast on non-2xx or invalid schema", async (
             const url = new URL(String(input));
             if (url.pathname === "/api/spots") {
               catalogRequests += 1;
-              return invalidCatalog.clone();
+              return invalidCatalog;
             }
             if (url.pathname === "/api/ingest/once") patchRequests += 1;
             return new Response("unexpected request", { status: 500 });
