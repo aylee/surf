@@ -1,7 +1,7 @@
-import { ChevronDown, Flag, Star } from "lucide-react";
+import { ChevronDown, Star, TriangleAlert } from "lucide-react";
 import type { ApiSpot, CoastWindow } from "@surf/contracts";
 import { cardinalDirection, surfHeightRange } from "../forecast-view";
-import { noticeLabel, tentative, windArrow, zone, type Notice } from "./model";
+import { noticeLabel, surfaceOf, tentative, windArrow, zone, type Notice } from "./model";
 
 export function Arrow({ from }: { from?: number | null }) {
   if (from == null) return null;
@@ -82,9 +82,12 @@ export function Dates({
           title={tentative(i) ? "Tentative forecast" : undefined}
           className={date === d ? "active" : ""}
           aria-pressed={date === d}
+          aria-description={i === 0 && date === d ? "Follow the current hour" : undefined}
           onClick={() => choose(d)}
         >
-          {weekday.format(new Date(d + "T12:00Z"))} <strong>{Number(d.slice(-2))}</strong>
+          {i === 0 ? "Today" : (
+            <>{weekday.format(new Date(d + "T12:00Z"))} <strong>{Number(d.slice(-2))}</strong></>
+          )}
         </button>
       ))}
     </div>
@@ -95,36 +98,35 @@ export function NoticeButton({
   delayed,
   open,
   scope,
+  timing,
 }: {
   scope?: string;
+  timing?: string;
   items: Notice[];
   delayed: boolean;
   open: () => void;
 }) {
   if (!items.length && !delayed) return null;
   const label = noticeLabel(items);
+  const headline = [scope ?? timing, label || "Alert check delayed"].filter(Boolean).join(" · ");
+  const delay = label && delayed ? " · delayed" : "";
   return (
-    <button className="warn" onClick={open}>
-      <Flag size={15} />
-      {items.length ? (
-        <span>
-          {scope && scope + " · "}
-          {label}
-          {!label.includes("NWS") && (
-            <span className="sr">
-              {" "}
-              · {items.length} NWS {items.length === 1 ? "alert" : "alerts"}
-            </span>
-          )}
-          {delayed ? " · delayed" : ""}
-        </span>
-      ) : (
-        (scope ? scope + " · " : "") + "Alert check delayed"
-      )}
+    <button className="weather" aria-haspopup="dialog" title={headline + delay} onClick={open}>
+      <span aria-hidden="true" className="notice-badge">
+        {scope && <span>{scope}{!items.length && " ·"}</span>}
+        {items.length > 0 && <TriangleAlert size={14} />}
+        {items.length ? items.length + (delayed ? " · late" : "") : "NWS late"}
+      </span>
+      <span className="sr">
+        {headline}
+        {label && !label.includes("NWS") &&
+          " · " + items.length + (items.length === 1 ? " NWS alert" : " NWS alerts")}
+        {delay}
+      </span>
     </button>
   );
 }
 export function Condition({ row }: { row?: CoastWindow }) {
-  const condition = row?.surfaceCondition ?? "unknown";
+  const condition = surfaceOf(row);
   return <span className={"condition " + condition}>{condition}</span>;
 }

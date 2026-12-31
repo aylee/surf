@@ -1,39 +1,12 @@
-.overview .when {
-  container-type: inline-size;
-}
-.overview .return-now {
-  margin-left: 0;
-}
-.outlook-toggle {
+.navend .outlook-toggle {
   color: var(--blue);
-  margin-left: auto;
-  min-height: 44px;
   gap: 3px;
-  font-size: var(--forecast-label);
-  font-weight: 500;
-  white-space: nowrap;
 }
 .outlook-toggle[aria-expanded="true"] svg {
   transform: rotate(180deg);
 }
-@container (max-width: 442px) {
-  .when:has(.return-now) .outlook-label {
-    display: none;
-  }
-}
-@container (max-width: 345px) {
-  .when:has(.return-now) .whenDate > span {
-    display: none;
-  }
-  .when:has(.return-now) time {
-    font-size: 1rem;
-  }
-  .when:not(:has(.return-now)) .outlook-label {
-    margin-right: -3px;
-  }
-}
-@container (max-width: 315px) {
-  .when:has(.return-now) .outlook-toggle svg {
+@media (max-width: 365px) {
+  .navend .outlook-toggle svg {
     display: none;
   }
 }

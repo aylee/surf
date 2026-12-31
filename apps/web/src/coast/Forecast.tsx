@@ -40,24 +40,18 @@ export function Forecast({ current, detail, slots, at, now, setAt, evidence, his
   return (
     <>
       <div className="signals">
-        <Charts {...{ current, slots, at, expanded, session }} onSelect={setAt} />
-        {(!day || day.windows.length < slots.length ||
-          day.windows.some((w) => !w.surfaceCondition || w.surfaceCondition === "unknown")) && (
-          <div className="legendrow">
-            <span><i className="unknown" /> Unknown</span>
-          </div>
-        )}
+        <Charts {...{ current, slots, at, expanded, session }} replay={at < floored(now)} onSelect={setAt} />
         {expanded && <PowerNote current={current} at={at} />}
         {at < floored(now) && <p className="caption">{replayNote}</p>}
         <div className="turnhead">
           <h2>
             {station.name.split(",")[0]} {local ? "highs & lows" : "tides"}
           </h2>
-          <span>NOAA · ft MLLW</span>
+          <span>{turns.length ? "NOAA · ft MLLW" : "Unavailable"}</span>
         </div>
-        <div className="events">
-          {turns.length ? (
-            turns.map((e) => (
+        {turns.length > 0 && (
+          <div className="events">
+            {turns.map((e) => (
               <button
                 key={e.eventAt}
                 data-next={e === nextTurn}
@@ -75,7 +69,7 @@ export function Forecast({ current, detail, slots, at, now, setAt, evidence, his
                   setAt(slots.reduce((a, b) => (Math.abs(a - t) <= Math.abs(b - t) ? a : b)));
                   const hour = document.querySelector<HTMLElement>(".scrubber");
                   hour?.focus({ preventScroll: true });
-                  document.querySelector(".overview .when")?.scrollIntoView({
+                  hour?.scrollIntoView({
                     block: "start",
                     behavior: matchMedia("(prefers-reduced-motion: reduce)").matches
                       ? "instant"
@@ -88,11 +82,9 @@ export function Forecast({ current, detail, slots, at, now, setAt, evidence, his
                 </span>
                 <b>{exact(e.eventAt)}</b>
               </button>
-            ))
-          ) : (
-            <span>No {local ? "local " : ""}turns available for this day.</span>
-          )}
-        </div>
+            ))}
+          </div>
+        )}
         <button className="provenance" onClick={evidence}>
           <Info size={16} />
           <span>

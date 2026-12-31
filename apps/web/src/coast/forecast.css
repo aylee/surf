@@ -19,6 +19,7 @@
   grid-row: 1 / span 2;
 }
 .outlook {
+  --day-inset: 3px;
   display: grid;
   grid-auto-flow: column;
   grid-auto-columns: minmax(0, 1fr);
@@ -38,8 +39,9 @@
   font-size: var(--forecast-label);
   border-top: 2px solid transparent;
 }
-.outlook button span {
+.outlook .day-label {
   font-weight: 500;
+  font-variant-numeric: proportional-nums;
 }
 .outlook button em {
   font-style: normal;
@@ -67,7 +69,8 @@
   font-weight: 500;
 }
 .outlook svg {
-  width: 100%;
+  width: calc(100% - 2 * var(--day-inset));
+  align-self: center;
   height: 32px;
   margin-top: 5px;
   fill: #c0d4cf;
@@ -89,21 +92,56 @@
 .outlook button[aria-pressed="true"] .tick {
   fill: #074445;
 }
-.outlook-label {
-  font-weight: 500;
-  font-size: var(--forecast-value);
-  letter-spacing: -0.026em;
-  margin-right: -6px;
-}
-.overview .when {
-  min-height: 48px;
-  margin-bottom: 5px;
-}
-.advisory {
+.day-marks {
   display: flex;
-  min-height: 44px;
   align-items: center;
-  margin: 14px 0 6px;
+  margin: 4px var(--day-inset) 7px;
+  height: 6px;
+}
+.day-marks i {
+  display: flex;
+  /* Keep each hour aligned with the height chart above the marks. */
+  clip-path: inset(0 0.65px round 3px);
+  height: 5px;
+}
+.day-marks i span {
+  flex: 1;
+  background: var(--c);
+}
+.surfacebar i {
+  flex: 1;
+}
+.surfacebar i,
+.surface-key i {
+  height: 4px;
+  background: var(--c);
+}
+:is(.surface-key, .surfacebar) .clean {
+  height: 6px;
+}
+:is(.surface-key, .surfacebar) .fair {
+  height: 5px;
+}
+.surface-hours {
+  color: var(--muted);
+  font-size: var(--forecast-label);
+  margin-bottom: 4px;
+}
+.surface-key {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px 14px;
+  font-size: var(--forecast-label);
+}
+.surface-key span {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  text-transform: capitalize;
+}
+.surface-key i {
+  border-radius: 3px;
+  width: 18px;
 }
 .forecast-tools,
 .display-modes {
@@ -174,40 +212,12 @@
   color: var(--muted);
   text-align: center;
 }
-.advisory button {
-  font-size: var(--forecast-label);
-  font-weight: 500;
-  color: var(--muted);
-  min-height: 44px;
-}
-.advisory .warn,
-.timecontrols .warn {
-  padding: 0 14px;
-  justify-content: start;
-  border: 0;
-  border-left: 2px solid #b37724;
-  border-radius: 0;
-  background: #f9f1df;
-  color: #714311;
-  font-size: var(--forecast-label);
-  font-weight: 500;
-  gap: 9px;
-  min-height: 44px;
-}
-.advisory .warn {
-  width: 100%;
-}
-.advisory .warn:after {
-  content: "›";
-  margin-left: auto;
-  font-size: 1rem;
-}
 .traces {
   position: relative;
   --read: 134px;
-  --axis: 26px;
-  --pad: 12px;
-  padding-right: var(--pad);
+  --axis: 29px;
+  --pad: 40px;
+  padding: var(--axis) var(--pad) 0 0;
   font-variant-numeric: tabular-nums;
 }
 .trace {
@@ -279,21 +289,11 @@
   margin-right: 4px;
 }
 .trackReading .condition {
+  font-size: var(--forecast-value);
+  font-weight: 600;
+  color: var(--tone);
   padding: 0;
   background: none;
-  color: var(--ink);
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-.trackReading .condition:before,
-.legendrow i {
-  content: "";
-  display: inline-block;
-  border-radius: 50%;
-  background: var(--c);
-  width: 7px;
-  height: 7px;
 }
 .plot {
   position: relative;
@@ -311,15 +311,9 @@
   bottom: 0;
   left: 0;
   right: 0;
-  gap: 1px;
   z-index: 1;
+  align-items: end;
   pointer-events: none;
-}
-.surfacebar i {
-  display: block;
-  flex: 1;
-  background: var(--c);
-  height: 4px;
 }
 .winddir {
   position: absolute;
@@ -336,32 +330,60 @@
   background: var(--paper);
   border-radius: 50%;
 }
+.axis-date,
 .timeaxis {
-  position: relative;
-  margin-left: var(--read);
+  position: absolute;
+  inset: 0 var(--pad) auto 0;
+  line-height: var(--axis);
   height: var(--axis);
 }
-.timeaxis,
-.legendrow {
+.axis-date,
+.timeaxis {
   font-size: var(--forecast-detail);
   font-weight: 500;
   color: var(--muted);
 }
-.timeaxis span {
+.axis-date {
+  width: var(--read);
+}
+.timeaxis {
+  margin-left: var(--read);
+  container-type: inline-size;
+}
+.timeaxis span,
+.hour-tag {
   position: absolute;
-  top: 5px;
   transform: translateX(-50%);
 }
-.timeaxis .last {
-  right: 2%;
-  transform: translateX(50%);
+.hour-tag {
+  top: 2px;
+  left: clamp(1em, var(--cursor), 100% - 1em);
+  min-width: 44px;
+  text-align: center;
+  line-height: 23px;
+  font-size: var(--forecast-label);
+  font-weight: 600;
+  background: var(--ink);
+  color: white;
+  border-radius: 4px;
+}
+@container (max-width: 340px) {
+  .timeaxis [data-distance="3"] {
+    display: none;
+  }
+}
+@container (max-width: 220px) {
+  .timeaxis [data-distance="4"],
+  .timeaxis [data-distance="5"] {
+    display: none;
+  }
 }
 .scrubber {
   position: absolute;
   left: var(--read);
   right: var(--pad);
   top: 0;
-  bottom: var(--axis);
+  bottom: 0;
   cursor: ew-resize;
   touch-action: pan-y;
   user-select: none;
@@ -369,7 +391,7 @@
 }
 .scrubber span {
   position: absolute;
-  top: 0;
+  top: calc(var(--axis) - 4px);
   bottom: 0;
   left: var(--cursor);
   transform: translateX(-50%);
@@ -401,19 +423,11 @@
   border-width: 2px;
   box-shadow: 0 0 0 1px #23393835;
 }
-.legendrow,
-.legendrow span,
 .heading,
 .bearings,
 .mapcredit {
   display: flex;
   align-items: center;
-}
-.legendrow {
-  margin: 8px 0;
-}
-.legendrow span {
-  gap: 5px;
 }
 .power .trackReading > small,
 .long-power {
@@ -601,6 +615,9 @@
   justify-content: space-between;
   flex-wrap: wrap;
   padding-top: 15px;
+}
+.turnhead:has(+ .provenance) {
+  padding-bottom: 12px;
 }
 .turnhead h2 {
   font-size: 1rem;
@@ -847,25 +864,30 @@
   }
 }
 @media (max-width: 699px) {
+  .outlook {
+    --day-inset: 1.5px;
+  }
   .outlook button {
     line-height: 1.25;
-    padding: 5px 0 0;
-    align-items: stretch;
+    padding-top: 5px;
     text-align: center;
     gap: 1px;
   }
-  .outlook svg {
-    height: 22px;
-    margin-top: 3px;
+  .outlook button svg {
+    height: 8px;
+    margin-top: 1px;
   }
-  .advisory .warn,
-  .timecontrols .warn {
-    font-size: 0.78rem;
-    padding: 0 10px;
+  .outlook button[aria-pressed="true"] svg {
+    fill: #74a9a3;
+  }
+  .outlook .tick {
+    display: none;
+  }
+  .day-marks {
+    margin-block: 2px 4px;
   }
   .traces {
     --read: 96px;
-    --pad: 10px;
   }
   .trace {
     height: 82px;
@@ -879,16 +901,6 @@
   .winddir svg {
     width: 14px;
     height: 14px;
-  }
-  .legendrow {
-    gap: 10px;
-  }
-  .legendrow span {
-    gap: 4px;
-  }
-  .legendrow i {
-    height: 8px;
-    width: 8px;
   }
   .provenance {
     font-size: 0.8rem;
@@ -926,14 +938,8 @@
   }
 }
 @media (max-width: 370px) {
-  .traces {
-    --read: 87px;
-  }
   .trace {
     height: 78px;
-  }
-  .legendrow {
-    gap: 6px;
   }
   .provenance {
     font-size: 0.72rem;
@@ -1257,7 +1263,6 @@
   }
   .traces {
     --read: 98px;
-    --pad: 8px;
   }
   .context {
     border: none;
@@ -1336,25 +1341,6 @@
   }
 }
 
-.traces {
-  --pad: 40px;
-}
-.timeaxis {
-  margin-bottom: 7px;
-}
-.timeaxis .near {
-  visibility: hidden;
-}
-.hour-tag {
-  position: absolute;
-  top: 2px;
-  padding: 3px 6px;
-  background: var(--ink);
-  color: white;
-  transform: translateX(-50%);
-  border-radius: 3px;
-  font-weight: 600;
-}
 .scale {
   font-weight: 500;
   position: absolute;
@@ -1374,11 +1360,10 @@
   transform: translateY(-50%);
 }
 @media (max-width: 699px) {
-  .timeaxis {
-    margin-bottom: 2px;
-  }
   .signals .turnhead {
-    padding-top: 3px;
+    margin-top: 14px;
+    padding-top: 12px;
+    border-top: 1px solid var(--edge);
   }
   .signals .turnhead h2 {
     font-size: clamp(0.875rem, 4.1vw, 1.05rem);
@@ -1386,15 +1371,9 @@
   .turnhead span {
     font-size: 0.75rem;
   }
-  .traces {
-    --pad: 22px;
-  }
   .scale {
     left: calc(100% + 5px);
     font-size: 0.66rem;
-  }
-  .timeaxis .last {
-    right: 3%;
   }
 }
 
@@ -1515,7 +1494,7 @@
   margin: 7px 0 -9px;
 }
 
-.outlook button span,
+.outlook .day-label,
 .outlook button b {
   padding-left: 16px;
 }
@@ -1536,7 +1515,7 @@
   .trackReading b {
     font-size: 1.8rem;
   }
-  .outlook button span,
+  .outlook .day-label,
   .outlook button b {
     padding-left: 10px;
   }
@@ -1551,17 +1530,12 @@
   .trackReading b {
     font-size: var(--forecast-focus);
   }
-  .outlook button span,
+  .outlook .day-label,
   .outlook button b {
     padding-left: 0;
   }
   .heading .perspective {
     gap: 12px;
-  }
-}
-@media (max-width: 699px) and (max-height: 740px) {
-  .outlook svg {
-    height: 17px;
   }
 }
 @media (max-width: 370px) {
@@ -1613,19 +1587,13 @@
   .traces {
     --pad: 22px;
   }
-  .overview .when {
-    gap: 11px;
-  }
 }
 @media (max-width: 699px) {
   .forecastlayout {
     margin-top: 4px;
   }
-  .overview .advisory {
-    margin: 10px 0 2px;
-  }
   .forecast-tools {
-    margin-bottom: 4px;
+    margin-bottom: 5px;
   }
   .display-modes {
     gap: 16px;
@@ -1633,99 +1601,59 @@
   .swell-toggle {
     gap: 1px;
   }
-  .swell-toggle .power-preview {
-    margin-inline: 5px 0;
-  }
-  .overview .when {
-    gap: 11px;
-    min-height: 44px;
-    margin-bottom: 4px;
-  }
-  .outlook-label {
-    font-size: var(--forecast-label);
-  }
-  .legendrow span {
-    gap: 4px;
-  }
-  .whenDate {
-    white-space: nowrap;
-  }
   .wind-gap {
     font-size: 0.69rem;
   }
 }
 @media (max-width: 380px) {
-  .overview .when {
-    gap: 8px;
-  }
-  .overview .return-now svg,
   .display-modes svg {
     display: none;
   }
   .display-modes {
     gap: 12px;
   }
-  .legendrow span {
-    gap: 3px;
-  }
 }
 @media (max-height: 740px) and (max-width: 699px) {
   .forecastlayout {
     margin-top: 0;
   }
-  .overview .when {
-    margin-bottom: 0;
-  }
-  .overview .advisory {
-    margin: 6px 0 0;
-  }
 }
 
 @container (max-width: 635px) {
-  .outlook button span,
+  .outlook .day-label,
   .outlook button b {
     text-align: center;
     padding-inline: 0;
     white-space: nowrap;
   }
-  .outlook button span {
+  .outlook .day-label {
     font-size: var(--forecast-detail);
   }
   .outlook button b {
     font-size: var(--forecast-value);
   }
 }
+@container (max-width: 390px) {
+  .outlook button[aria-pressed="false"] small {
+    display: none;
+  }
+}
 @container (max-width: 325px) {
+  .outlook button small {
+    word-spacing: -2px;
+  }
   .outlook button b {
     font-size: var(--forecast-label);
     font-variant-numeric: proportional-nums;
   }
 }
-@container (max-width: 348px) {
-  .outlook button em {
-    display: block;
+@container (max-width: 319px) {
+  .outlook .day-label {
+    letter-spacing: -0.03em;
   }
 }
-
 @container (max-width: 525px) {
-  .swell-toggle:has(.power-preview) {
-    display: grid;
-    grid-template-columns: 1fr auto;
-    text-align: right;
-    align-content: center;
-    justify-items: end;
-    gap: 1px 3px;
-    line-height: 1.32;
-  }
   .swell-toggle .power-preview {
-    grid-column: 1 / -1;
-    grid-row: 2;
-    margin: 0;
-    font-size: var(--forecast-detail);
-  }
-}
-@container (max-width: 284px) {
-  .power-preview span {
     display: none;
   }
 }

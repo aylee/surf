@@ -3,8 +3,8 @@ import { useId, useRef, type CSSProperties, type PointerEvent } from "react";
 import type { CoastWindow } from "@surf/contracts";
 import { cardinalDirection } from "../forecast-view";
 import { Arrow, Size, Condition } from "./Controls";
-import { clock, number, tideReference, tides, type Break } from "./model";
-import { hourMs } from "./timetable";
+import { clock, number, surfaceOf, tideReference, tides, type Break } from "./model";
+import { calendarDay, hourMs, zoneOf } from "./timetable";
 import { inSession, type LinkedSession } from "./window-link";
 
 type Sample = [number, number];
@@ -127,10 +127,11 @@ type Props = {
   slots: number[];
   onSelect: (n: number) => void;
   expanded: boolean;
+  replay: boolean;
   session?: LinkedSession;
 };
 
-export function Charts({ current, at, slots, onSelect, expanded, session }: Props) {
+export function Charts({ current, at, slots, onSelect, expanded, session, replay }: Props) {
   const { day, window: selected } = current;
   const windReading = windBearing(current);
   const windInfo = useId();
@@ -156,13 +157,18 @@ export function Charts({ current, at, slots, onSelect, expanded, session }: Prop
     x: number;
     y: number;
     mode: "tap" | "drag" | "scroll";
+    grabbed: number | null;
   } | null>(null);
   function scrub(e: PointerEvent<HTMLDivElement>) {
     const box = e.currentTarget.getBoundingClientRect();
-    choose(Math.floor(((e.clientX - box.left) * count) / box.width));
+    const press = finger.current;
+    const step = box.width / count;
+    if (press?.grabbed != null) choose(press.grabbed + Math.round((e.clientX - press.x) / step));
+    else choose(Math.floor((e.clientX - box.left) / step));
   }
   const ticks = slots.flatMap((t, i) => (i % 3 === 0 && count - i >= 3 ? [{ t, i }] : []));
   const cursor = ((index + 0.5) * 100) / count + "%";
+  const repeated = count === 25 && clock(at) === "1am";
   const maxSwell = Math.max(
     1,
     ...rows.flatMap((r) => [
@@ -385,7 +391,7 @@ export function Charts({ current, at, slots, onSelect, expanded, session }: Prop
               {k === 0 && (
                 <div className="surfacebar">
                   {rows.map((r, i) => (
-                    <i key={i} className={r?.surfaceCondition ?? "unknown"} />
+                    <i key={i} className={surfaceOf(r)} />
                   ))}
                 </div>
               )}
@@ -403,26 +409,32 @@ export function Charts({ current, at, slots, onSelect, expanded, session }: Prop
           </div>
         );
       })}
+      <div className="axis-date">
+        <span>{replay ? "Replay" : calendarDay(at)}</span> · {repeated ? zoneOf(at) : "PT"}
+      </div>
       <div className="timeaxis" aria-hidden="true">
-        {ticks.map(({ i, t }) => (
-          <span
-            key={t}
-            className={(i % 6 ? "minor " : "") + (Math.abs(i - index) <= 2 ? "near" : "")}
-            style={{ left: ((i + 0.5) * 100) / count + "%" }}
-          >
-            {clock(t).slice(0, -1)}
-          </span>
-        ))}
-        {count - index > 3 && <span className="last">11p</span>}
-        <b className="hour-tag" style={{ left: cursor }}>
-          {clock(at).slice(0, -1)}
-        </b>
+        {[...ticks, { t: slots[count - 1]!, i: count - 1 }].map(({ i, t }) => {
+          const distance = Math.abs(i - index);
+          if (distance <= 2) return null;
+          return (
+            <span
+              key={t}
+              className={i % 6 && i !== count - 1 ? "minor" : undefined}
+              data-distance={distance}
+              style={{ left: ((i + 0.5) * 100) / count + "%" }}
+            >
+              {clock(t).slice(0, -1)}
+            </span>
+          );
+        })}
       </div>
       <div
         className="scrubber"
         role="slider"
         aria-label="Forecast hour on charts"
-        aria-valuetext={clock(at, true) + (inSession(session, at) ? ", in shared window" : "")}
+        aria-valuetext={
+          clock(at, true) + ", " + surfaceOf(selected) + (inSession(session, at) ? ", in shared window" : "")
+        }
         aria-describedby={showPower ? windInfo + " " + powerInfo : windInfo}
         aria-valuemin={0}
         aria-valuemax={count - 1}
@@ -449,7 +461,9 @@ export function Charts({ current, at, slots, onSelect, expanded, session }: Prop
           if (finger.current || !e.isPrimary || e.button !== 0) return;
           e.currentTarget.setPointerCapture(e.pointerId);
           const mode = e.pointerType === "mouse" ? "drag" : "tap";
-          finger.current = { id: e.pointerId, x: e.clientX, y: e.clientY, mode };
+          // Drag the label relative to its hour, even where it is inset at midnight.
+          const grabbed = e.target instanceof HTMLTimeElement ? index : null;
+          finger.current = { id: e.pointerId, x: e.clientX, y: e.clientY, mode, grabbed };
           if (mode === "drag") scrub(e);
         }}
         onPointerMove={(e) => {
@@ -475,6 +489,9 @@ export function Charts({ current, at, slots, onSelect, expanded, session }: Prop
           if (finger.current?.id === e.pointerId) finger.current = null;
         }}
       >
+        <time aria-hidden="true" className="hour-tag" dateTime={new Date(at).toISOString()}>
+          {clock(at)}
+        </time>
         <span />
       </div>
     </section>

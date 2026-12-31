@@ -9,6 +9,7 @@ import {
   number,
   source,
   stamp,
+  surfaceOf,
   zone,
   tideReference,
   type Break,
@@ -60,7 +61,7 @@ export function postcard(current: Break, at: number, offline: boolean) {
     at: target.format(at),
     label,
     height: surfHeightRange(w.waveHeightFt),
-    condition: titleCase(w.surfaceCondition),
+    condition: titleCase(surfaceOf(w)),
     confidence: "Confidence " + number(w.confidence) + "/100",
     metrics: [
       [

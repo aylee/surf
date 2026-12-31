@@ -20,6 +20,12 @@ const hourNumber = new Intl.DateTimeFormat("en-US", {
   hour: "2-digit",
   hourCycle: "h23",
 });
+// A surface estimate depends on the wind sample for that exact hour.
+export function surfaceOf(row?: CoastWindow) {
+  return row?.sourceStatus.wind === "fresh" && row.windSpeedKt != null
+    ? (row.surfaceCondition ?? "unknown")
+    : "unknown";
+}
 export const hourOf = (at: number) => Number(hourNumber.format(at));
 export function hoursOf(date: string) {
   let hours = renderedDays.get(date);

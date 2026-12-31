@@ -32,6 +32,7 @@ import {
   number,
   short,
   source,
+  surfaceOf,
   notices,
   tideReference,
   type Break,
@@ -113,7 +114,6 @@ type Props = {
   tentative: boolean;
   picker: ReactNode;
   flags: ReactNode;
-  returnNow?: ReactNode;
 };
 // Use regional geography outside the detailed Bay Area / Santa Cruz shoreline tile.
 function Basemap({
@@ -250,7 +250,7 @@ export function pinLabel(item: Break, layer: Layer) {
   return [
     item.spot.name,
     layer + " " + reading,
-    (w?.surfaceCondition ?? "unknown") + " surface",
+    surfaceOf(w) + " surface",
   ].join(", ");
 }
 function pinReading(item: Break, layer: Layer) {
@@ -285,8 +285,7 @@ const SurfaceSamples = memo(function SurfaceSamples({ day }: { day: Break["day"]
     <span className="day-samples">
       {[8, 12, 16].map((hour) => {
         const row = day?.windows.find((w) => hourOf(Date.parse(w.forecastAt)) === hour);
-        const surface =
-          row?.sourceStatus.wind === "fresh" ? (row.surfaceCondition ?? "unknown") : "unknown";
+        const surface = surfaceOf(row);
         const time = hour === 8 ? "8am" : hour === 12 ? "12pm" : "4pm";
         return (
           <span key={hour} className={surface} title={time + " · " + surface}>
@@ -420,7 +419,6 @@ function CoastMap({
   tentative,
   picker,
   flags,
-  returnNow,
 }: Props & { observing: boolean; modePicker: ReactNode }) {
   const { spot, window: w } = current;
   const wind = windBearing(current);
@@ -608,6 +606,7 @@ function CoastMap({
               </b>
               <Condition row={w} />
               <span>{source(w)}</span>
+              {flags}
             </div>
           </div>
           <div className="spotdata">
@@ -647,7 +646,6 @@ function CoastMap({
                 {w?.tideTrend === "rising" ? "↗" : w?.tideTrend === "falling" ? "↘" : ""}
               </div>
             </div>
-            {flags}
           </div>
           <div className="lochead">
             <h2>
@@ -797,7 +795,7 @@ function CoastMap({
             const { item } = p;
             const buoy = "station" in item;
             const chosen = item.spot.id === (buoy ? active?.stationId : spot.id);
-            const condition = buoy ? "buoy" : (item.window?.surfaceCondition ?? "unknown");
+            const condition = buoy ? "buoy" : surfaceOf(item.window);
             const reserve = small ? 64 : 78;
             const right = width - (p.top < 222 ? reserve : 8);
             // Both columns share a fixed gutter beside the zoom controls.
@@ -865,7 +863,6 @@ function CoastMap({
         <div className="strip" ref={strip}>
           <div className="under">
             {modePicker}
-            {!observing && returnNow}
             {!observing && (
               <label className="map-region">
                 <select

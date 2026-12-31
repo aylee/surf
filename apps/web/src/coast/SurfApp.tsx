@@ -8,10 +8,8 @@ import {
   Info,
   Share,
   ChevronDown,
-  Undo2,
   BookOpen,
   Camera,
-  ChevronRight,
 } from "lucide-react";
 import { SWELL_OUTLOOK_DAYS } from "@surf/contracts";
 import { trackView } from "../telemetry";
@@ -25,7 +23,6 @@ import { Forecast } from "./Forecast";
 import { Outlook } from "./Outlook";
 import { SwellOutlook } from "./SwellOutlook";
 import { artFor } from "./field";
-import { clock } from "./model";
 import { dayLabel, floored } from "./timetable";
 import { SharePanel } from "./SharePanel";
 import { BreakList } from "./BreakList";
@@ -34,6 +31,7 @@ import { Alerts, Evidence, Sheet, useDetail } from "./Evidence";
 import { BreakPicker, Dates, Favorite, NoticeButton } from "./Controls";
 import {
   area,
+  clock,
   resolveBreak,
   forecastDates,
   tentative,
@@ -45,6 +43,7 @@ import {
   hoursOf,
   notices,
   stamp,
+  surfaceOf,
   type Selection,
   type Break,
 } from "./model";
@@ -100,7 +99,7 @@ function isDismissed(key: string) {
   }
 }
 // A copied URL always describes one hour. Only this browser history entry
-// knows whether it came from Now, including after a phone discards the tab.
+// knows whether it follows the clock, including after a phone discards the tab.
 function followsClock(s: Selection) {
   return (
     (history.state?.surfLive === location.search ||
@@ -348,6 +347,16 @@ export function SurfApp() {
         ))}
       </nav>
       <div className="navend">
+        {forecast && current && (
+          <button
+            className="outlook-toggle"
+            aria-expanded={!!choice.outlook}
+            title="Daily swell at the offshore model point"
+            onClick={() => go({ outlook: choice.outlook ? undefined : date })}
+          >
+            {SWELL_OUTLOOK_DAYS}-day swell <ChevronDown size={16} aria-hidden />
+          </button>
+        )}
         <button
           className="replay"
           aria-label="Refresh forecasts"
@@ -368,6 +377,7 @@ export function SurfApp() {
         <button
           className="review"
           aria-label="Sources"
+          title={current?.day?.generatedAt ? "Issued " + stamp(current.day.generatedAt) : undefined}
           onClick={() => show("evidence")}
           disabled={!current}
         >
@@ -430,13 +440,18 @@ export function SurfApp() {
       <Favorite spot={spot} saved={favorites.includes(spot.id)} toggle={toggle} />
     </div>
   );
-  const dates = (
-    <Dates
-      dates={days}
-      date={date}
-      choose={(d) => go({ date: d, at: d === date ? at : moveDay(at, d) })}
-    />
-  );
+  const today = days[0]!;
+  function selectDay(d: string) {
+    // Switching days compares the hour shown on each tile. Select Today
+    // again to leave a pinned forecast or shared window and follow the clock.
+    if (d !== date) {
+      go({ date: d, at: moveDay(at, d) });
+    } else if (d === today) {
+      go({ at: floored(now), unavailable: false, issue: undefined, session: undefined });
+      followClock(true);
+    }
+  }
+  const dates = <Dates dates={days} date={date} choose={selectDay} />;
   const favoritesScope = only && favorites.includes(spot.id);
   const scope =
     tab === "compare"
@@ -453,22 +468,24 @@ export function SurfApp() {
   const subject = row ? list.filter((s) => s.spot.id === row.id) : scope;
   const items = row ? notices(subject, row.t, row.t + 3600000) : count;
   const hourNotices = notices([current], at, at + 3600000);
-  const coverage =
-    tab === "compare"
-      ? favoritesScope
-        ? "Favorites"
-        : "Coast"
-      : (tab !== "table" && tab !== "graph") || !count.length || count.length === hourNotices.length
-        ? ""
+  const timing =
+    !forecast || !count.length || count.length === hourNotices.length
+      ? undefined
+      : !hourNotices.length &&
+          count.every((n) => n.notice.endsAt && Date.parse(n.notice.endsAt) <= at)
+        ? "Earlier"
         : !hourNotices.length &&
-            count.every((n) => n.notice.endsAt && Date.parse(n.notice.endsAt) <= at)
-          ? "Earlier"
-          : !hourNotices.length &&
-              count.every((n) => n.notice.startsAt && Date.parse(n.notice.startsAt) >= at + 3600000)
-            ? "Later"
-            : dayLabel(at);
+            count.every((n) => n.notice.startsAt && Date.parse(n.notice.startsAt) >= at + 3600000)
+          ? "Later"
+          : dayLabel(at);
   const flags = (
-    <NoticeButton items={count} delayed={delayed} scope={coverage} open={() => show("alerts")} />
+    <NoticeButton
+      items={count}
+      delayed={delayed}
+      scope={tab === "compare" ? (favoritesScope ? "Favorites" : "Coast") : undefined}
+      timing={timing}
+      open={() => show("alerts")}
+    />
   );
   const issues = Object.entries(current.window?.sourceStatus ?? {})
     .filter(([, s]) => s === "stale")
@@ -513,57 +530,8 @@ export function SurfApp() {
       )}
     </>
   );
-  const today = days[0]!;
   const guide = () => show("guide");
   const evidence = () => show("evidence");
-  const returnNow = !live && (
-    <button
-      className="return-now"
-      title="Follow the current hour"
-      onClick={(e) => {
-        if (e.detail === 0) {
-          const control =
-            tab === "atlas"
-              ? ".dock input"
-              : tab === "graph" && data && date === today
-                ? ".scrubber"
-                : ".display-modes [aria-pressed=true], .compare .scope button";
-          document.querySelector<HTMLElement>(control)?.focus({ preventScroll: true });
-        }
-        go({
-          date: today,
-          at: floored(now),
-          unavailable: false,
-          issue: undefined,
-          session: undefined,
-        });
-        followClock(true);
-      }}
-    >
-      <Undo2 size={15} /> Now
-    </button>
-  );
-  const time = (
-    <div className="when">
-      {forecast && <span className="outlook-label">Surf at</span>}
-      <time dateTime={new Date(at).toISOString()}>{clock(at, slots.length > 24)}</time>
-      <span className="whenDate">
-        {at < floored(now) ? "Replay" : date === today ? "Today" : dayLabel(at)}
-        {slots.length <= 24 && <span> · PT</span>}
-      </span>
-      {returnNow}
-      {forecast && (
-        <button
-          className="outlook-toggle"
-          aria-expanded={!!choice.outlook}
-          title="Daily swell at the offshore model point"
-          onClick={() => go({ outlook: choice.outlook ? undefined : date })}
-        >
-          {SWELL_OUTLOOK_DAYS}-day swell <ChevronDown size={16} aria-hidden />
-        </button>
-      )}
-    </div>
-  );
   const alerts = (b: Break, t: number) => show({ id: b.spot.id, t });
   return (
     <>
@@ -591,7 +559,6 @@ export function SurfApp() {
                 tentative: tentative(days.indexOf(date)),
                 refresh,
                 now,
-                returnNow,
               }}
             />
           </Suspense>
@@ -599,7 +566,7 @@ export function SurfApp() {
           <div className={"shell page-" + tab}>
             {forecast ? (
               <>
-                <div className="mast">
+                <div className={"mast " + surfaceOf(current.window)}>
                   <button
                     type="button"
                     className="print"
@@ -639,47 +606,36 @@ export function SurfApp() {
                   </button>
                   <div className="mastactions">
                     <span className="eyebrow">{area(spot)}</span>
-                    <button className="openGuide" onClick={guide}>
-                      <BookOpen size={16} /> Field guide
+                    <button className="openGuide" title="Field guide" aria-label="Field guide" onClick={guide}>
+                      <BookOpen size={16} /> <span>Field guide</span>
                     </button>
                     {spot.id === "cowells" && (
                       <button className="beachcam" onClick={() => show("camera")}>
                         <Camera size={16} /> Beach cam
                       </button>
                     )}
+                    {data && flags}
                   </div>
                   {picker}
                 </div>
                 <div className="forecastlayout">
                   <div className="overview">
-                    {time}
                     <Outlook
-                      {...{ days, date, at, current }}
+                      {...{ days, date, at, current, now }}
                       detail={detail ?? lastOutlook}
-                      select={(date, at) => go({ date, at })}
+                      select={selectDay}
                     />
                     {outlookRetry && (
                       <button className="outlookRetry" onClick={reload}>
                         {previous ? "Couldn’t recheck outlook" : "Other days unavailable"} · Retry
                       </button>
                     )}
-                    <div className="advisory">
-                      {!data ? (
-                        <span role="status" className="day-load">
-                          {loadingDay ? "Loading forecast…" : ""}
-                          {lastOutlook && " Previous outlook shown."}
-                        </span>
-                      ) : count.length || delayed ? (
-                        flags
-                      ) : (
-                        <button onClick={evidence}>
-                          {day?.generatedAt
-                            ? "Issued " + stamp(day.generatedAt)
-                            : "Checking forecast…"}{" "}
-                          <ChevronRight size={14} />
-                        </button>
-                      )}
-                    </div>
+                    {!data && (
+                      <div role="status" className="day-load">
+                        {loadingDay ? "Loading forecast…" : ""}
+                        {lastOutlook && " Previous outlook shown · " + clock(at, true)}
+                      </div>
+                    )}
                     {choice.outlook && choice.spot === spot.id && (
                       <SwellOutlook
                         key={today}
@@ -767,8 +723,14 @@ export function SurfApp() {
                 </div>
                 {tentative(days.indexOf(date)) && <p className="outlook-coverage">Tentative forecast</p>}
                 <div className="timecontrols">
-                  {time}
-                  <div className="tableflags">{flags}</div>
+                  <div className="when">
+                    <time dateTime={new Date(at).toISOString()}>{clock(at, slots.length > 24)}</time>
+                    <span className="whenDate">
+                      {at < floored(now) ? "Replay" : date === today ? "Today" : dayLabel(at)}
+                      {slots.length <= 24 && <span> · PT</span>}
+                    </span>
+                  </div>
+                  {flags}
                 </div>
                 <Compare
                   memory={comparison}
