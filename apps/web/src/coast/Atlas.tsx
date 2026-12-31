@@ -429,6 +429,7 @@ function CoastMap({
   const pinBounds = measured ?? { minTop: 94, bottom: 201 };
   const [size, setSize] = useState({ width: 840, height: 740 });
   const [region, setRegion] = useState<Region>(() => regionFor(current));
+  const [focus, setFocus] = useState<Position>();
   const [offset, setOffset] = useState<Position>([0, 0]);
   const [zoom, setZoom] = useState(1);
   const [only, setOnly] = useState(false);
@@ -456,6 +457,7 @@ function CoastMap({
     if (drag.current?.id === e.pointerId) drag.current = null;
   }
   useLayoutEffect(() => {
+    setFocus(undefined);
     setOffset([0, 0]);
     setZoom(1);
   }, [observing]);
@@ -481,15 +483,16 @@ function CoastMap({
   const centerY = measured ? measured.minTop + available / 2 : (height - (small ? 97 : 115)) / 2;
   const scale =
     Math.max(observing ? 0.003 : 0.02, Math.min(available / centre.h, width / centre.w)) * zoom;
-  const x = width * 0.51 - centre.x * scale + offset[0],
-    y = centerY - centre.y * scale + offset[1];
+  const [cx, cy] = focus ?? [centre.x, centre.y];
+  const x = width * (focus ? 0.5 : 0.51) - cx * scale + offset[0],
+    y = centerY - cy * scale + offset[1];
   const wide =
     observing ||
     x > 14000 * scale ||
     width - x > 20000 * scale ||
     y > 10000 * scale ||
     height - y > 15000 * scale;
-  // Invert the local viewport for the initial camera and region presets only.
+  // The local map and MapKit share a viewport, including the space above the dock.
   const apple = useAppleMap(
     locations,
     {
@@ -508,7 +511,7 @@ function CoastMap({
   // Fit each mode once. Changing dock height must not erase a user's pan or zoom.
   useLayoutEffect(() => {
     apple.camera.current?.reset();
-  }, [region, offset, measured?.buoys]);
+  }, [region, focus, offset, measured?.buoys]);
   // Controls follow the window breakpoint, while a sidebar can make the map much narrower.
   const hasApple = !!apple.points;
   useLayoutEffect(() => {
@@ -562,11 +565,17 @@ function CoastMap({
       if (target) pick(target.spot.id);
     }
   }
-  function reset(next: Region, keepFavorites = false) {
+  function reset(next: Region, keepFavorites = false, center?: Position) {
     setRegion(next);
+    setFocus(center);
     setOffset([0, 0]);
-    setZoom(1);
+    // Show nearby breaks without fitting the entire region again.
+    setZoom(center ? 4 : 1);
     if (!keepFavorites) setOnly(false);
+  }
+  function centerSelected() {
+    const { lat, lon } = mapPin(spot);
+    reset(regionFor(current), favorites.includes(spot.id), project(lon, lat));
   }
   function selectRow(item: Break) {
     const next = regionFor(item);
@@ -582,6 +591,7 @@ function CoastMap({
   const visible = only
     ? list.filter(({ spot }) => favorites.includes(spot.id))
     : pins.flatMap(({ item }) => ("station" in item ? [] : [item]));
+  const focusedPin = focus && pins.find((p) => p.item.spot.id === spot.id);
   const selection = slots.indexOf(at);
   return (
     <div className="atlas">
@@ -675,7 +685,7 @@ function CoastMap({
             {!visible.length && (
               <p className="empty">
                 No {only ? "favorite " : ""}breaks in view.{" "}
-                <button onClick={() => reset(regionFor(current))}>Recenter</button>
+                <button onClick={centerSelected}>Recenter</button>
               </p>
             )}
           </div>
@@ -741,7 +751,7 @@ function CoastMap({
           </button>
           <button
             aria-label={observing ? "Show all buoys" : "Center selected break"}
-            onClick={() => (observing ? reset(region, true) : reset(regionFor(current)))}
+            onClick={observing ? () => reset(region, true) : centerSelected}
           >
             <LocateFixed size={21} />
           </button>
@@ -798,7 +808,13 @@ function CoastMap({
             const chosen = item.spot.id === (buoy ? active?.stationId : spot.id);
             const condition = buoy ? "buoy" : surfaceOf(item.window);
             const reserve = small ? 64 : 78;
-            const right = width - (p.top < 222 ? reserve : 8);
+            // A long swell label or a neighboring break can otherwise hide the centered dot.
+            const clearPin =
+              focusedPin && columns === 1 && Math.abs(p.top - focusedPin.y) < labelHeight / 2 + 9;
+            const right = Math.min(
+              width - (p.top < 222 ? reserve : 8),
+              clearPin ? focusedPin.x - 12 : width,
+            );
             // Both columns share a fixed gutter beside the zoom controls.
             const column = Math.min(small ? 141 : 194, (width - reserve - 20) / 2);
             const onRight = columns === 2 && i % 2 === 1;

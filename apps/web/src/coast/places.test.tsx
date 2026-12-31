@@ -112,7 +112,9 @@ it("keeps the Bolinas area pin on the ocean side of Wharf/Brighton without movin
   expect(catalogPoint(spot)).toBeNull();
   expect(spot).toMatchObject({ lat: 37.909, lon: -122.687 });
   for (const { spot: other } of list)
-    if (other.id !== spot.id) expect(mapPin(other)).toBe(other);
+    if (other.id !== spot.id) expect(mapPin(other)).toMatchObject({ lat: other.lat, lon: other.lon });
+  const alternate = { ...spot, lon: -122.69 };
+  expect(mapPin(alternate)).toMatchObject({ lat: alternate.lat, lon: alternate.lon });
 });
 
 it("shows the same Bolinas pin in the guide, relief and Apple Maps without a model point", async () => {
@@ -577,6 +579,31 @@ it("preserves the surface color on the selected pin", () => {
   expect(getComputedStyle(dot).getPropertyValue("--c")).toBeTruthy();
   expect(getComputedStyle(dot).backgroundColor).toBe(getComputedStyle(other).backgroundColor);
 });
+it("centers the selected break above the hour controls after a pan", () => {
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(0, 0, 390, 545),
+  );
+  const { container } = render(<MapTest />);
+  const rows = within(container.querySelector<HTMLElement>(".loclist")!);
+  fireEvent.click(rows.getByText(site("bolinas").spot.name));
+  const chosen = () => container.querySelector<HTMLElement>(".pin.chosen")!;
+  const pin = () => chosen().previousElementSibling!.querySelector("circle")!;
+  const center = () => fireEvent.click(screen.getByLabelText("Center selected break"));
+  center();
+  expect(chosen().getAttribute("aria-label")).toContain("Bolinas");
+  fireEvent.click(screen.getByRole("button", { name: "Swell" }));
+  expect(parseFloat(chosen().style.left) + 141).toBeLessThan(195 - 6);
+  expect(Number(pin().getAttribute("cx"))).toBeCloseTo(195);
+  expect(Number(pin().getAttribute("cy"))).toBeCloseTo(224);
+  fireEvent.keyDown(screen.getByLabelText("Coastal forecast map"), { key: "ArrowRight" });
+  expect(Number(pin().getAttribute("cx"))).toBeCloseTo(130);
+  center();
+  expect(Number(pin().getAttribute("cx"))).toBeCloseTo(195);
+  fireEvent.change(screen.getByLabelText("Map region"), { target: { value: "Santa Cruz" } });
+  expect(chosen().getAttribute("aria-label")).toContain("Cowell's");
+  expect(screen.getByRole("button", { name: /Steamer Lane, Swell/ })).toBeTruthy();
+});
+
 it("keeps a single drag owner on the fallback map", () => {
   const { container } = render(<MapTest />);
   const touch = touches(screen.getByLabelText("Coastal forecast map"));
