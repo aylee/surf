@@ -10,11 +10,12 @@ type Props = {
   layer: Layer;
   initial: number;
   floor: boolean;
+  area?: Pick<SamplePoint, "east" | "north">;
   point?: SamplePoint;
   fallback: () => void;
 };
 
-export function TerrainView({ grid, layer, initial, floor, point, fallback }: Props) {
+export function TerrainView({ grid, area, layer, initial, floor, point, fallback }: Props) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const [paused, pause] = useState(
     () => window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? true,
@@ -118,7 +119,8 @@ export function TerrainView({ grid, layer, initial, floor, point, fallback }: Pr
   }
   const pin = selection === "sample" && !point ? null : selection;
   const target = pin === "sample" ? point : undefined;
-  const place = pin && project(grid, pose, vertical, floor, target?.east, target?.north);
+  const location = target ?? area;
+  const place = pin && project(grid, pose, vertical, floor, location?.east, location?.north);
   const outside = place && (place.left < 0 || place.left > 100 || place.top < 0 || place.top > 100);
   const rad = (pose.bearing * Math.PI) / 180;
   const north =

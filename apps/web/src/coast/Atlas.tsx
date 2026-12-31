@@ -43,7 +43,7 @@ import { OceanChart } from "./OceanChart";
 import { regionalLand } from "./regional-land";
 import { labels, parks, roads } from "./geography";
 import { artFor } from "./field";
-import { windBearing } from "./point";
+import { mapPin, windBearing } from "./point";
 import { useAppleMap } from "./apple-map";
 
 type Position = [number, number];
@@ -528,7 +528,8 @@ function CoastMap({
     .map((item) => {
       const point = apple.points?.get(item.spot.id);
       if (point) return { item, ...point, top: 0 };
-      const [px, py] = project(item.spot.lon, item.spot.lat);
+      const { lat, lon } = mapPin(item.spot);
+      const [px, py] = project(lon, lat);
       return { item, x: x + px * scale, y: y + py * scale, top: 0 };
     })
     .filter(

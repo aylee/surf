@@ -16,9 +16,9 @@ import { History } from "./History";
 import { Similar } from "./Similar";
 import { TerrainView } from "./TerrainView";
 import { coastAt, hoursOf } from "./model";
-import { samplePoint } from "./point";
-import { decodeGrid } from "./relief";
-import { elevationAt } from "./terrain";
+import { catalogPoint, mapPin, offsetFrom, samplePoint } from "./point";
+import { decodeGrid, edge, shadeRelief } from "./relief";
+import { elevationAt, project } from "./terrain";
 
 vi.mock("./apple-map", () => ({
   useAppleMap: () => ({ camera: { current: null }, host: { current: null } }),
@@ -96,7 +96,26 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it("opens the field guide when no historical point exists, even with an archive link", () => {
+it("keeps the Bolinas area pin on the ocean side of Wharf/Brighton without moving the forecast", () => {
+  const { spot } = site("bolinas");
+  const { east, north } = offsetFrom(spot, mapPin(spot));
+  const grid = decodeGrid(Uint8Array.from(bytes(spot.id)).buffer);
+  expect(elevationAt(grid, 0, 0)).toBeGreaterThan(0);
+  expect(elevationAt(grid, east, north)).toBeLessThan(0);
+  // Open water due south, not an inland low point or the lagoon.
+  const column = Math.round((edge - 1) / 2 + east / 20);
+  for (let y = Math.round((edge - 1) / 2 - north / 20); y < edge; y++)
+    expect(grid[y * edge + column]).toBeLessThan(0);
+  const image = shadeRelief(grid, 80, east, north);
+  const center = 4 * (40 * 80 + 40);
+  expect(image[center + 2]).toBeGreaterThan(image[center]!);
+  expect(catalogPoint(spot)).toBeNull();
+  expect(spot).toMatchObject({ lat: 37.909, lon: -122.687 });
+  for (const { spot: other } of list)
+    if (other.id !== spot.id) expect(mapPin(other)).toBe(other);
+});
+
+it("shows the same Bolinas pin in the guide, relief and Apple Maps without a model point", async () => {
   render(
     <Guide
       current={site("bolinas")}
@@ -110,6 +129,17 @@ it("opens the field guide when no historical point exists, even with an archive 
   );
   expect(screen.getByRole("heading", { name: "Reading the break" })).toBeTruthy();
   expect(screen.queryByText("Loading wave history…")).toBeNull();
+  const link = screen.getByRole("link", { name: /Apple Maps/ }) as HTMLAnchorElement;
+  expect(new URL(link.href).searchParams.get("ll")).toBe("37.903,-122.685");
+  expect(screen.getByText(/37\.9030° N, 122\.6850° W/)).toBeTruthy();
+  const marker = (await screen.findByText("Area")).parentElement!;
+  const grid = decodeGrid(Uint8Array.from(bytes("bolinas")).buffer);
+  const spot = site("bolinas").spot;
+  const { east, north } = offsetFrom(spot, mapPin(spot));
+  const projected = project(grid, { bearing: 137, tilt: 36, zoom: 1 }, 4, false, east, north)!;
+  expect(parseFloat(marker.style.left)).toBeCloseTo(projected.left);
+  expect(parseFloat(marker.style.top)).toBeCloseTo(projected.top);
+  expect(screen.queryByRole("button", { name: /CDIP/ })).toBeNull();
 });
 
 function touches(element: HTMLElement) {

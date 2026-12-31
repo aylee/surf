@@ -1,6 +1,6 @@
 import { lazy, Suspense, useRef, useState } from "react";
 import { morningAnchor } from "@surf/forecast-core";
-import { catalogPoint, samplePoint } from "./point";
+import { catalogPoint, mapPin, samplePoint } from "./point";
 import type { ApiSpot, ForecastResponse } from "@surf/contracts";
 import { CoastView } from "./CoastView";
 import { ExternalLink } from "lucide-react";
@@ -39,6 +39,7 @@ export function Guide({
       Number(new Intl.DateTimeFormat("en-US", { month: "numeric", timeZone: zone }).format(at)) - 1,
   );
   const note = noteFor(spot);
+  const pin = mapPin(spot);
   const model = detail?.spot.id === spot.id ? modelAt(detail, at) : undefined;
   const canExplore = Boolean(catalogPoint(spot));
   const anchor = section === "similar" && canExplore ? morningAnchor(spot.id, at, w, model) : null;
@@ -125,7 +126,7 @@ export function Guide({
               </a>
             </div>
             <p>
-              Forecast area · {spot.lat.toFixed(4)}° N, {Math.abs(spot.lon).toFixed(4)}° W. The area
+              Forecast area · {pin.lat.toFixed(4)}° N, {Math.abs(pin.lon).toFixed(4)}° W. The area
               pin is approximate. Surf peaks and entry points vary.
             </p>
           </>

@@ -22,13 +22,16 @@ export function sample(grid: Float32Array, x: number, y: number) {
   return n * (1 - fy) + s * fy;
 }
 const mix = (a: number, b: number, f: number) => a + (b - a) * Math.min(1, Math.max(0, f));
-export function shadeRelief(grid: Float32Array, size: number) {
+export function shadeRelief(grid: Float32Array, size: number, east = 0, north = 0) {
   const pixels = new Uint8ClampedArray(size * size * 4);
-  const step = (edge - 3) / size;
+  // Crop around the area pin, reserving one sample for the slope on each side.
+  const shiftX = east / 20, shiftY = -north / 20;
+  const margin = 1 + Math.max(Math.abs(shiftX), Math.abs(shiftY));
+  const step = (edge - 1 - 2 * margin) / size;
   for (let j = 0; j < size; j++) {
     for (let i = 0; i < size; i++) {
-      const x = 1 + i * step,
-        y = 1 + j * step;
+      const x = margin + shiftX + i * step,
+        y = margin + shiftY + j * step;
       const z = sample(grid, x, y);
       const dx = (sample(grid, x + 1, y) - sample(grid, x - 1, y)) / 40;
       const dy = (sample(grid, x, y + 1) - sample(grid, x, y - 1)) / 40;
