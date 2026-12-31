@@ -1,5 +1,6 @@
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import config from "./mapkit-config.json";
+import { mapPin } from "./point";
 
 declare const __SURF_MAPKIT_DOMAIN__: string | undefined;
 declare const __SURF_MAPKIT_TOKEN__: string | undefined;
@@ -128,7 +129,8 @@ export function useAppleMap(
     const { left, top } = element.getBoundingClientRect();
     const projected = new Map<string, Point>();
     for (const { spot } of list) {
-      const point = map.convertCoordinateToPointOnPage({ latitude: spot.lat, longitude: spot.lon });
+      const { lat, lon } = mapPin(spot);
+      const point = map.convertCoordinateToPointOnPage({ latitude: lat, longitude: lon });
       const x = point.x - left - window.scrollX;
       const y = point.y - top - window.scrollY;
       if (!Number.isFinite(x) || !Number.isFinite(y)) throw new Error("Invalid map position");

@@ -9,10 +9,29 @@ export function windBearing({ spot, window: w }: Pick<Break, "spot" | "window">)
   return { from, calm, label: calm ? "Calm" : cardinalDirection(from) };
 }
 
-export function catalogProfile(spot: ApiSpot) {
+type Location = Pick<ApiSpot, "lat" | "lon">;
+type NamedLocation = Location & Pick<ApiSpot, "id">;
+
+export function catalogProfile(spot: NamedLocation) {
   if (!isNorcalSpotId(spot.id)) return;
   const catalog = getSpotProfile(spot.id);
   if (catalog.lat === spot.lat && catalog.lon === spot.lon) return catalog;
+}
+
+// The catalog and NOAA tile origin are in town. Place the area pin off
+// Wharf/Brighton, without moving the forecast inputs or implying a model point.
+export function mapPin(spot: NamedLocation): Location {
+  if (spot.id === "bolinas" && catalogProfile(spot)) return { lat: 37.903, lon: -122.685 };
+  return spot;
+}
+
+const rad = Math.PI / 180;
+export function offsetFrom(origin: Location, point: Location) {
+  // Local tangent plane at the NOAA tile origin.
+  return {
+    east: (point.lon - origin.lon) * 111320 * Math.cos(rad * origin.lat),
+    north: (point.lat - origin.lat) * 111000,
+  };
 }
 
 export function catalogPoint(spot: ApiSpot) {
@@ -28,12 +47,8 @@ export function samplePoint(spot: ApiSpot, evidence?: WaveProvenance | null) {
     (evidence.pointRelationship && evidence.pointRelationship !== point.relationship)
   )
     return;
-  // Local tangent plane at the forecast pin. Rounding exceeds the projection
-  // difference over the 5 km tile. Keep catalog water depth separate from the DEM.
-  const rad = Math.PI / 180;
-  const latitude = rad * spot.lat;
-  const east = (point.lon - spot.lon) * 111320 * Math.cos(latitude);
-  const north = (point.lat - spot.lat) * 111000;
+  // Keep catalog water depth separate from the DEM.
+  const { east, north } = offsetFrom(spot, point);
   const distance = Math.round(Math.hypot(east, north) / 10) * 10;
   const fromPin = cardinalDirection(Math.atan2(east, north) / rad);
   return {

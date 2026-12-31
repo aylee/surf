@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Box, ChevronRight, Map as MapIcon } from "lucide-react";
-import { windBearing, type SamplePoint } from "./point";
+import { mapPin, offsetFrom, windBearing, type SamplePoint } from "./point";
 import { elevationAt } from "./terrain";
 import { TerrainView } from "./TerrainView";
 import { cardinalDirection } from "../forecast-view";
@@ -29,14 +29,16 @@ export function useGrid(id: string) {
   }, [id]);
   return grid;
 }
-function ReliefMap({ grid }: { grid: Float32Array }) {
+function ReliefMap({ grid, east, north }: { grid: Float32Array; east: number; north: number }) {
   const ref = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
     const canvas = ref.current;
     if (!canvas) return;
     const ctx = canvas.getContext("2d");
-    if (ctx) ctx.putImageData(new ImageData(shadeRelief(grid, 768), 768, 768), 0, 0);
-  }, [grid]);
+    if (!ctx) return;
+    const pixels = shadeRelief(grid, canvas.width, east, north);
+    ctx.putImageData(new ImageData(pixels, canvas.width, canvas.height), 0, 0);
+  }, [grid, east, north]);
   return (
     <canvas ref={ref} width="768" height="768" aria-label="Coastal terrain and seabed, north up" />
   );
@@ -141,12 +143,14 @@ function Place({ current, at, atlas, setAt, point, explore = false }: Props) {
           : spot.shoreNormalDeg < 184
             ? 139
             : 223;
+  const pin = mapPin(spot);
+  const area = offsetFrom(spot, pin);
   const list = useMemo(() => [current], [current]);
   const [local, setLocal] = useState(false);
   const apple = useAppleMap(
     list,
     {
-      center: { latitude: spot.lat, longitude: spot.lon },
+      center: { latitude: pin.lat, longitude: pin.lon },
       span: { latitudeDelta: 0.016, longitudeDelta: 0.021 },
     },
     400,
@@ -173,7 +177,7 @@ function Place({ current, at, atlas, setAt, point, explore = false }: Props) {
         </div>
       </div>
       <div className="coast-picture" hidden={mode3d} data-apple={satellite}>
-        {grid && !satellite && <ReliefMap grid={grid} />}
+        {grid && !satellite && <ReliefMap grid={grid} {...area} />}
         <div className="sat" ref={apple.host} />
         <Bearing peak={w?.primaryDirectionDeg} wind={wind} />
       </div>
@@ -181,7 +185,7 @@ function Place({ current, at, atlas, setAt, point, explore = false }: Props) {
         <>
           <TerrainView
             point={marker}
-            {...{ grid, layer, initial, floor: bottom, fallback: unsupported }}
+            {...{ grid, area, layer, initial, floor: bottom, fallback: unsupported }}
           />
           {point && (
             <p className="pointinfo">

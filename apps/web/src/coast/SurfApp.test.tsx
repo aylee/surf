@@ -1787,7 +1787,9 @@ describe("Optional Apple basemap", () => {
     const project = vi.fn(() => ({ x: 465 + shift, y: 316 }));
     const maps: MockMap[] = [];
     class MockMap extends EventTarget {
-      constructor(host: HTMLElement, options: { region: { center: { latitude: number } } }) {
+      constructor(host: HTMLElement, options: {
+        region: { center: { latitude: number; longitude: number }; span: { latitudeDelta: number } };
+      }) {
         super();
         this.region = options.region;
         host.textContent = "Mock legal links";
@@ -1864,6 +1866,8 @@ describe("Optional Apple basemap", () => {
     expect(map.region.center.latitude).toBeLessThan(37);
     fireEvent.click(screen.getByLabelText("Center selected break"));
     expect(map.region.center.latitude).toBeGreaterThan(37);
+    expect(map.region.center.longitude).toBeCloseTo(catalog.spots[1]!.lon, 6);
+    expect(map.region.span.latitudeDelta).toBeLessThan(0.2);
     fireEvent.click(screen.getAllByLabelText("Favorite Ocean Beach Central")[0]!);
     fireEvent.click(screen.getByText("Favorites"));
     fireEvent.click(screen.getByText("Swell"));
@@ -1933,7 +1937,7 @@ describe("Optional Apple basemap", () => {
     fireEvent.click(screen.getByRole("button", { name: /46026, Waves/ }));
     expect(selected()).toContain("46026, Waves 6 ft");
     // The user pans into the bay, then picks a wave-only buoy with a shorter dock.
-    const panned = { center: { latitude: 37.741 } };
+    const panned = { ...map.region, center: { ...map.region.center, latitude: 37.741 } };
     map.region = panned;
     dockTop += 18;
     fireEvent.click(screen.getByRole("button", { name: /46237, Waves/ }));

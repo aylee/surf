@@ -23,6 +23,7 @@ import { Forecast } from "./Forecast";
 import { Outlook } from "./Outlook";
 import { SwellOutlook } from "./SwellOutlook";
 import { artFor } from "./field";
+import { mapPin } from "./point";
 import { dayLabel, floored } from "./timetable";
 import { SharePanel } from "./SharePanel";
 import { BreakList } from "./BreakList";
@@ -431,6 +432,7 @@ export function SurfApp() {
       </>
     );
   const { spot, day } = current;
+  const pin = mapPin(spot);
 
   const setAt = (at: number) => go({ at });
   const pick = (spot: string) => go({ spot }, true);
@@ -599,7 +601,7 @@ export function SurfApp() {
                       </text>
                       <text>
                         <textPath href="#stamp-position" startOffset="50%">
-                          {Math.abs(spot.lat).toFixed(2)}° N · {Math.abs(spot.lon).toFixed(2)}° W
+                          {Math.abs(pin.lat).toFixed(2)}° N · {Math.abs(pin.lon).toFixed(2)}° W
                         </textPath>
                       </text>
                     </svg>
