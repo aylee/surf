@@ -101,13 +101,6 @@ table small,
 .surftd.fair::before {
   height: 25px;
 }
-.surftd > small:not(.sr) {
-  display: block;
-  margin-top: 2px;
-  color: var(--tone);
-  font-weight: 600;
-  text-transform: capitalize;
-}
 .swell {
   white-space: nowrap;
 }

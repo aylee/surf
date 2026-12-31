@@ -250,7 +250,7 @@ export function Table({
                       <b>
                         {w?.waveHeightFt == null ? "—" : surfHeightRange(w.waveHeightFt).replace(" ft", "")}
                       </b>
-                      <small className={t === at ? undefined : "sr"}>{w ? surface : "Missing"}</small>
+                      <small className="sr">{w ? surface : "Missing"}</small>
                     </div>
                   </td>
                   <td>

@@ -378,7 +378,7 @@ describe("One clock across surfaces", () => {
     fireEvent.click(clean);
     expect(clean.getAttribute("aria-pressed")).toBe("true");
     expect(container.querySelector("tr.on time")?.getAttribute("datetime")).toBe(iso(0));
-    expect(container.querySelector("tr.on .surftd > small")?.textContent).toBe("clean");
+    expect(container.querySelector("tr.on .surftd.clean > .sr")?.textContent).toBe("clean");
     expect(tile.querySelector("b")?.textContent).toBe("10+ ft");
     expect(container.querySelector(".rowdetail time")?.textContent).toBe("10am");
     fireEvent.click(screen.getByRole("button", { name: "Graph" }));
@@ -390,6 +390,7 @@ describe("One clock across surfaces", () => {
     expect(container.querySelector(".trackReading .condition")?.textContent).toBe("choppy");
     fireEvent.click(screen.getByRole("button", { name: "Table" }));
     expect(container.querySelector("tr.on time")?.textContent).toBe("11am");
+    expect(container.querySelector("tr.on .surftd.choppy > .sr")?.textContent).toBe("choppy");
     expect(screen.queryByRole("button", { name: "Now" })).toBeNull();
   });
 
@@ -416,7 +417,7 @@ describe("One clock across surfaces", () => {
     ]);
     expect(container.querySelector(".outlook button")?.getAttribute("aria-description"))
       .toContain("7–9am clean, 9–11am fair, 11am–1pm clean, 1–4pm fair, 4–5pm unknown");
-    expect(container.querySelectorAll(".surftd > small:not(.sr)")).toHaveLength(1);
+    expect(container.querySelectorAll(".surftd > .sr")).toHaveLength(hours().length);
     fireEvent.click(screen.getByRole("button", { name: "12pm" }));
     expect(hours()).toContain("7am");
     expect(hours()).not.toContain("8am");
