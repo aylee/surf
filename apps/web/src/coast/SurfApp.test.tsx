@@ -1937,7 +1937,7 @@ describe("Optional Apple basemap", () => {
     fireEvent.click(screen.getByRole("button", { name: /46026, Waves/ }));
     expect(selected()).toContain("46026, Waves 6 ft");
     // The user pans into the bay, then picks a wave-only buoy with a shorter dock.
-    const panned = { center: { latitude: 37.741 } };
+    const panned = { ...map.region, center: { ...map.region.center, latitude: 37.741 } };
     map.region = panned;
     dockTop += 18;
     fireEvent.click(screen.getByRole("button", { name: /46237, Waves/ }));
