@@ -1,7 +1,7 @@
 # Runtime operations
 
-Use `pnpm release:prod` only on operator-managed instances. For Workers
-Builds, follow [release recovery](production-releases.md#recover-a-builds-release).
+Use `pnpm release:prod` only on operator-managed instances. For GitHub
+Actions, follow [release recovery](production-releases.md#recover-a-github-actions-release).
 
 Run every command from the repository root. `pnpm wrangler -- ...` and
 `pnpm ops:status` need `SURF_WRANGLER_CONFIG` and `SURF_WRANGLER_CONFIG_SHA256`,

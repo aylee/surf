@@ -1,8 +1,8 @@
 # Production releases
 
 Choose one publisher per instance. Existing operator-managed instances use
-`pnpm release:prod`. After an explicit cutover, Cloudflare Workers Builds
-publishes compatible merges on `main` via `pnpm deploy:app`. For a new
+`pnpm release:prod`. After an explicit cutover, GitHub Actions
+publishes compatible merges on `main` after `Verify` passes. For a new
 instance, start with [Self-hosting](self-hosting.md).
 
 ## Rehearse an app build
@@ -15,38 +15,35 @@ runs `wrangler versions upload --no-bundle --dry-run`, then verifies the
 Worker bytes, client files and local `/api/health` and `/build.json` replies.
 Wrangler skips asset transfer in a dry run. There is no publish flag.
 No operator profile, vault, release journal or token is needed.
-In [Workers Builds](https://developers.cloudflare.com/workers/ci-cd/builds/configuration/)
-the branch must be `main` and the build SHA must equal the checkout.
-The rehearsal does not disable the provider’s separate deploy command.
-Never pair it with a default deploy.
 
 ## Configure the hosted publisher
 
-Use an existing Worker with a single HTTPS origin. Rehearse first on an
-authorized disposable instance. In [Workers Builds](https://developers.cloudflare.com/workers/ci-cd/builds/configuration/),
-select production branch `main`, turn off preview builds, and use Node 24.12
-and pnpm 11.7. Set the root to `apps/web` and `SKIP_DEPENDENCY_INSTALL=true`.
-Use `pnpm --dir ../.. install --frozen-lockfile` as the build command and
-`pnpm -w run deploy:app` as the **only** deploy command.
+The [CI workflow](../.github/workflows/ci.yml) publishes only on a push to
+`main` in `aylee/surf`. Pull requests run verification only. After the
+merged commit passes verification, a fresh runner checks it out without
+persisting Git credentials and installs locked dependencies. Only the final
+step receives production inputs and runs `node scripts/deploy-app.mjs`.
+Main runs are serialized. New pushes leave a running deployment alone.
 
-- Set `SURF_WORKER_NAME` and `SURF_BASE_URL` to the existing Worker name and
-  HTTPS origin. Forks must set `SURF_REPOSITORY` to their public GitHub
-  `owner/repo`. The default is `aylee/surf`.
-- Supply the [public MapKit pair](self-hosting.md#optional-apple-maps-basemap)
-  matching that hostname. Only sites intentionally using the bundled map
-  should omit both and set `SURF_MAPKIT_DISABLED=1`.
-- Select the Builds deployment token for this account. Wrangler needs
-  `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` in the deploy step.
-  Begin with Workers Scripts Write. It also permits the [Queue checks](https://developers.cloudflare.com/api/queues/methods/list/).
-  If authorization fails, stop and inspect the missing permission. Keep
-  operator profiles, ingestion credentials and private keys out of Builds.
+Restrict the GitHub [production environment](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments)
+to the `main` branch. No per-release approval is needed. Configure these
+inputs on the environment before enabling the publisher.
+
+- Use environment secrets `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`
+  and `SURF_MAPKIT_TOKEN`. Use a dedicated deployment token with Workers
+  Scripts Write on the target account. This includes the [Queue checks](https://developers.cloudflare.com/api/queues/methods/list/).
+- Use environment variables `SURF_WORKER_NAME`, `SURF_BASE_URL` and
+  `SURF_MAPKIT_DOMAIN`. Set the existing Worker name, single HTTPS origin
+  and its hostname. The [domain-restricted MapKit token](self-hosting.md#optional-apple-maps-basemap)
+  is public in the browser. Keep ingestion credentials, operator profiles
+  and private keys out of the workflow.
 
 The command checks current main and the active version, builds once, uploads
 the exact Worker and assets as one version without provisioning, and assigns
 it 100% of traffic. It verifies the serving version, commit, digests and
 static files. The hourly refresh runs separately.
 
-## Switch an existing instance to Builds
+## Switch an existing instance to GitHub Actions
 
 1. Get the operator's approval for the cutover with a named backup and
    rollback. Check `pnpm release:status`, resolve incomplete releases and
@@ -59,7 +56,8 @@ static files. The hourly refresh runs separately.
    on protected `main`, forbid force pushes, and disable preview deploys.
    Treat merged build code as privileged. The name-only
    activation config keeps Wrangler from patching observability.
-3. Give Builds sole ownership. Keep the old journal as history. Retire
+3. Keep Cloudflare Workers Builds disconnected. GitHub Actions must be the
+   sole publisher. Keep the old journal as history. Retire
    `pnpm deploy` and `pnpm release:prod` for this instance. They require the
    old deployment ID, even if a rollback restores the same version.
 
@@ -72,13 +70,13 @@ stay available until the next successful scheduled refresh. A held change
 also holds later merges until it is reverted or an operator separately
 plans, backs up and completes the transition. Never reset the old journal.
 
-## Recover a Builds release
+## Recover a GitHub Actions release
 
-If the result is uncertain, pause Builds and wait for running builds to
-finish. Check the sole active deployment and both endpoints on each origin
+If the result is uncertain, pause merges and let running deployments finish.
+Check the sole active deployment and both endpoints on each origin
 before another write. If the new version is already serving, verify it
 instead of repeating the deployment. Check a public forecast separately.
-If overlapping builds left an inactive upload, confirm which commit is
+If a stale run left an inactive upload, confirm which commit is
 serving and merge a fresh corrective commit once the publisher is idle.
 A broken health or build endpoint blocks corrective merges. In that case
 restore a compatible version before resuming.
@@ -88,7 +86,7 @@ first follow the [Queue and schema checks](runtime-operations.md#rollback).
 Select the recorded compatible version ID. Rollback creates a new
 deployment and leaves D1, R2 and Queue contents in place. Verify the restored
 version, both endpoints and the next scheduled refresh. Revert or fix the
-bad commit on `main` before resuming Builds.
+bad commit on `main` before resuming merges.
 
 ## One-time profile
 

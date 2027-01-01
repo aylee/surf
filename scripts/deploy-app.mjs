@@ -16,14 +16,14 @@ import { isWorkerVersionId, responseWorkerVersion } from "./lib/worker-version.m
 
 export function deploymentSettings(env, args) {
   const name = env.SURF_WORKER_NAME;
-  const commit = env.WORKERS_CI_COMMIT_SHA;
-  if (args.length || env.WORKERS_CI !== "1" || env.WORKERS_CI_BRANCH !== "main" ||
-      !env.WORKERS_CI_BUILD_UUID?.trim() || !SOURCE_REVISION_PATTERN.test(commit ?? "")) {
-    throw new Error("deploy:app requires a Workers Builds main deployment with no arguments");
+  const commit = env.GITHUB_SHA;
+  if (args.length || env.GITHUB_ACTIONS !== "true" || env.GITHUB_EVENT_NAME !== "push" ||
+      env.GITHUB_REPOSITORY !== "aylee/surf" || env.GITHUB_REF !== "refs/heads/main" ||
+      env.GITHUB_JOB !== "deploy" || !SOURCE_REVISION_PATTERN.test(commit ?? "")) {
+    throw new Error("deploy:app requires the GitHub Actions deploy job for an aylee/surf main push");
   }
-  if (!/^[a-z][a-z0-9-]*$/.test(name ?? "") || env.CLOUDFLARE_ENV ||
-      (env.WRANGLER_CI_OVERRIDE_NAME && env.WRANGLER_CI_OVERRIDE_NAME !== name)) {
-    throw new Error("Expected an exact SURF_WORKER_NAME matching the connected Worker");
+  if (!/^[a-z][a-z0-9-]*$/.test(name ?? "") || env.CLOUDFLARE_ENV || env.WRANGLER_CI_OVERRIDE_NAME) {
+    throw new Error("Expected an exact SURF_WORKER_NAME without environment overrides");
   }
   const origin = resolveDeployedUrl("", env.SURF_BASE_URL);
   if (!origin) throw new Error("Set SURF_BASE_URL to the existing HTTPS origin");
@@ -32,12 +32,12 @@ export function deploymentSettings(env, args) {
     CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_API_TOKEN, SURF_MAPKIT_DOMAIN, SURF_MAPKIT_TOKEN
   });
   const clientBuildEnvironment = optionalClientBuildEnvironment(operator);
-  if (env.SURF_MAPKIT_DISABLED === "1" ? SURF_MAPKIT_DOMAIN : SURF_MAPKIT_DOMAIN !== new URL(origin).hostname) {
-    throw new Error("Set the public MapKit pair for the serving hostname or explicitly disable MapKit");
+  if (SURF_MAPKIT_DOMAIN !== new URL(origin).hostname) {
+    throw new Error("Set the public MapKit pair for the serving hostname");
   }
   return {
-    name, origin, commit, clientBuildEnvironment, repository: env.SURF_REPOSITORY,
-    auth: { CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_API_TOKEN, WRANGLER_CI_MATCH_TAG: env.WRANGLER_CI_MATCH_TAG }
+    name, origin, commit, clientBuildEnvironment, repository: env.GITHUB_REPOSITORY,
+    auth: { CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_API_TOKEN }
   };
 }
 
@@ -53,7 +53,7 @@ async function deployApp() {
   process.env = environment;
   const source = resolveExactBootstrapSourceIdentity(releaseRoot, clientBuildEnvironment);
   const { sourceRevision } = source;
-  if (sourceRevision !== target.commit) throw new Error("Workers Builds commit does not match HEAD");
+  if (sourceRevision !== target.commit) throw new Error("GitHub push commit does not match HEAD");
   const git = { releaseRoot, sourceRevision, environment, repository: target.repository };
   assertCurrentMain(git);
 
