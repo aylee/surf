@@ -45,6 +45,9 @@ static files. The hourly refresh runs separately.
 
 ## Switch an existing instance to GitHub Actions
 
+Merging the workflow into `main` starts the first deployment. Complete
+these steps before that merge.
+
 1. Get the operator's approval for the cutover with a named backup and
    rollback. Check `pnpm release:status`, resolve incomplete releases and
    stop manual releases. Save the last receipt, the sole active deployment and
@@ -72,8 +75,9 @@ plans, backs up and completes the transition. Never reset the old journal.
 
 ## Recover a GitHub Actions release
 
-If the result is uncertain, pause merges and let running deployments finish.
-Check the sole active deployment and both endpoints on each origin
+If the result is uncertain, pause merges. Cancel queued main runs and any
+still verifying. Let active deployments finish. Confirm no publisher is
+running or pending. Check the sole active deployment and both endpoints
 before another write. If the new version is already serving, verify it
 instead of repeating the deployment. Check a public forecast separately.
 If a stale run left an inactive upload, confirm which commit is
