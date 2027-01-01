@@ -13,6 +13,8 @@ const OPERATOR_PATHS = [
   "packages/db/scripts",
   "packages/db/src",
   "packages/forecast-core/src/spot-registry.ts",
+  "packages/contracts/src/index.ts",
+  "apps/web/worker/coast-projection.ts",
   "apps/web/worker/forecast-read-model.ts",
   "apps/web/worker/ingest/types.ts",
   "apps/web/worker/ingest/queue.ts",

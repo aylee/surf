@@ -43,6 +43,7 @@ test("publish once, recheck main before activation and stop on an uncertain uplo
   });
   const predecessor = { workerVersionId: "old", deploymentId: "previous" };
   const operations = {
+    inspectActive: () => predecessor,
     inspectVersion: (id) => calls.push("verify " + id),
     findTaggedUpload: () => null,
     upload() { calls.push("upload"); return { versionId: "new" }; },
@@ -62,6 +63,8 @@ test("publish once, recheck main before activation and stop on an uncertain uplo
   operations.upload = () => { main = "c".repeat(40); return { versionId: "new" }; };
   assert.throws(() => promoteApp(input), /no longer current/);
   assert.deepEqual(calls.splice(0), ["main", "main"]);
+  operations.inspectActive = () => ({ ...predecessor, deploymentId: "changed" });
+  assert.throws(() => promoteApp(input), /before upload/);
   operations.findTaggedUpload = () => ({ versionId: "new" });
   assert.throws(() => promoteApp(input), /already staged/);
   assert.deepEqual(calls, []);

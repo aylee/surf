@@ -61,6 +61,7 @@ async function deployApp() {
     assertWorkerVersionReleaseIdentity, createWorkerReleaseOperations, expectedWorkerBindingDescriptor,
     inspectDeployment, readBoundedHealthIdentity, resolveWorkerSourceRevision
   } = await import("./lib/release-worker.mjs");
+  const { cloudflareApiErrorCodes } = await import("./lib/cloudflare-commands.mjs");
   // Only upload gets the full snapshot. A name-only activation leaves
   // non-versioned settings (including observability) alone.
   const targetPath = join(work, "target.json");
@@ -71,7 +72,13 @@ async function deployApp() {
       cwd: work, env: { ...environment, ...auth }, encoding: "utf8", timeout: 180_000,
       stdio: ["ignore", "pipe", "pipe"]
     });
-    if (result.status !== 0) throw new Error(`Wrangler ${args[0]} ${args[1]} failed. Inspect deployment before retrying.`);
+    if (result.status !== 0) {
+      const codes = cloudflareApiErrorCodes(`${result.stdout}\n${result.stderr}`);
+      const status = result.error?.code ?? result.signal ?? result.status;
+      const error = new Error(`Wrangler ${args[0]} ${args[1]} failed (${status}). Inspect deployment before retrying.`);
+      error.cloudflareApiErrorCodes = codes;
+      throw error;
+    }
     return result.stdout;
   };
   const predecessor = inspectDeployment({ runWrangler: (args) => wrangler(args) });
@@ -106,7 +113,9 @@ async function deployApp() {
       if (!response.ok || (path === "/api/health" && responseWorkerVersion(response) !== id)) {
         throw new Error(`Unexpected status or Worker version at ${path}`);
       }
-      return JSON.parse(await readBoundedHealthIdentity(response));
+      const body = await readBoundedHealthIdentity(response);
+      try { return JSON.parse(body); }
+      catch { throw new Error(`Invalid JSON at ${path}`); }
     };
     const [health, client] = await Promise.all([read("/api/health"), read("/build.json")]);
     if (health.status !== "ok" || health.workerRuntimeDigest !== expected.workerRuntimeDigest ||
@@ -161,6 +170,10 @@ export function promoteApp({ operations, predecessor, activeRevision, git, sourc
     source.assertUnchanged();
     assertCurrentMain(git);
   };
+  const current = operations.inspectActive();
+  if (current.deploymentId !== predecessor.deploymentId || current.workerVersionId !== predecessor.workerVersionId) {
+    throw new Error("Active Worker predecessor changed before upload");
+  }
   check();
   console.log("App predecessor", predecessor);
   const { versionId } = operations.upload();

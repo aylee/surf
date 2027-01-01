@@ -53,9 +53,11 @@ static files. The hourly refresh runs separately.
    stop manual releases. Save the last receipt, the sole active deployment and
    version IDs, and the commit and digests from `/api/health` and
    `/build.json` on each origin. Resolve any disagreement before switching.
-2. Confirm existing bindings, consumers, cron and observability. Keep
-   required checks on protected `main`, forbid force pushes, and disable
-   preview deploys. Treat merged build code as privileged. The name-only
+2. Check the connected Worker, account and domain together. Confirm the
+   existing bindings, consumers, cron, CPU limit, compatibility date and flags
+   match the template. Record observability settings. Keep required checks
+   on protected `main`, forbid force pushes, and disable preview deploys.
+   Treat merged build code as privileged. The name-only
    activation config keeps Wrangler from patching observability.
 3. Give Builds sole ownership. Keep the old journal as history. Retire
    `pnpm deploy` and `pnpm release:prod` for this instance. They require the
@@ -63,9 +65,10 @@ static files. The hourly refresh runs separately.
 
 Compare the live commit to the whole candidate. The [path check](../scripts/lib/app-compatibility.mjs)
 holds changes to Wrangler settings, D1 migrations and seeds, the spot
-registry, persisted forecast models and Queue contracts. Review other code
-for compatibility with stored rows and pending messages. Existing forecasts
-stay available until the next successful scheduled refresh. A held change
+registry, persisted forecast schemas, projections and Queue contracts.
+Review other code for compatibility with stored rows and pending messages.
+Existing forecasts stay available until the next successful scheduled
+refresh. A held change
 also holds later merges until it is reverted or an operator separately
 plans, backs up and completes the transition. Never reset the old journal.
 
@@ -73,10 +76,14 @@ plans, backs up and completes the transition. Never reset the old journal.
 
 If the result is uncertain, pause Builds and wait for running builds to
 finish. Check the sole active deployment and both endpoints on each origin
-before another write. Prefer a corrective merge. If the new version is
-already serving, verify it instead of repeating the deployment.
+before another write. If the new version is already serving, verify it
+instead of repeating the deployment. Check a public forecast separately.
+If overlapping builds left an inactive upload, confirm which commit is
+serving and merge a fresh corrective commit once the publisher is idle.
+A broken health or build endpoint blocks corrective merges. In that case
+restore a compatible version before resuming.
 
-For an urgent [Cloudflare rollback](https://developers.cloudflare.com/workers/versions-and-deployments/rollbacks/),
+For a [Cloudflare rollback](https://developers.cloudflare.com/workers/versions-and-deployments/rollbacks/),
 first follow the [Queue and schema checks](runtime-operations.md#rollback).
 Select the recorded compatible version ID. Rollback creates a new
 deployment and leaves D1, R2 and Queue contents in place. Verify the restored

@@ -41,6 +41,7 @@ test("compares the whole live-to-build change, including renames and earlier hel
   renameSync(join(repo.releaseRoot, wire), join(repo.releaseRoot, "renamed.ts"));
   const held = ["apps/web/wrangler.jsonc", "packages/db/migrations/0001.sql",
     "packages/db/seeds/seed.sql", "packages/forecast-core/src/spot-registry.ts",
+    "packages/contracts/src/index.ts", "apps/web/worker/coast-projection.ts",
     "apps/web/worker/forecast-read-model.ts",
     "apps/web/worker/ingest/queue.ts", "apps/web/worker/ingest/coordinator.ts"];
   repo.commit(...held);
