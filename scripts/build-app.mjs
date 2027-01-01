@@ -11,7 +11,6 @@ import { assertClientOutputIdentity } from "./lib/build-identity.mjs";
 import { createCloudflareCommandContext } from "./lib/cloudflare-command-context.mjs";
 import { prebuiltWorkerVersionUploadArgs } from "./lib/deploy-orchestration.mjs";
 import { createReleaseLocalEnvironment } from "./lib/release-secrets.mjs";
-import { buildWorkerCandidate } from "./lib/release-worker.mjs";
 import { repoRoot } from "./lib/root-env.mjs";
 import { stageWranglerConfigSnapshot } from "./lib/wrangler-config-snapshot.mjs";
 
@@ -24,17 +23,21 @@ export function assertAppBuildRequest(args, env, revision) {
   }
 }
 
-function rehearseAppBuild(work) {
-  const releaseRoot = realpathSync(repoRoot);
+export async function rehearseAppBuild(releaseRoot) {
+  // The release helper imports a root .env loader. Vite and Wrangler also
+  // load ignored web files independently of the child environment.
+  const web = join(releaseRoot, "apps/web");
+  const dotenv = [".env", ".env.local", ".env.production", ".env.production.local"];
+  if (existsSync(join(releaseRoot, ".env")) || dotenv.some((file) => existsSync(join(web, file)))) {
+    throw new Error("Use a clean checkout without local dotenv files");
+  }
   const source = resolveExactBootstrapSourceIdentity(releaseRoot);
   const { sourceRevision, clientBuildDigest } = source;
   assertAppBuildRequest(process.argv.slice(2), process.env, sourceRevision);
+  const { buildWorkerCandidate } = await import("./lib/release-worker.mjs");
 
-  // Vite and the Wrangler CLI can load ignored files independently of the child environment.
-  const web = join(releaseRoot, "apps/web");
-  for (const name of [".env", ".env.local", ".env.production", ".env.production.local"]) {
-    if (existsSync(join(web, name))) throw new Error("Use a clean checkout without web dotenv files");
-  }
+  using temp = mkdtempDisposableSync(join(tmpdir(), "surf-app-"));
+  const work = realpathSync(temp.path);
   const config = parse(readFileSync(join(web, "wrangler.jsonc"), "utf8"));
   config.name = "surf-rehearsal";
   config.d1_databases[0].database_name = config.name;
@@ -51,6 +54,9 @@ function rehearseAppBuild(work) {
   const environment = {
     ...createReleaseLocalEnvironment(),
     CI: "true",
+    // Wrangler runs with CI=true. Preserve pnpm's install mode and never reinstall.
+    pnpm_config_ci: process.env.CI ?? "false",
+    pnpm_config_verify_deps_before_run: "error",
     CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV: "false",
     CLOUDFLARE_CF_FETCH_ENABLED: "false",
     WRANGLER_SEND_METRICS: "false",
@@ -91,7 +97,4 @@ function rehearseAppBuild(work) {
   console.log("App dry run passed. No deployment.", identity);
 }
 
-if (import.meta.main) {
-  using work = mkdtempDisposableSync(join(tmpdir(), "surf-app-"));
-  rehearseAppBuild(realpathSync(work.path));
-}
+if (import.meta.main) await rehearseAppBuild(realpathSync(repoRoot));

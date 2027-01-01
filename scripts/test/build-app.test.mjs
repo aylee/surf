@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
+import { mkdirSync, mkdtempDisposableSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
-import { assertAppBuildRequest } from "../build-app.mjs";
+import { assertAppBuildRequest, rehearseAppBuild } from "../build-app.mjs";
 
 const revision = "a".repeat(40);
 const build = {
@@ -22,4 +25,13 @@ test("the app rehearsal accepts local and exact main builds only", () => {
     assert.throws(() => assertAppBuildRequest([], env, revision), /requires main/);
   }
   assert.throws(() => assertAppBuildRequest(["--publish"], build, revision), /dry run only/);
+});
+
+test("ignored dotenv inputs stop the rehearsal before Git or build tools run", async () => {
+  for (const path of [".env", "apps/web/.env.production.local"]) {
+    using fixture = mkdtempDisposableSync(join(tmpdir(), "surf-build-test-"));
+    mkdirSync(join(fixture.path, "apps/web"), { recursive: true });
+    writeFileSync(join(fixture.path, path), "SYNTHETIC=example\n");
+    await assert.rejects(rehearseAppBuild(fixture.path), /without local dotenv files/);
+  }
 });
