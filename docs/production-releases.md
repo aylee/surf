@@ -5,15 +5,15 @@ instance. For a new instance, start with [Self-hosting](self-hosting.md).
 
 ## Rehearse an app build
 
-From a clean checkout without local dotenv files, use Node 24 and run
-`pnpm install --frozen-lockfile` and `pnpm build:app`. The command uses the
-tracked template, synthetic bindings and the default client without optional
-MapKit inputs. It builds the client and Worker once, stamps the commit and
-digests, runs `wrangler versions upload --no-bundle --dry-run` and checks the
-Worker bytes and client files against local `/api/health` and `/build.json`.
+Use a clean checkout without local dotenv files and Node 24.x (24.4+).
+Run `pnpm install --frozen-lockfile` and `pnpm build:app` in the same
+environment. The command builds the site and Worker once with synthetic
+bindings and no optional MapKit inputs. It stamps the commit and digests,
+runs `wrangler versions upload --no-bundle --dry-run`, then verifies the
+Worker bytes, client files and local `/api/health` and `/build.json` replies.
 Wrangler skips asset transfer in a dry run. There is no publish flag.
 No operator profile, vault, release journal or token is needed.
-In [Workers Builds](https://developers.cloudflare.com/workers/ci-cd/builds/build-environment/)
+In [Workers Builds](https://developers.cloudflare.com/workers/ci-cd/builds/configuration/)
 the branch must be `main` and the build SHA must equal the checkout.
 The rehearsal does not disable the provider’s separate deploy command.
 Never pair it with a default deploy.
