@@ -14,6 +14,7 @@ test("the app rehearsal accepts local and exact main builds only", () => {
   assertAppBuildRequest([], build, revision);
   for (const env of [
     { WORKERS_CI: "1" },
+    { WORKERS_CI_BUILD_UUID: "synthetic" },
     { ...build, WORKERS_CI: undefined },
     { ...build, WORKERS_CI_BRANCH: "preview" },
     { ...build, WORKERS_CI_COMMIT_SHA: "b".repeat(40) }

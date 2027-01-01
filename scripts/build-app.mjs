@@ -1,9 +1,12 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempDisposableSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdtempDisposableSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { parse } from "jsonc-parser";
-import { assertBootstrapWorkerDigest, resolveExactBootstrapSourceIdentity } from "./lib/bootstrap-release-identity.mjs";
+import {
+  assertBootstrapWorkerDigest,
+  resolveExactBootstrapSourceIdentity
+} from "./lib/bootstrap-release-identity.mjs";
 import { assertClientOutputIdentity } from "./lib/build-identity.mjs";
 import { createCloudflareCommandContext } from "./lib/cloudflare-command-context.mjs";
 import { prebuiltWorkerVersionUploadArgs } from "./lib/deploy-orchestration.mjs";
@@ -15,7 +18,7 @@ import { stageWranglerConfigSnapshot } from "./lib/wrangler-config-snapshot.mjs"
 export function assertAppBuildRequest(args, env, revision) {
   if (args.length) throw new Error("build:app is a dry run only and accepts no flags");
   const { WORKERS_CI: ci, WORKERS_CI_BRANCH: branch, WORKERS_CI_COMMIT_SHA: sha } = env;
-  if (ci === undefined && branch === undefined && sha === undefined) return;
+  if ([ci, branch, sha, env.WORKERS_CI_BUILD_UUID].every((value) => value === undefined)) return;
   if (ci !== "1" || branch !== "main" || sha !== revision) {
     throw new Error("Workers Builds requires main and an exact match between its commit and HEAD");
   }
@@ -27,7 +30,12 @@ function rehearseAppBuild(work) {
   const { sourceRevision, clientBuildDigest } = source;
   assertAppBuildRequest(process.argv.slice(2), process.env, sourceRevision);
 
-  const config = parse(readFileSync(join(releaseRoot, "apps/web/wrangler.jsonc"), "utf8"));
+  // Vite and the Wrangler CLI can load ignored files independently of the child environment.
+  const web = join(releaseRoot, "apps/web");
+  for (const name of [".env", ".env.local", ".env.production", ".env.production.local"]) {
+    if (existsSync(join(web, name))) throw new Error("Use a clean checkout without web dotenv files");
+  }
+  const config = parse(readFileSync(join(web, "wrangler.jsonc"), "utf8"));
   config.name = "surf-rehearsal";
   config.d1_databases[0].database_name = config.name;
   config.d1_databases[0].database_id = "00000000-0000-4000-8000-000000000001";
@@ -38,12 +46,17 @@ function rehearseAppBuild(work) {
   const sourcePath = join(work, "template.jsonc");
   writeFileSync(sourcePath, JSON.stringify(config), { mode: 0o600, flag: "wx" });
 
+  // Keep Corepack's installed pnpm available without exposing a user Wrangler profile.
+  const cache = process.env.XDG_CACHE_HOME ?? join(homedir(), ".cache");
   const environment = {
     ...createReleaseLocalEnvironment(),
     CI: "true",
     CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV: "false",
+    CLOUDFLARE_CF_FETCH_ENABLED: "false",
     WRANGLER_SEND_METRICS: "false",
-    XDG_CONFIG_HOME: work
+    HOME: work,
+    XDG_CONFIG_HOME: work,
+    COREPACK_HOME: process.env.COREPACK_HOME ?? join(cache, "node/corepack")
   };
   function commands(name, releaseIdentity) {
     const snapshot = stageWranglerConfigSnapshot({
@@ -69,6 +82,7 @@ function rehearseAppBuild(work) {
   ]);
   const bundle = join(output, "index.js");
   assertBootstrapWorkerDigest(bundle, identity.workerRuntimeDigest);
+  // Wrangler skips static asset transfer during a dry run. Check the actual serving directory.
   assertClientOutputIdentity(candidate.clientDirectory, candidate.clientOutputIdentity);
   execFileSync(process.execPath, [
     join(releaseRoot, "apps/web/scripts/smoke-app-build.mjs"), bundle, staged.configPath

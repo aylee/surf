@@ -5,21 +5,23 @@ instance. For a new instance, start with [Self-hosting](self-hosting.md).
 
 ## Rehearse an app build
 
-From a clean checkout with Node 24 and the pinned pnpm, run
+From a clean checkout without web dotenv files, use Node 24 and run
 `pnpm install --frozen-lockfile` and `pnpm build:app`. The command uses the
 tracked template, synthetic bindings and the default client without optional
 MapKit inputs. It builds the client and Worker once, stamps the commit and
 digests, runs `wrangler versions upload --no-bundle --dry-run` and checks the
-exact output against local `/api/health` and `/build.json`. It accepts no
-publish flag. It needs no operator profile, vault, release journal or token.
+Worker bytes and client files against local `/api/health` and `/build.json`.
+Wrangler skips asset transfer in a dry run. There is no publish flag.
+No operator profile, vault, release journal or token is needed.
 In [Workers Builds](https://developers.cloudflare.com/workers/ci-cd/builds/build-environment/)
 the branch must be `main` and the build SHA must equal the checkout.
 
 **Before any hosted write**, obtain authorization for that exact test with
 a named backup and rollback. Start on an initialized, disposable instance.
 Keep PR verification required, use the repository root and main only, and
-disable previews. Reuse the same candidate build with explicit instance
-settings. Check the target, token scope, existing bindings, queue consumers,
+disable previews. Reuse `buildWorkerCandidate` with explicit instance
+settings. Supply only a scoped deployment credential to the publish step.
+Check the target, token scope, existing bindings, queue consumers,
 cron and observability. Wrangler 4.123.0 also patches configured observability
 during `versions deploy`. Treat the merged build code as privileged.
 
