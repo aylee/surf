@@ -36,7 +36,7 @@ test("compares the whole live-to-build change, including renames and earlier hel
   const wire = "apps/web/worker/ingest/source-batches.ts";
   const activeRevision = repo.commit(wire);
   const sourceRevision = repo.commit("apps/web/src/ui.tsx", "apps/web/worker/index.ts",
-    "packages/forecast-core/src/score.ts");
+    "packages/forecast-core/src/score.ts", "packages/contracts/src/freshness.ts");
   assertAppCompatibility({ ...repo, activeRevision, sourceRevision });
   renameSync(join(repo.releaseRoot, wire), join(repo.releaseRoot, "renamed.ts"));
   const held = ["apps/web/wrangler.jsonc", "packages/db/migrations/0001.sql",

@@ -66,9 +66,9 @@ static files. The hourly refresh runs separately.
 Compare the live commit to the whole candidate. The [path check](../scripts/lib/app-compatibility.mjs)
 holds changes to Wrangler settings, D1 migrations and seeds, the spot
 registry, persisted forecast schemas, projections and Queue contracts.
-Review other code for compatibility with stored rows and pending messages.
-Existing forecasts stay available until the next successful scheduled
-refresh. A held change
+This check catches known high-impact paths. Review each change for
+compatibility with stored rows and pending messages. Existing forecasts
+stay available until the next successful scheduled refresh. A held change
 also holds later merges until it is reverted or an operator separately
 plans, backs up and completes the transition. Never reset the old journal.
 
