@@ -10,7 +10,7 @@ import {
 import { assertClientOutputIdentity } from "./lib/build-identity.mjs";
 import { createCloudflareCommandContext } from "./lib/cloudflare-command-context.mjs";
 import { prebuiltWorkerVersionUploadArgs } from "./lib/deploy-orchestration.mjs";
-import { createReleaseLocalEnvironment } from "./lib/release-secrets.mjs";
+import { assertSafeChildProcessDebugEnvironment, createReleaseLocalEnvironment } from "./lib/release-secrets.mjs";
 import { repoRoot } from "./lib/root-env.mjs";
 import { stageWranglerConfigSnapshot } from "./lib/wrangler-config-snapshot.mjs";
 
@@ -24,6 +24,7 @@ export function assertAppBuildRequest(args, env, revision) {
 }
 
 export async function rehearseAppBuild(releaseRoot) {
+  assertSafeChildProcessDebugEnvironment();
   // The release helper imports a root .env loader. Vite and Wrangler also
   // load ignored web files independently of the child environment.
   const web = join(releaseRoot, "apps/web");
@@ -55,7 +56,7 @@ export async function rehearseAppBuild(releaseRoot) {
     ...createReleaseLocalEnvironment(),
     CI: "true",
     // Wrangler runs with CI=true. Preserve pnpm's install mode and never reinstall.
-    pnpm_config_ci: process.env.CI ?? "false",
+    pnpm_config_ci: process.env.CI ?? process.env.WORKERS_CI ?? "false",
     pnpm_config_verify_deps_before_run: "error",
     CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV: "false",
     CLOUDFLARE_CF_FETCH_ENABLED: "false",

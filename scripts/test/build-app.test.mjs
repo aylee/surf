@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempDisposableSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -34,4 +35,14 @@ test("ignored dotenv inputs stop the rehearsal before Git or build tools run", a
     writeFileSync(join(fixture.path, path), "SYNTHETIC=example\n");
     await assert.rejects(rehearseAppBuild(fixture.path), /without local dotenv files/);
   }
+});
+
+test("debug logging cannot print the environment through a Git subprocess", () => {
+  const result = spawnSync(process.execPath, [join(import.meta.dirname, "../build-app.mjs"), "--publish"], {
+    env: { NODE_DEBUG: "child_process", SYNTHETIC: "private-marker" },
+    encoding: "utf8"
+  });
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /NODE_DEBUG enables child_process logging/);
+  assert.doesNotMatch(result.stderr, /private-marker/);
 });
