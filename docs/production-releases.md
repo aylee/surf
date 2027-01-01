@@ -3,6 +3,44 @@
 `pnpm release:prod` is the only supported way to change an established
 instance. For a new instance, start with [Self-hosting](self-hosting.md).
 
+## Rehearse an app build
+
+Use a clean checkout without local dotenv files and Node 24.x (24.4+).
+Run `pnpm install --frozen-lockfile` and `pnpm build:app` in the same
+environment. The command builds the site and Worker once with synthetic
+bindings and no optional MapKit inputs. It stamps the commit and digests,
+runs `wrangler versions upload --no-bundle --dry-run`, then verifies the
+Worker bytes, client files and local `/api/health` and `/build.json` replies.
+Wrangler skips asset transfer in a dry run. There is no publish flag.
+No operator profile, vault, release journal or token is needed.
+In [Workers Builds](https://developers.cloudflare.com/workers/ci-cd/builds/configuration/)
+the branch must be `main` and the build SHA must equal the checkout.
+The rehearsal does not disable the provider’s separate deploy command.
+Never pair it with a default deploy.
+
+**Before any hosted write**, obtain authorization for that exact test with
+a named backup and rollback. Start on an initialized, disposable instance.
+Keep PR verification required, use the repository root and main only, and
+disable previews. Reuse `buildWorkerCandidate` with explicit instance
+settings. Supply only a scoped deployment credential to the publish step.
+Check the target, token scope, existing bindings, queue consumers,
+cron and observability. Wrangler 4.123.0 also patches configured observability
+during `versions deploy`. Treat the merged build code as privileged.
+
+Compare the sole active version with the entire change since its commit.
+A compatible release can read current forecasts and consume queued messages.
+Let the next hourly run refresh them. Hold unknown compatibility, schema,
+seed, queue or trigger changes for a separate operator plan. Verify the live
+version and both digests on each origin after activation.
+
+**Keep production disconnected** until a handoff is tested. Pause and drain
+Builds before manual recovery. Record the sole active version and deployment
+IDs and match the commit and digests to both endpoints. Stop on uncertainty.
+Even restoring the previous version creates a new deployment ID. The managed
+publisher rejects a different live receipt and has no general adoption mode.
+Prove an explicit transition or retire that writer before cutover. After
+activation, fix forward. Never reset a receipt or blindly retry a write.
+
 ## One-time profile
 
 Copy [`production-profile.example.json`](production-profile.example.json) to
