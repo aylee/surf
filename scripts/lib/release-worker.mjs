@@ -534,7 +534,7 @@ export class AmbiguousWorkerActivationError extends Error {
   }
 }
 
-function inspectDeployment(context) {
+export function inspectDeployment(context) {
   const output = context.runWrangler(["deployments", "status", "--json"], {
     capture: true,
     echo: false

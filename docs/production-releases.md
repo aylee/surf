@@ -1,7 +1,9 @@
 # Production releases
 
-`pnpm release:prod` is the only supported way to change an established
-instance. For a new instance, start with [Self-hosting](self-hosting.md).
+Choose one publisher per instance. Existing operator-managed instances use
+`pnpm release:prod`. After an explicit cutover, Cloudflare Workers Builds
+publishes compatible merges on `main` via `pnpm deploy:app`. For a new
+instance, start with [Self-hosting](self-hosting.md).
 
 ## Rehearse an app build
 
@@ -18,30 +20,72 @@ the branch must be `main` and the build SHA must equal the checkout.
 The rehearsal does not disable the provider’s separate deploy command.
 Never pair it with a default deploy.
 
-**Before any hosted write**, obtain authorization for that exact test with
-a named backup and rollback. Start on an initialized, disposable instance.
-Keep PR verification required, use the repository root and main only, and
-disable previews. Reuse `buildWorkerCandidate` with explicit instance
-settings. Supply only a scoped deployment credential to the publish step.
-Check the target, token scope, existing bindings, queue consumers,
-cron and observability. Wrangler 4.123.0 also patches configured observability
-during `versions deploy`. Treat the merged build code as privileged.
+## Configure the hosted publisher
 
-Compare the sole active version with the entire change since its commit.
-A compatible release can read current forecasts and consume queued messages.
-Let the next hourly run refresh them. Hold unknown compatibility, schema,
-seed, queue or trigger changes for a separate operator plan. Verify the live
-version and both digests on each origin after activation.
+Use an existing Worker with a single HTTPS origin. Rehearse first on an
+authorized disposable instance. In [Workers Builds](https://developers.cloudflare.com/workers/ci-cd/builds/configuration/),
+select production branch `main`, turn off preview builds, and use Node 24.12
+and pnpm 11.7. Set the root to `apps/web` and `SKIP_DEPENDENCY_INSTALL=true`.
+Use `pnpm --dir ../.. install --frozen-lockfile` as the build command and
+`pnpm -w run deploy:app` as the **only** deploy command.
 
-**Keep production disconnected** until a handoff is tested. Pause and drain
-Builds before manual recovery. Record the sole active version and deployment
-IDs and match the commit and digests to both endpoints. Stop on uncertainty.
-Even restoring the previous version creates a new deployment ID. The managed
-publisher rejects a different live receipt and has no general adoption mode.
-Prove an explicit transition or retire that writer before cutover. After
-activation, fix forward. Never reset a receipt or blindly retry a write.
+- Set `SURF_WORKER_NAME` and `SURF_BASE_URL` to the existing Worker name and
+  HTTPS origin. Forks must set `SURF_REPOSITORY` to their public GitHub
+  `owner/repo`. The default is `aylee/surf`.
+- Supply the [public MapKit pair](self-hosting.md#optional-apple-maps-basemap)
+  matching that hostname. Only sites intentionally using the bundled map
+  should omit both and set `SURF_MAPKIT_DISABLED=1`.
+- Select the Builds deployment token for this account. Wrangler needs
+  `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` in the deploy step.
+  Begin with Workers Scripts Write. It also permits the [Queue checks](https://developers.cloudflare.com/api/queues/methods/list/).
+  If authorization fails, stop and inspect the missing permission. Keep
+  operator profiles, ingestion credentials and private keys out of Builds.
+
+The command checks current main and the active version, builds once, uploads
+the exact Worker and assets as one version without provisioning, and assigns
+it 100% of traffic. It verifies the serving version, commit, digests and
+static files. The hourly refresh runs separately.
+
+## Switch an existing instance to Builds
+
+1. Get the operator's approval for the cutover with a named backup and
+   rollback. Check `pnpm release:status`, resolve incomplete releases and
+   stop manual releases. Save the last receipt, the sole active deployment and
+   version IDs, and the commit and digests from `/api/health` and
+   `/build.json` on each origin. Resolve any disagreement before switching.
+2. Confirm existing bindings, consumers, cron and observability. Keep
+   required checks on protected `main`, forbid force pushes, and disable
+   preview deploys. Treat merged build code as privileged. The name-only
+   activation config keeps Wrangler from patching observability.
+3. Give Builds sole ownership. Keep the old journal as history. Retire
+   `pnpm deploy` and `pnpm release:prod` for this instance. They require the
+   old deployment ID, even if a rollback restores the same version.
+
+Compare the live commit to the whole candidate. The [path check](../scripts/lib/app-compatibility.mjs)
+holds changes to Wrangler settings, D1 migrations and seeds, the spot
+registry, persisted forecast models and Queue contracts. Review other code
+for compatibility with stored rows and pending messages. Existing forecasts
+stay available until the next successful scheduled refresh. A held change
+also holds later merges until it is reverted or an operator separately
+plans, backs up and completes the transition. Never reset the old journal.
+
+## Recover a Builds release
+
+If the result is uncertain, pause Builds and wait for running builds to
+finish. Check the sole active deployment and both endpoints on each origin
+before another write. Prefer a corrective merge. If the new version is
+already serving, verify it instead of repeating the deployment.
+
+For an urgent [Cloudflare rollback](https://developers.cloudflare.com/workers/versions-and-deployments/rollbacks/),
+first follow the [Queue and schema checks](runtime-operations.md#rollback).
+Select the recorded compatible version ID. Rollback creates a new
+deployment and leaves D1, R2 and Queue contents in place. Verify the restored
+version, both endpoints and the next scheduled refresh. Revert or fix the
+bad commit on `main` before resuming Builds.
 
 ## One-time profile
+
+The following commands apply to operator-managed instances only.
 
 Copy [`production-profile.example.json`](production-profile.example.json) to
 `/Users/YOU/.local/state/surf/production-profile.json` and replace every

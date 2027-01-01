@@ -1,0 +1,68 @@
+import assert from "node:assert/strict";
+import childProcess from "node:child_process";
+import { test } from "node:test";
+import { deploymentSettings, promoteApp } from "../deploy-app.mjs";
+
+const revision = "a".repeat(40);
+const env = {
+  WORKERS_CI: "1", WORKERS_CI_BRANCH: "main", WORKERS_CI_COMMIT_SHA: revision,
+  WORKERS_CI_BUILD_UUID: "test", SURF_WORKER_NAME: "surf-test",
+  SURF_BASE_URL: "https://surf.example.org",
+  CLOUDFLARE_ACCOUNT_ID: "a".repeat(32), CLOUDFLARE_API_TOKEN: "c".repeat(32),
+  SURF_MAPKIT_DOMAIN: "surf.example.org", SURF_MAPKIT_TOKEN: "m".repeat(32)
+};
+
+test("only the connected main build can publish, with separate deployment and MapKit inputs", () => {
+  const target = deploymentSettings(env, []);
+  assert.deepEqual(target.clientBuildEnvironment, {
+    SURF_MAPKIT_DOMAIN: env.SURF_MAPKIT_DOMAIN, SURF_MAPKIT_TOKEN: env.SURF_MAPKIT_TOKEN
+  });
+  assert.equal(target.auth.SURF_MAPKIT_TOKEN, undefined);
+  assert.throws(() => deploymentSettings(env, ["--force"]));
+  for (const change of [
+    { WORKERS_CI: undefined }, { WORKERS_CI_BRANCH: "preview" }, { WORKERS_CI_COMMIT_SHA: "HEAD" },
+    { WORKERS_CI_BUILD_UUID: "" }, { WRANGLER_CI_OVERRIDE_NAME: "other" }, { CLOUDFLARE_ENV: "test" },
+    { CLOUDFLARE_API_TOKEN: undefined }, { SURF_BASE_URL: "http://surf.example.org" },
+    { SURF_MAPKIT_DOMAIN: "other.example.org" }, { SURF_MAPKIT_TOKEN: env.CLOUDFLARE_API_TOKEN },
+    { SURF_MAPKIT_DOMAIN: undefined, SURF_MAPKIT_TOKEN: undefined }
+  ]) {
+    assert.throws(() => deploymentSettings({ ...env, ...change }, []));
+  }
+  const disabled = { ...env, SURF_MAPKIT_DOMAIN: undefined, SURF_MAPKIT_TOKEN: undefined, SURF_MAPKIT_DISABLED: "1" };
+  assert.deepEqual(deploymentSettings(disabled, []).clientBuildEnvironment, {});
+});
+
+test("publish once, recheck main before activation and stop on an uncertain upload", (t) => {
+  let main = revision;
+  const calls = [];
+  t.mock.method(childProcess, "spawnSync", (command, args) => {
+    assert.equal(command, "git");
+    assert.equal(args[0], "ls-remote");
+    calls.push("main");
+    return { status: 0, stdout: main + "\trefs/heads/main\n" };
+  });
+  const predecessor = { workerVersionId: "old", deploymentId: "previous" };
+  const operations = {
+    inspectVersion: (id) => calls.push("verify " + id),
+    findTaggedUpload: () => null,
+    upload() { calls.push("upload"); return { versionId: "new" }; },
+    activate(id, prior) {
+      assert.equal(prior, predecessor);
+      calls.push("activate " + id);
+    }
+  };
+  const input = {
+    operations, predecessor, activeRevision: "b".repeat(40),
+    source: { assertUnchanged() {} }, git: { sourceRevision: revision, environment: {} }
+  };
+  promoteApp(input);
+  assert.deepEqual(calls.splice(0), ["main", "upload", "main", "activate new"]);
+  promoteApp({ ...input, activeRevision: revision });
+  assert.deepEqual(calls.splice(0), ["verify old"]);
+  operations.upload = () => { main = "c".repeat(40); return { versionId: "new" }; };
+  assert.throws(() => promoteApp(input), /no longer current/);
+  assert.deepEqual(calls.splice(0), ["main", "main"]);
+  operations.findTaggedUpload = () => ({ versionId: "new" });
+  assert.throws(() => promoteApp(input), /already staged/);
+  assert.deepEqual(calls, []);
+});
