@@ -41,6 +41,20 @@ export function deploymentSettings(env, args) {
   };
 }
 
+// Wrangler checks queues.producers through the account Queues API, even
+// without provisioning. Send only the exact Worker binding in upload metadata.
+// Keep the full pinned config for the active and candidate version checks.
+export function appUploadConfig({ queues, unsafe, ...config }) {
+  const producer = queues?.producers?.[0];
+  if (unsafe !== undefined || queues?.producers?.length !== 1 ||
+      producer?.binding !== "INGEST_QUEUE" || producer.queue !== `${config.name}-ingest` ||
+      Object.keys(producer).length !== 2) {
+    throw new Error("Expected only the existing INGEST_QUEUE binding for this Worker");
+  }
+  const binding = { name: producer.binding, type: "queue", queue_name: producer.queue };
+  return { ...config, unsafe: { bindings: [binding] } };
+}
+
 async function deployApp() {
   const releaseRoot = realpathSync(repoRoot);
   assertCleanBuildInputs(releaseRoot);
@@ -132,8 +146,8 @@ async function deployApp() {
     releaseRoot, configPath: staged.configPath, configSha256: staged.configSha256,
     environment: { ...environment, ...auth }
   });
-  if (!(await provider.inspectCronTriggers()).matches || !(await provider.inspectQueueConsumers()).matches) {
-    throw new Error("Check existing cron and Queue configuration before publishing");
+  if (!(await provider.inspectCronTriggers()).matches) {
+    throw new Error("Check existing cron configuration before publishing");
   }
   const operations = createWorkerReleaseOperations({
     context: {
@@ -141,7 +155,9 @@ async function deployApp() {
       runWrangler(args) {
         staged.assertUnchanged();
         if (args[1] === "upload") {
-          return wrangler([...args, "--no-experimental-provision"], staged.configPath);
+          const upload = join(work, "version.json");
+          writeFileSync(upload, JSON.stringify(appUploadConfig(staged.assertConfig())), { flag: "wx", mode: 0o600 });
+          return wrangler([...args, "--no-experimental-provision"], upload);
         }
         return wrangler(args);
       }

@@ -30,13 +30,20 @@ to the `main` branch. No per-release approval is needed. Configure these
 inputs on the environment before enabling the publisher.
 
 - Use environment secrets `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`
-  and `SURF_MAPKIT_TOKEN`. Use a dedicated deployment token with Workers
-  Scripts Write on the target account. This includes the [Queue checks](https://developers.cloudflare.com/api/queues/methods/list/).
+  and `SURF_MAPKIT_TOKEN`. Scope the deployment token to **Individual Workers**
+  with [Editor](https://developers.cloudflare.com/workers/authorization/workers/)
+  on the existing Surf Worker alone. Give it no account-wide Workers or
+  Queues access. Stop if a required Worker check is denied.
 - Use environment variables `SURF_WORKER_NAME`, `SURF_BASE_URL` and
   `SURF_MAPKIT_DOMAIN`. Set the existing Worker name, single HTTPS origin
   and its hostname. The [domain-restricted MapKit token](self-hosting.md#optional-apple-maps-basemap)
   is public in the browser. Keep ingestion credentials, operator profiles
   and private keys out of the workflow.
+
+The publisher checks the Worker's cron schedule and verifies the exact
+`INGEST_QUEUE` producer name and target on both the active and uploaded
+versions. Wrangler's raw upload binding carries the same queue name
+without looking up Queues. The operator checks the consumer separately.
 
 The command checks current main and the active version, builds once, uploads
 the exact Worker and assets as one version without provisioning, and assigns
@@ -55,7 +62,10 @@ these steps before that merge.
    `/build.json` on each origin. Resolve any disagreement before switching.
 2. Check the connected Worker, account and domain together. Confirm the
    existing bindings, consumers, cron, CPU limit, compatibility date and flags
-   match the template. Record observability settings. Keep required checks
+   match the template. Verify the consumer Worker, source and dead-letter
+   queues, batch size, timeout, retries and concurrency against
+   [the instance configuration](../apps/web/wrangler.jsonc). Record
+   observability settings. Keep required checks
    on protected `main`, forbid force pushes, and disable preview deploys.
    Treat merged build code as privileged. The name-only
    activation config keeps Wrangler from patching observability.
@@ -77,9 +87,10 @@ plans, backs up and completes the transition. Never reset the old journal.
 
 If the result is uncertain, pause merges. Cancel queued main runs and any
 still verifying. Let active deployments finish. Confirm no publisher is
-running or pending. Check the sole active deployment and both endpoints
-before another write. If the new version is already serving, verify it
-instead of repeating the deployment. Check a public forecast separately.
+running or pending. Recheck the consumer and its settings as at cutover.
+Check the sole active deployment and both endpoints before another write.
+If the new version is already serving, verify it instead of repeating the
+deployment. Check a public forecast separately.
 If a stale run left an inactive upload, confirm which commit is
 serving and merge a fresh corrective commit once the publisher is idle.
 A broken health or build endpoint blocks corrective merges. In that case

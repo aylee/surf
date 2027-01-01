@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import childProcess from "node:child_process";
 import { test } from "node:test";
-import { deploymentSettings, promoteApp } from "../deploy-app.mjs";
+import { appUploadConfig, deploymentSettings, promoteApp } from "../deploy-app.mjs";
 
 const revision = "a".repeat(40);
 const env = {
@@ -32,6 +32,37 @@ test("only the GitHub Actions deploy job for a main push can publish, with separ
   }
   assert.equal(target.repository, "aylee/surf");
   assert.equal(target.commit, revision);
+});
+
+test("hosted upload carries the exact producer without requiring the account Queues API", () => {
+  const producer = { binding: "INGEST_QUEUE", queue: "surf-test-ingest" };
+  const config = { name: "surf-test", queues: { producers: [producer], consumers: [{ queue: producer.queue }] } };
+  const binding = { name: "INGEST_QUEUE", type: "queue", queue_name: "surf-test-ingest" };
+  assert.deepEqual(appUploadConfig(config), { name: config.name, unsafe: { bindings: [binding] } });
+  assert.deepEqual(config.queues.producers, [producer]);
+  for (const producers of [[], [producer, producer], [{ ...producer, binding: "OTHER" }],
+    [{ ...producer, queue: "other" }], [{ ...producer, delivery_delay: 1 }]]) {
+    assert.throws(() => appUploadConfig({ ...config, queues: { producers } }), /INGEST_QUEUE/);
+  }
+  assert.throws(() => appUploadConfig({ ...config, unsafe: {} }), /INGEST_QUEUE/);
+});
+
+test("the version readback rejects a missing or altered producer", async () => {
+  const { assertWorkerVersionReleaseIdentity, expectedWorkerBindingDescriptor } = await import("../lib/release-worker.mjs");
+  const identity = { sourceRevision: revision, clientBuildDigest: "b".repeat(64), workerRuntimeDigest: "c".repeat(64) };
+  const expected = expectedWorkerBindingDescriptor({
+    vars: { SURF_SOURCE_REVISION: revision, SURF_CLIENT_BUILD_DIGEST: identity.clientBuildDigest,
+      SURF_WORKER_RUNTIME_DIGEST: identity.workerRuntimeDigest },
+    queues: { producers: [{ binding: "INGEST_QUEUE", queue: "surf-test-ingest" }] }
+  });
+  const id = "11111111-1111-4111-8111-111111111111";
+  const check = (bindings) => assertWorkerVersionReleaseIdentity(
+    JSON.stringify({ id, resources: { bindings } }), { ...identity, versionId: id }, expected, {}
+  );
+  check(expected);
+  assert.throws(() => check(expected.filter((b) => b.type !== "queue")), /INGEST_QUEUE/);
+  assert.throws(() => check(expected.map((b) => b.type === "queue" ? { ...b, queue_name: "other" } : b)),
+    /INGEST_QUEUE.queue_name/);
 });
 
 test("publish once, recheck main before activation and stop on an uncertain upload", (t) => {
