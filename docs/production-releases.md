@@ -1,7 +1,9 @@
 # Production releases
 
-`pnpm release:prod` is the only supported way to change an established
-instance. For a new instance, start with [Self-hosting](self-hosting.md).
+Choose one publisher per instance. Existing operator-managed instances use
+`pnpm release:prod`. After an explicit cutover, GitHub Actions
+publishes compatible merges on `main` after `Verify` passes. For a new
+instance, start with [Self-hosting](self-hosting.md).
 
 ## Rehearse an app build
 
@@ -13,35 +15,97 @@ runs `wrangler versions upload --no-bundle --dry-run`, then verifies the
 Worker bytes, client files and local `/api/health` and `/build.json` replies.
 Wrangler skips asset transfer in a dry run. There is no publish flag.
 No operator profile, vault, release journal or token is needed.
-In [Workers Builds](https://developers.cloudflare.com/workers/ci-cd/builds/configuration/)
-the branch must be `main` and the build SHA must equal the checkout.
-The rehearsal does not disable the provider’s separate deploy command.
-Never pair it with a default deploy.
 
-**Before any hosted write**, obtain authorization for that exact test with
-a named backup and rollback. Start on an initialized, disposable instance.
-Keep PR verification required, use the repository root and main only, and
-disable previews. Reuse `buildWorkerCandidate` with explicit instance
-settings. Supply only a scoped deployment credential to the publish step.
-Check the target, token scope, existing bindings, queue consumers,
-cron and observability. Wrangler 4.123.0 also patches configured observability
-during `versions deploy`. Treat the merged build code as privileged.
+## Configure the hosted publisher
 
-Compare the sole active version with the entire change since its commit.
-A compatible release can read current forecasts and consume queued messages.
-Let the next hourly run refresh them. Hold unknown compatibility, schema,
-seed, queue or trigger changes for a separate operator plan. Verify the live
-version and both digests on each origin after activation.
+The [CI workflow](../.github/workflows/ci.yml) publishes only on a push to
+`main` in `aylee/surf`. Pull requests run verification only. After the
+merged commit passes verification, a fresh runner checks it out without
+persisting Git credentials and installs locked dependencies. Only the final
+step receives production inputs and runs `node scripts/deploy-app.mjs`.
+Main runs are serialized. New pushes leave a running deployment alone.
 
-**Keep production disconnected** until a handoff is tested. Pause and drain
-Builds before manual recovery. Record the sole active version and deployment
-IDs and match the commit and digests to both endpoints. Stop on uncertainty.
-Even restoring the previous version creates a new deployment ID. The managed
-publisher rejects a different live receipt and has no general adoption mode.
-Prove an explicit transition or retire that writer before cutover. After
-activation, fix forward. Never reset a receipt or blindly retry a write.
+Restrict the GitHub [production environment](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments)
+to the `main` branch. No per-release approval is needed. Configure these
+inputs on the environment before enabling the publisher.
+
+- Use environment secrets `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`
+  and `SURF_MAPKIT_TOKEN`. Scope the deployment token to **Individual Workers**
+  with [Editor](https://developers.cloudflare.com/workers/authorization/workers/)
+  on the existing Surf Worker alone. Give it no account-wide Workers or
+  Queues access. Stop if a required Worker check is denied.
+- Use environment variables `SURF_WORKER_NAME`, `SURF_BASE_URL` and
+  `SURF_MAPKIT_DOMAIN`. Set the existing Worker name, single HTTPS origin
+  and its hostname. The [domain-restricted MapKit token](self-hosting.md#optional-apple-maps-basemap)
+  is public in the browser. Keep ingestion credentials, operator profiles
+  and private keys out of the workflow.
+
+The publisher checks the Worker's cron schedule and verifies the exact
+`INGEST_QUEUE` producer name and target on both the active and uploaded
+versions. Wrangler's raw upload binding carries the same queue name
+without looking up Queues. The operator checks the consumer separately.
+
+The command checks current main and the active version, builds once, uploads
+the exact Worker and assets as one version without provisioning, and assigns
+it 100% of traffic. It verifies the serving version, commit, digests and
+static files. The hourly refresh runs separately.
+
+## Switch an existing instance to GitHub Actions
+
+Merging the workflow into `main` starts the first deployment. Complete
+these steps before that merge.
+
+1. Get the operator's approval for the cutover with a named backup and
+   rollback. Check `pnpm release:status`, resolve incomplete releases and
+   stop manual releases. Save the last receipt, the sole active deployment and
+   version IDs, and the commit and digests from `/api/health` and
+   `/build.json` on each origin. Resolve any disagreement before switching.
+2. Check the connected Worker, account and domain together. Confirm the
+   existing bindings, consumers, cron, CPU limit, compatibility date and flags
+   match the template. Verify the consumer Worker, source and dead-letter
+   queues, batch size, timeout, retries and concurrency against
+   [the instance configuration](../apps/web/wrangler.jsonc). Record
+   observability settings. Keep required checks
+   on protected `main`, forbid force pushes, and disable preview deploys.
+   Treat merged build code as privileged. The name-only
+   activation config keeps Wrangler from patching observability.
+3. Keep Cloudflare Workers Builds disconnected. GitHub Actions must be the
+   sole publisher. Keep the old journal as history. Retire
+   `pnpm deploy` and `pnpm release:prod` for this instance. They require the
+   old deployment ID, even if a rollback restores the same version.
+
+Compare the live commit to the whole candidate. The [path check](../scripts/lib/app-compatibility.mjs)
+holds changes to Wrangler settings, D1 migrations and seeds, the spot
+registry, persisted forecast schemas, projections and Queue contracts.
+This check catches known high-impact paths. Review each change for
+compatibility with stored rows and pending messages. Existing forecasts
+stay available until the next successful scheduled refresh. A held change
+also holds later merges until it is reverted or an operator separately
+plans, backs up and completes the transition. Never reset the old journal.
+
+## Recover a GitHub Actions release
+
+If the result is uncertain, pause merges. Cancel queued main runs and any
+still verifying. Let active deployments finish. Confirm no publisher is
+running or pending. Recheck the consumer and its settings as at cutover.
+Check the sole active deployment and both endpoints before another write.
+If the new version is already serving, verify it instead of repeating the
+deployment. Check a public forecast separately.
+If a stale run left an inactive upload, confirm which commit is
+serving and merge a fresh corrective commit once the publisher is idle.
+A broken health or build endpoint blocks corrective merges. In that case
+restore a compatible version before resuming.
+
+For a [Cloudflare rollback](https://developers.cloudflare.com/workers/versions-and-deployments/rollbacks/),
+first follow the [Queue and schema checks](runtime-operations.md#rollback).
+Select the recorded compatible version ID. Rollback creates a new
+deployment and leaves D1, R2 and Queue contents in place. Verify the restored
+version, both endpoints and the next scheduled refresh. Revert or fix the
+bad commit on `main` before resuming merges.
 
 ## One-time profile
+
+The following commands apply to operator-managed instances only.
 
 Copy [`production-profile.example.json`](production-profile.example.json) to
 `/Users/YOU/.local/state/surf/production-profile.json` and replace every

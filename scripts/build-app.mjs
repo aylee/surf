@@ -23,7 +23,7 @@ export function assertAppBuildRequest(args, env, revision) {
   }
 }
 
-export async function rehearseAppBuild(releaseRoot) {
+export function assertCleanBuildInputs(releaseRoot) {
   assertSafeChildProcessDebugEnvironment();
   // The release helper imports a root .env loader. Vite and Wrangler also
   // load ignored web files independently of the child environment.
@@ -32,27 +32,24 @@ export async function rehearseAppBuild(releaseRoot) {
   if (existsSync(join(releaseRoot, ".env")) || dotenv.some((file) => existsSync(join(web, file)))) {
     throw new Error("Use a clean checkout without local dotenv files");
   }
-  const source = resolveExactBootstrapSourceIdentity(releaseRoot);
-  const { sourceRevision, clientBuildDigest } = source;
-  assertAppBuildRequest(process.argv.slice(2), process.env, sourceRevision);
-  const { buildWorkerCandidate } = await import("./lib/release-worker.mjs");
+}
 
-  using temp = mkdtempDisposableSync(join(tmpdir(), "surf-app-"));
-  const work = realpathSync(temp.path);
-  const config = parse(readFileSync(join(web, "wrangler.jsonc"), "utf8"));
-  config.name = "surf-rehearsal";
+export function appConfig(releaseRoot, name, databaseId) {
+  const config = parse(readFileSync(join(releaseRoot, "apps/web/wrangler.jsonc"), "utf8"));
+  config.name = name;
   config.d1_databases[0].database_name = config.name;
-  config.d1_databases[0].database_id = "00000000-0000-4000-8000-000000000001";
+  config.d1_databases[0].database_id = databaseId;
   config.r2_buckets[0].bucket_name = `${config.name}-raw-artifacts`;
   config.queues.producers[0].queue = `${config.name}-ingest`;
   config.queues.consumers[0].queue = `${config.name}-ingest`;
   config.queues.consumers[0].dead_letter_queue = `${config.name}-ingest-dlq`;
-  const sourcePath = join(work, "template.jsonc");
-  writeFileSync(sourcePath, JSON.stringify(config), { mode: 0o600, flag: "wx" });
+  return config;
+}
 
+export function appBuildEnvironment(work) {
   // Keep Corepack's installed pnpm available without exposing a user Wrangler profile.
   const cache = process.env.XDG_CACHE_HOME ?? join(homedir(), ".cache");
-  const environment = {
+  return {
     ...createReleaseLocalEnvironment(),
     CI: "true",
     // Wrangler runs with CI=true. Preserve pnpm's install mode and never reinstall.
@@ -65,6 +62,14 @@ export async function rehearseAppBuild(releaseRoot) {
     XDG_CONFIG_HOME: work,
     COREPACK_HOME: process.env.COREPACK_HOME ?? join(cache, "node/corepack")
   };
+}
+
+export async function buildApp({ releaseRoot, work, config, source, environment, clientBuildEnvironment }) {
+  const { buildWorkerCandidate } = await import("./lib/release-worker.mjs");
+  const { sourceRevision, clientBuildDigest } = source;
+  const sourcePath = join(work, "template.jsonc");
+  writeFileSync(sourcePath, JSON.stringify(config), { mode: 0o600, flag: "wx" });
+
   function commands(name, releaseIdentity) {
     const snapshot = stageWranglerConfigSnapshot({
       sourcePath, releaseRoot, outputPath: join(work, name), releaseIdentity
@@ -76,13 +81,26 @@ export async function rehearseAppBuild(releaseRoot) {
     return context;
   }
 
+  const build = commands("build.jsonc");
   const candidate = buildWorkerCandidate({
-    context: commands("build.jsonc"),
+    context: { ...build, runWrangler: (args, options) => build.runWrangler(args, { ...options, capture: true }) },
     outputDirectory: join(work, "worker"),
-    sourceRevision, clientBuildDigest
+    sourceRevision, clientBuildDigest, clientBuildEnvironment
   });
   const identity = { sourceRevision, clientBuildDigest, workerRuntimeDigest: candidate.workerRuntimeDigest };
-  const staged = commands("upload.jsonc", identity);
+  source.assertUnchanged();
+  return { candidate, identity, staged: commands("upload.jsonc", identity) };
+}
+
+export async function rehearseAppBuild(releaseRoot) {
+  assertCleanBuildInputs(releaseRoot);
+  const source = resolveExactBootstrapSourceIdentity(releaseRoot);
+  assertAppBuildRequest(process.argv.slice(2), process.env, source.sourceRevision);
+  using temp = mkdtempDisposableSync(join(tmpdir(), "surf-app-"));
+  const work = realpathSync(temp.path);
+  const environment = appBuildEnvironment(work);
+  const config = appConfig(releaseRoot, "surf-rehearsal", "00000000-0000-4000-8000-000000000001");
+  const { candidate, identity, staged } = await buildApp({ releaseRoot, work, config, source, environment });
   const output = join(work, "upload");
   staged.runWrangler([
     ...prebuiltWorkerVersionUploadArgs(candidate.bundlePath), "--dry-run", "--outdir", output

@@ -71,7 +71,7 @@ function fsyncBootstrapSnapshot(path) {
   }
 }
 
-export function resolveExactBootstrapSourceIdentity(root) {
+export function resolveExactBootstrapSourceIdentity(root, clientBuildEnvironment = {}) {
   const canonicalRoot = realpathSync(root);
   const sourceRevision = gitSourceRevision(canonicalRoot);
   if (
@@ -87,13 +87,13 @@ export function resolveExactBootstrapSourceIdentity(root) {
       "Cloudflare bootstrap requires a clean Git worktree so the deployed source lineage is exact"
     );
   }
-  const clientDigest = clientBuildDigest(canonicalRoot);
+  const clientDigest = clientBuildDigest(canonicalRoot, clientBuildEnvironment);
 
   const assertUnchanged = () => {
     if (
       gitSourceRevision(canonicalRoot) !== sourceRevision ||
       gitStatus(canonicalRoot) !== "" ||
-      clientBuildDigest(canonicalRoot) !== clientDigest
+      clientBuildDigest(canonicalRoot, clientBuildEnvironment) !== clientDigest
     ) {
       throw new Error(
         "Bootstrap source inputs changed after build identity was pinned"
