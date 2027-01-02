@@ -22,29 +22,29 @@
     "smoke:cloudflare": "node scripts/smoke-cloudflare.mjs"
   },
   "dependencies": {
-    "@hono/zod-validator": "0.9.0",
-    "@modelcontextprotocol/server": "2.3.0",
+    "@hono/zod-validator": "0.9.3",
+    "@modelcontextprotocol/server": "2.6.0",
     "@surf/contracts": "workspace:*",
     "@surf/forecast-core": "workspace:*",
-    "agents": "0.20.1",
-    "hono": "4.13.28",
-    "lucide-react": "1.31.0",
-    "react": "19.2.8",
-    "react-dom": "19.2.8",
-    "zod": "4.6.6"
+    "agents": "0.38.1",
+    "hono": "5.0.6",
+    "lucide-react": "1.96.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "zod": "4.6.7"
   },
   "devDependencies": {
-    "@cloudflare/vitest-pool-workers": "0.21.3",
-    "@cloudflare/workers-types": "5.20260813.1",
-    "@testing-library/dom": "10.4.1",
-    "@testing-library/react": "16.3.2",
-    "@types/react": "19.2.18",
-    "@types/react-dom": "19.2.4",
-    "@vitejs/plugin-react": "6.0.5",
-    "jsdom": "30.0.1",
-    "typescript": "7.0.2",
-    "vite": "8.4.4",
-    "vitest": "4.1.12",
-    "wrangler": "4.123.0"
+    "@cloudflare/vitest-pool-workers": "0.23.0",
+    "@cloudflare/workers-types": "5.20261227.1",
+    "@testing-library/dom": "10.4.2",
+    "@testing-library/react": "16.3.3",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.4.0",
+    "jsdom": "31.3.0",
+    "typescript": "7.1.2",
+    "vite": "8.4.6",
+    "vitest": "5.1.2",
+    "wrangler": "4.177.0"
   }
 }
